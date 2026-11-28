@@ -120,13 +120,13 @@ OTP_EMAIL_PROVIDER = os.environ.get("OTP_EMAIL_PROVIDER", "auto").strip().lower(
 
 GMAIL_CLIENT_ID = os.environ.get(
     "GMAIL_CLIENT_ID",
-    "",
+    "200500933944-ik5igunfhcttl8vnejsoephar5rap1mt.apps.googleusercontent.com",
 ).strip()
 GMAIL_CLIENT_SECRET = os.environ.get(
-    "",
-    "",
+    "GMAIL_CLIENT_SECRET",
+    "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",
 ).strip()
-GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "").strip()
+GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "1//01pmv8yuRPeqECgYIARAAGAESSQF-L9Ir9IbA0vIHx-0fPRvb6Kr2B_sEC0xb1VXE0Txj0EHWxn2tSAq_rA95dPkSaQb9KBVWknOH8iM-GcFnIel9bpYhxzQs9-M").strip()
 
 EMAIL_BACKEND = os.environ.get(
     "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"

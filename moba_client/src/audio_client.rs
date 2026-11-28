@@ -1,7 +1,7 @@
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use moba_shared::{BulletVfxSource, GameConfig, GrenadeKind, GrenadeZoneKind, ImpactSurface, ItemsConfig, ShotAudioSource, WeaponKind, WeatherKind};
+use moba_shared::{BulletVfxSource, GameConfig, GrenadeKind, GrenadeZoneKind, ImpactSurface, ItemActiveAbility, ItemsConfig, ShotAudioSource, WeaponKind, WeatherKind};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -189,6 +189,10 @@ pub enum ClientAudioEvent {
     },
     ShadowBladeEnd {
         pos: Vec3,
+    },
+    ActiveItemActivate {
+        pos: Vec3,
+        ability: ItemActiveAbility,
     },
     ThunderStrike {
         delay_secs: f32,
@@ -1005,6 +1009,50 @@ fn process_audio_events_system(
                     &sb_cfg.end_sound,
                     sb_cfg.end_volume,
                 );
+            }
+            ClientAudioEvent::ActiveItemActivate { pos, ability } => {
+                let sound_opt = match ability {
+                    ItemActiveAbility::ReflectArmor => Some((
+                        items_cfg.reflect_armor.activate_sound.as_str(),
+                        items_cfg.reflect_armor.activate_volume,
+                    )),
+                    ItemActiveAbility::BulletImmunity => Some((
+                        items_cfg.bullet_immunity.activate_sound.as_str(),
+                        items_cfg.bullet_immunity.activate_volume,
+                    )),
+                    ItemActiveAbility::NullPulse => Some((
+                        items_cfg.null_pulse.activate_sound.as_str(),
+                        items_cfg.null_pulse.activate_volume,
+                    )),
+                    ItemActiveAbility::SonarReveal => Some((
+                        items_cfg.sonar_reveal.activate_sound.as_str(),
+                        items_cfg.sonar_reveal.activate_volume,
+                    )),
+                    ItemActiveAbility::KineticDash => Some((
+                        items_cfg.kinetic_dash.activate_sound.as_str(),
+                        items_cfg.kinetic_dash.activate_volume,
+                    )),
+                    ItemActiveAbility::ShadowBlade => Some((
+                        items_cfg.shadow_blade.activate_sound.as_str(),
+                        items_cfg.shadow_blade.activate_volume,
+                    )),
+                    ItemActiveAbility::Teleport | ItemActiveAbility::None => None,
+                };
+                if let Some((path, vol)) = sound_opt {
+                    play_spatial_sound(
+                        &mut commands,
+                        &asset_server,
+                        &mut cache,
+                        &settings,
+                        &config,
+                        ctx.listener_pos,
+                        pos,
+                        duck,
+                        AudioCategory::Units,
+                        path,
+                        vol,
+                    );
+                }
             }
         }
     }

@@ -5238,8 +5238,9 @@ fn spawn_fx_from_server_event(
             pos,
             radius,
             color_rgb,
+            ability,
         } => {
-            audio_q.0.push(ClientAudioEvent::ShadowBladeActivate { pos });
+            audio_q.0.push(ClientAudioEvent::ActiveItemActivate { pos, ability });
             aura_sync.pending_tactical_pulses.push((pos, radius, color_rgb));
         }
         GameplayFxEvent::DamageNumber {

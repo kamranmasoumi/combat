@@ -164,6 +164,8 @@ ItemsConfig(
         reflect_creep_damage_ratio: 1.00,
         reflect_turret_damage_ratio: 0.40,
         buff_bar_color_rgb: (1.00, 0.46, 0.16),
+        activate_sound: "audio/items/reflect_armor_activate.mpeg",
+        activate_volume: 0.90,
     ),
     bullet_immunity: (
         item_id: "quantum_phase_shield",
@@ -171,6 +173,8 @@ ItemsConfig(
         cooldown_secs: 32.0,
         cleanse_debuffs_on_activate: true,
         buff_bar_color_rgb: (1.00, 0.88, 0.24),
+        activate_sound: "audio/items/phase_shield_activate.ogg",
+        activate_volume: 0.92,
     ),
     null_pulse: (
         item_id: "null_vector_disruptor",
@@ -179,6 +183,8 @@ ItemsConfig(
         mute_duration_secs: 4.0,
         cooldown_secs: 24.0,
         pulse_color_rgb: (0.95, 0.25, 0.88),
+        activate_sound: "audio/items/null_pulse_activate.ogg",
+        activate_volume: 0.95,
     ),
     sonar_reveal: (
         item_id: "deep_scan_sonar",
@@ -186,6 +192,8 @@ ItemsConfig(
         reveal_duration_secs: 7.0,
         cooldown_secs: 20.0,
         pulse_color_rgb: (1.00, 0.82, 0.25),
+        activate_sound: "audio/items/sonar_reveal_activate.mpeg",
+        activate_volume: 0.90,
     ),
     kinetic_dash: (
         item_id: "vector_thruster_pack",
@@ -195,6 +203,8 @@ ItemsConfig(
         damage_lockout_secs: 2.5,
         cooldown_secs: 16.0,
         buff_bar_color_rgb: (0.25, 0.95, 0.82),
+        activate_sound: "audio/items/kinetic_dash_activate.ogg",
+        activate_volume: 0.92,
     ),
     items: [
         ItemDef(

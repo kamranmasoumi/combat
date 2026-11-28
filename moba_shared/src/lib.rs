@@ -3598,6 +3598,7 @@ pub enum GameplayFxEvent {
         pos: Vec3,
         radius: f32,
         color_rgb: (f32, f32, f32),
+        ability: ItemActiveAbility,
     },
     DamageNumber {
         pos: Vec3,

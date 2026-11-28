@@ -561,6 +561,8 @@ pub struct ReflectArmorConfig {
     pub reflect_creep_damage_ratio: f32,
     pub reflect_turret_damage_ratio: f32,
     pub buff_bar_color_rgb: (f32, f32, f32),
+    pub activate_sound: String,
+    pub activate_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -570,6 +572,8 @@ pub struct BulletImmunityConfig {
     pub cooldown_secs: f32,
     pub cleanse_debuffs_on_activate: bool,
     pub buff_bar_color_rgb: (f32, f32, f32),
+    pub activate_sound: String,
+    pub activate_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -580,6 +584,8 @@ pub struct NullPulseConfig {
     pub mute_duration_secs: f32,
     pub cooldown_secs: f32,
     pub pulse_color_rgb: (f32, f32, f32),
+    pub activate_sound: String,
+    pub activate_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -589,6 +595,8 @@ pub struct SonarRevealConfig {
     pub reveal_duration_secs: f32,
     pub cooldown_secs: f32,
     pub pulse_color_rgb: (f32, f32, f32),
+    pub activate_sound: String,
+    pub activate_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -600,6 +608,8 @@ pub struct KineticDashConfig {
     pub damage_lockout_secs: f32,
     pub cooldown_secs: f32,
     pub buff_bar_color_rgb: (f32, f32, f32),
+    pub activate_sound: String,
+    pub activate_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -821,6 +831,16 @@ impl ItemsConfig {
         assert!(!sb.activate_sound.trim().is_empty(), "shadow_blade.activate_sound خالی است");
         assert!((0.0..=2.0).contains(&sb.activate_volume), "shadow_blade.activate_volume نامعتبر است");
         assert!(!sb.end_sound.trim().is_empty(), "shadow_blade.end_sound خالی است");
+        for (lbl, snd, vol) in [
+            ("reflect_armor", &self.reflect_armor.activate_sound, self.reflect_armor.activate_volume),
+            ("bullet_immunity", &self.bullet_immunity.activate_sound, self.bullet_immunity.activate_volume),
+            ("null_pulse", &self.null_pulse.activate_sound, self.null_pulse.activate_volume),
+            ("sonar_reveal", &self.sonar_reveal.activate_sound, self.sonar_reveal.activate_volume),
+            ("kinetic_dash", &self.kinetic_dash.activate_sound, self.kinetic_dash.activate_volume),
+        ] {
+            assert!(!snd.trim().is_empty(), "{}.activate_sound خالی است", lbl);
+            assert!(vol >= 0.0 && vol <= 2.0 && vol.is_finite(), "{}.activate_volume نامعتبر است", lbl);
+        }
         assert!((0.0..=2.0).contains(&sb.end_volume), "shadow_blade.end_volume نامعتبر است");
 
         let mut seen = HashSet::new();
@@ -4032,6 +4052,7 @@ pub fn try_activate_item_ability(
                 pos: pos + Vec3::Y * 0.6,
                 radius: 2.6,
                 color_rgb: cfg.buff_bar_color_rgb,
+                ability: ItemActiveAbility::ReflectArmor,
             });
             true
         }
@@ -4052,6 +4073,17 @@ pub fn try_activate_item_ability(
                 p.flame_armor_debuff_amount = 0.0;
                 p.electric_fire_rate_slow_remaining = 0.0;
                 p.electric_fire_rate_slow_ratio = 0.0;
+                p.sonic_debuff_remaining = 0.0;
+                p.sonic_debuff_total = 0.0;
+                p.sonic_vision_reduction_ratio = 0.0;
+                p.grenade_slow_remaining = 0.0;
+                p.grenade_slow_total = 0.0;
+                p.grenade_slow_ratio = 0.0;
+                p.stamina_drain_debuff_remaining = 0.0;
+                p.stamina_drain_debuff_total = 0.0;
+                p.stamina_drain_regen_penalty = 0.0;
+                p.disarm_remaining = 0.0;
+                p.disarm_total = 0.0;
             }
             let pos = p.soldier_pos;
             world.pending_fx.push(GameplayFxEvent::CombatPopup {
@@ -4063,6 +4095,7 @@ pub fn try_activate_item_ability(
                 pos: pos + Vec3::Y * 0.6,
                 radius: 3.0,
                 color_rgb: cfg.buff_bar_color_rgb,
+                ability: ItemActiveAbility::BulletImmunity,
             });
             true
         }
@@ -4118,6 +4151,7 @@ pub fn try_activate_item_ability(
                 pos: caster_pos + Vec3::Y * 0.5,
                 radius: base_radius,
                 color_rgb: cfg.pulse_color_rgb,
+                ability: ItemActiveAbility::NullPulse,
             });
             for (_, epos) in purged_fx {
                 world.pending_fx.push(GameplayFxEvent::CombatPopup {
@@ -4167,6 +4201,7 @@ pub fn try_activate_item_ability(
                 pos: caster_pos + Vec3::Y * 0.5,
                 radius: cfg.radius,
                 color_rgb: cfg.pulse_color_rgb,
+                ability: ItemActiveAbility::SonarReveal,
             });
             for epos in revealed_positions {
                 world.pending_fx.push(GameplayFxEvent::CombatPopup {
@@ -4219,6 +4254,7 @@ pub fn try_activate_item_ability(
                 pos: pos + Vec3::Y * 0.4,
                 radius: 2.2,
                 color_rgb: kd.buff_bar_color_rgb,
+                ability: ItemActiveAbility::KineticDash,
             });
             true
         }

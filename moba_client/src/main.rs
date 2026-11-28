@@ -59,7 +59,7 @@ mod updater_client;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -2957,6 +2957,7 @@ enum GrenadeZoneVisualHandle {
     Smoke(Handle<SmokeCloudMaterial>),
     Fire(Handle<FireZoneMaterial>),
     Vision(Handle<VisionZoneMaterial>),
+    GravityVortex(Handle<VortexZoneMaterial>),
 }
 
 #[derive(Component)]
@@ -2970,6 +2971,7 @@ struct GrenadeZoneMaterials<'w> {
     smoke_mats: ResMut<'w, Assets<SmokeCloudMaterial>>,
     fire_mats: ResMut<'w, Assets<FireZoneMaterial>>,
     vision_mats: ResMut<'w, Assets<VisionZoneMaterial>>,
+    vortex_mats: ResMut<'w, Assets<VortexZoneMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3020,6 +3022,15 @@ fn sync_grenade_zones_visual_system(
                     tf.translation = snap.pos + Vec3::Y * 0.10;
                     tf.scale = Vec3::new(snap.radius, 1.0, snap.radius);
                     if let Some(mut mat) = zone_mats.vision_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::GravityVortex(mat_h) => {
+                    let pulse = 0.96 + 0.04 * (t_secs * 6.5 + snap.id as f32).sin();
+                    tf.translation = snap.pos + Vec3::Y * 0.12;
+                    tf.scale = Vec3::new(snap.radius * pulse, 1.0, snap.radius * pulse);
+                    if let Some(mut mat) = zone_mats.vortex_mats.get_mut(mat_h) {
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
                     }
@@ -3098,6 +3109,33 @@ fn sync_grenade_zones_visual_system(
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.10)
                         .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::GravityVortex => {
+                let vc = ge.vortex_core_rgb;
+                let vr = ge.vortex_ring_rgb;
+                let mat_h = zone_mats.vortex_mats.add(VortexZoneMaterial {
+                    uniforms: VortexZoneUniforms {
+                        core_color: Vec4::new(vc.0, vc.1, vc.2, 1.0),
+                        ring_color: Vec4::new(vr.0, vr.1, vr.2, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, 3.4),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::GravityVortex(mat_h.clone()),
+                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.12)
+                        .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                    PointLight {
+                        color: Color::srgb(vc.0, vc.1, vc.2),
+                        intensity: 210_000.0,
+                        range: (snap.radius * 2.2).clamp(6.0, 18.0),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
                     NotShadowCaster,
                 ));
             }
@@ -4668,6 +4706,7 @@ fn client_receive_snapshot_and_sync_system(
                     GrenadeKind::StaminaDrain => ge.stamina_drain_color_rgb,
                     GrenadeKind::Disarm => ge.disarm_color_rgb,
                     GrenadeKind::Vision => ge.vision_color_rgb,
+                    GrenadeKind::GravityVortex => ge.vortex_core_rgb,
                 };
                 let led_mat = fx_res.materials.add(StandardMaterial {
                     base_color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
@@ -9629,6 +9668,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::ElectricBeam => ("ELC", Color::srgb(0.32, 0.88, 1.0)),
         WeaponKind::FlameBeam => ("FLM", Color::srgb(1.0, 0.48, 0.15)),
         WeaponKind::SpinningBlade => ("BLD", Color::srgb(0.95, 0.25, 0.48)),
+        WeaponKind::RicochetRail => ("RIC", Color::srgb(0.64, 0.30, 1.0)),
     }
 }
 
@@ -11169,6 +11209,11 @@ fn match_overlay_ui_system(
                             format!("Team Vision {:.1}m ({:.1}s) | CD {:.0}s", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.recharge_secs),
                             h.grenade.aoe_radius / 20.0,
                             Color::srgb(0.24, 1.0, 0.62),
+                        ),
+                        GrenadeKind::GravityVortex => (
+                            format!("Black Hole Pull {:.1}m/s ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_strength / 9.0,
+                            Color::srgb(0.64, 0.30, 1.0),
                         ),
                     };
                     spawn_stat_bar_row(sp, h.grenade.kind.short_label(), h.grenade.kind.display_name(), g_desc, g_ratio, g_col);

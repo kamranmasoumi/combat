@@ -67,6 +67,8 @@ ItemsConfig(
         stamina_drain_debuff_bar_color_rgb: (0.95, 0.78, 0.18),
         disarm_debuff_bar_color_rgb: (0.88, 0.26, 1.00),
         fire_grenade_debuff_bar_color_rgb: (1.00, 0.36, 0.10),
+        max_vortex_pull_speed: 11.5,
+        vortex_debuff_bar_color_rgb: (0.64, 0.30, 1.00),
     ),
     shop_ui: (
         shop_panel_width_px: 920.0,

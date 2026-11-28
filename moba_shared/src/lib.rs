@@ -137,6 +137,10 @@ pub struct AudioConfig {
     pub grenade_vision_detonate_volume: f32,
     pub grenade_vision_loop_sound: String,
     pub grenade_vision_loop_volume: f32,
+    pub grenade_vortex_detonate_sound: String,
+    pub grenade_vortex_detonate_volume: f32,
+    pub grenade_vortex_loop_sound: String,
+    pub grenade_vortex_loop_volume: f32,
     pub footstep_sounds: Vec<String>,
     pub footstep_volume: f32,
     pub rain_footstep_sounds: Vec<String>,
@@ -696,6 +700,8 @@ impl GameConfig {
             ("grenade_disarm_detonate", &a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
             ("grenade_vision_detonate", &a.grenade_vision_detonate_sound, a.grenade_vision_detonate_volume),
             ("grenade_vision_loop", &a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
+            ("grenade_vortex_detonate", &a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
+            ("grenade_vortex_loop", &a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
         ] {
             assert!(!path.trim().is_empty(), "مسیر صدای '{}' خالی است", lbl);
             assert!(vol >= 0.0 && vol <= 2.0 && vol.is_finite(), "حجم صدای '{}' نامعتبر است", lbl);
@@ -704,6 +710,8 @@ impl GameConfig {
         assert!(self.combat.smoke_zone_height > 0.0, "combat.smoke_zone_height باید مثبت باشد");
         assert!(self.combat.smoke_inside_vision_radius >= 0.0, "combat.smoke_inside_vision_radius نامعتبر است");
         assert!(self.combat.fire_zone_vertical_tolerance > 0.0, "combat.fire_zone_vertical_tolerance باید مثبت باشد");
+        assert!(self.combat.vortex_zone_height > 0.0, "combat.vortex_zone_height باید مثبت باشد");
+        assert!(self.combat.vortex_center_deadzone >= 0.0, "combat.vortex_center_deadzone نامعتبر است");
     }
 
     pub fn validate_obstacles(&self) {
@@ -896,6 +904,8 @@ impl GameConfig {
             assert!(hero.weapon.gravity >= 0.0, "weapon.gravity هیرو '{}' نمی‌تواند منفی باشد", hero.id);
             assert!(hero.weapon.launch_up_boost >= 0.0, "weapon.launch_up_boost هیرو '{}' نمی‌تواند منفی باشد", hero.id);
             assert!(hero.weapon.aoe_radius >= 0.0, "weapon.aoe_radius هیرو '{}' نمی‌تواند منفی باشد", hero.id);
+            assert!(hero.weapon.bounce_damage_bonus_pct > -1.0 && hero.weapon.bounce_damage_bonus_pct.is_finite(), "weapon.bounce_damage_bonus_pct هیرو '{}' باید بزرگ‌تر از -1.0 باشد", hero.id);
+            assert!(hero.weapon.water_skip_range_bonus >= 0.0 && hero.weapon.water_skip_range_bonus.is_finite(), "weapon.water_skip_range_bonus هیرو '{}' نامعتبر است", hero.id);
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -930,6 +940,9 @@ impl GameConfig {
                 }
                 GrenadeKind::Fire => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک آتشین هیرو '{}' باید duration و DPS مثبت داشته باشد", hero.id);
+                }
+                GrenadeKind::GravityVortex => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک سیاه‌چاله هیرو '{}' باید duration و قدرت کشش مثبت داشته باشد", hero.id);
                 }
                 GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
@@ -2303,6 +2316,7 @@ pub enum WeaponKind {
     ElectricBeam,
     FlameBeam,
     SpinningBlade,
+    RicochetRail,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -2350,6 +2364,9 @@ pub struct HeroWeaponDef {
     pub beam_slow_duration_secs: f32,
     pub beam_armor_reduction: f32,
     pub piercing: bool,
+    pub max_bounces: u32,
+    pub bounce_damage_bonus_pct: f32,
+    pub water_skip_range_bonus: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2380,6 +2397,7 @@ pub enum GrenadeKind {
     StaminaDrain,
     Disarm,
     Vision,
+    GravityVortex,
 }
 
 impl GrenadeKind {
@@ -2393,6 +2411,7 @@ impl GrenadeKind {
             GrenadeKind::StaminaDrain => "Exhaustion Grenade",
             GrenadeKind::Disarm => "EMP Disarm Grenade",
             GrenadeKind::Vision => "Recon Vision Grenade",
+            GrenadeKind::GravityVortex => "Gravity Vortex Grenade",
         }
     }
 
@@ -2406,6 +2425,7 @@ impl GrenadeKind {
             GrenadeKind::StaminaDrain => "EXH",
             GrenadeKind::Disarm => "EMP",
             GrenadeKind::Vision => "VIS",
+            GrenadeKind::GravityVortex => "VRTX",
         }
     }
 }
@@ -2415,6 +2435,7 @@ pub enum GrenadeZoneKind {
     Smoke,
     Fire,
     Vision,
+    GravityVortex,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -2635,6 +2656,8 @@ pub struct CombatConfig {
     pub smoke_zone_height: f32,
     pub smoke_inside_vision_radius: f32,
     pub fire_zone_vertical_tolerance: f32,
+    pub vortex_zone_height: f32,
+    pub vortex_center_deadzone: f32,
     pub hero_stand_hitbox_height: f32,
     pub hero_crouch_hitbox_height: f32,
     pub hero_stand_aim_chest_height: f32,
@@ -2872,6 +2895,8 @@ pub struct GrenadeExplosionVfxConfig {
     pub stamina_drain_color_rgb: (f32, f32, f32),
     pub disarm_color_rgb: (f32, f32, f32),
     pub vision_color_rgb: (f32, f32, f32),
+    pub vortex_core_rgb: (f32, f32, f32),
+    pub vortex_ring_rgb: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6622,6 +6647,10 @@ pub struct PhysicsBullet {
     pub toxic_pool_dps: f32,
     pub toxic_slow_ratio: f32,
     pub piercing: bool,
+    pub remaining_bounces: u32,
+    pub bounce_damage_bonus_pct: f32,
+    pub water_skip_range_bonus: f32,
+    pub water_skipped: bool,
     pub hit_entity_keys: Vec<u64>,
 }
 
@@ -8462,6 +8491,7 @@ pub struct PlayerSlotState {
     pub disarm_remaining: f32,
     pub disarm_total: f32,
     pub fire_grenade_burn_active: bool,
+    pub vortex_pull_active: bool,
     pub flame_armor_debuff_amount: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
@@ -8623,6 +8653,7 @@ pub struct AuthoritativeWorldState {
     pub disarm_remaining: f32,
     pub disarm_total: f32,
     pub fire_grenade_burn_active: bool,
+    pub vortex_pull_active: bool,
     pub flame_armor_debuff_amount: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
@@ -8875,6 +8906,7 @@ impl AuthoritativeWorldState {
             disarm_remaining: 0.0,
             disarm_total: 0.0,
             fire_grenade_burn_active: false,
+            vortex_pull_active: false,
             flame_armor_debuff_amount: 0.0,
             active_beam_request: None,
             hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -9153,6 +9185,7 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.disarm_remaining, &mut p.disarm_remaining);
         std::mem::swap(&mut self.disarm_total, &mut p.disarm_total);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
+        std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.flame_armor_debuff_amount, &mut p.flame_armor_debuff_amount);
         std::mem::swap(&mut self.active_beam_request, &mut p.active_beam_request);
         std::mem::swap(&mut self.hero_shallow_water_speed_multiplier, &mut p.hero_shallow_water_speed_multiplier);
@@ -9659,6 +9692,7 @@ impl AuthoritativeWorldState {
                 disarm_remaining: 0.0,
                 disarm_total: 0.0,
                 fire_grenade_burn_active: false,
+                vortex_pull_active: false,
                 flame_armor_debuff_amount: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -9868,6 +9902,7 @@ impl AuthoritativeWorldState {
                 disarm_remaining: 0.0,
                 disarm_total: 0.0,
                 fire_grenade_burn_active: false,
+                vortex_pull_active: false,
                 flame_armor_debuff_amount: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -10287,7 +10322,7 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, gz.radius + 0.8))
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
-            GrenadeZoneKind::Fire => is_pos_vis(gz.pos),
+            GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
         });
         snap.electric_beams
             .retain(|eb| is_pos_vis(eb.start_pos) || is_pos_vis(eb.end_pos));
@@ -10429,7 +10464,7 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, gz.radius + 0.8))
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
-                    GrenadeZoneKind::Fire => self.fog_of_war.is_world_pos_visible(config, gz.pos),
+                    GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
                 }
         });
         snap.electric_beams.retain(|eb| {
@@ -10951,6 +10986,7 @@ impl AuthoritativeWorldState {
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
         self.fire_grenade_burn_active = false;
+        self.vortex_pull_active = false;
         self.flame_armor_debuff_amount = 0.0;
         self.active_beam_request = None;
         self.hero_shallow_water_speed_multiplier = hero.shallow_water_speed_multiplier;
@@ -11362,6 +11398,20 @@ impl AuthoritativeWorldState {
                             remaining_secs: 0.0,
                             total_secs: 0.0,
                             color_rgb: items_cfg.stat_limits.fire_grenade_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.vortex_pull_active {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_vortex_pull".to_string(),
+                            item_id: String::new(),
+                            label: "GRAVITY VORTEX".to_string(),
+                            short_tag: "VRTX".to_string(),
+                            details: vec!["-Pulled Toward Black Hole".to_string()],
+                            is_debuff: true,
+                            is_timed: false,
+                            remaining_secs: 0.0,
+                            total_secs: 0.0,
+                            color_rgb: items_cfg.stat_limits.vortex_debuff_bar_color_rgb,
                         });
                     }
                     if self.electric_fire_rate_slow_remaining > 0.0 && self.electric_fire_rate_slow_ratio > 0.0 {
@@ -12110,6 +12160,7 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.disarm_remaining = 0.0;
     world.disarm_total = 0.0;
     world.fire_grenade_burn_active = false;
+    world.vortex_pull_active = false;
     world.flame_armor_debuff_amount = 0.0;
     world.electric_fire_rate_slow_remaining = 0.0;
     world.electric_fire_rate_slow_ratio = 0.0;
@@ -12772,6 +12823,7 @@ fn shared_drive_single_player(
             world.disarm_remaining = 0.0;
             world.disarm_total = 0.0;
             world.fire_grenade_burn_active = false;
+            world.vortex_pull_active = false;
             world.flame_armor_debuff_amount = 0.0;
             world.electric_fire_rate_slow_remaining = 0.0;
             world.electric_fire_rate_slow_ratio = 0.0;
@@ -13412,13 +13464,31 @@ fn shared_drive_single_player(
                 };
                 let water_speed = base_speed * depth_mult * stamina_speed_mult;
                 world.current_move_speed = water_speed;
+                let mut vortex_pull = Vec3::ZERO;
+                if world.bullet_immunity_remaining <= 0.0 && world.kinetic_dash_remaining <= 0.0 {
+                    for z in &world.grenade_zones {
+                        if z.kind == GrenadeZoneKind::GravityVortex
+                            && z.remaining_secs > 0.0
+                            && z.owner_team != world.hero_team
+                            && (world.soldier_pos.y - z.pos.y).abs() <= z.height
+                        {
+                            let to_c = Vec3::new(z.pos.x - world.soldier_pos.x, 0.0, z.pos.z - world.soldier_pos.z);
+                            let d = to_c.length();
+                            if d <= z.radius && d > config.combat.vortex_center_deadzone {
+                                let step = (z.dps * dt).min((d - config.combat.vortex_center_deadzone).max(0.0));
+                                vortex_pull += (to_c / d) * step;
+                            }
+                        }
+                    }
+                }
                 if world.is_moving {
                     let desired_delta =
-                        world.move_input.normalize() * water_speed * dt + flow_drift;
+                        world.move_input.normalize() * water_speed * dt + flow_drift + vortex_pull;
                     controller.translation =
                         Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
                 } else {
-                    controller.translation = Some(Vec3::new(flow_drift.x, grav_y, flow_drift.z));
+                    let idle_delta = flow_drift + vortex_pull;
+                    controller.translation = Some(Vec3::new(idle_delta.x, grav_y, idle_delta.z));
                 }
             }
         } else if !world.traversal.is_active && world.wall_climb_mountain_index.is_none() {
@@ -13475,11 +13545,28 @@ fn shared_drive_single_player(
                 Stance::Crouch => config.soldier.crouch_speed,
             } * hero_move_mult;
             world.current_move_speed = speed;
+            let mut vortex_pull = Vec3::ZERO;
+            if world.bullet_immunity_remaining <= 0.0 {
+                for z in &world.grenade_zones {
+                    if z.kind == GrenadeZoneKind::GravityVortex
+                        && z.remaining_secs > 0.0
+                        && z.owner_team != world.hero_team
+                        && (world.soldier_pos.y - z.pos.y).abs() <= z.height
+                    {
+                        let to_c = Vec3::new(z.pos.x - world.soldier_pos.x, 0.0, z.pos.z - world.soldier_pos.z);
+                        let d = to_c.length();
+                        if d <= z.radius && d > config.combat.vortex_center_deadzone {
+                            let step = (z.dps * dt).min((d - config.combat.vortex_center_deadzone).max(0.0));
+                            vortex_pull += (to_c / d) * step;
+                        }
+                    }
+                }
+            }
             if world.is_moving {
-                let desired_delta = world.move_input.normalize() * speed * dt;
+                let desired_delta = world.move_input.normalize() * speed * dt + vortex_pull;
                 controller.translation = Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
             } else {
-                controller.translation = Some(Vec3::new(0.0, grav_y, 0.0));
+                controller.translation = Some(Vec3::new(vortex_pull.x, grav_y, vortex_pull.z));
             }
             }
         }
@@ -14884,6 +14971,10 @@ fn step_shooting_and_grenade_spawn(
                     toxic_pool_dps: active_w.toxic_pool_dps,
                     toxic_slow_ratio: active_w.toxic_slow_ratio,
                     piercing: active_w.piercing || active_w.weapon_kind == WeaponKind::SpinningBlade,
+                    remaining_bounces: active_w.max_bounces,
+                    bounce_damage_bonus_pct: active_w.bounce_damage_bonus_pct,
+                    water_skip_range_bonus: active_w.water_skip_range_bonus,
+                    water_skipped: false,
                     hit_entity_keys: Vec::new(),
                 },
                 Transform::from_translation(muzzle_pos),
@@ -15878,6 +15969,82 @@ fn apply_aoe_explosion(
 }
 
 
+fn compute_entity_ricochet_dir(
+    world: &AuthoritativeWorldState,
+    impact_pos: Vec3,
+    incoming_vel: Vec3,
+    fallback_normal: Vec3,
+    owner_team: TeamId,
+    max_search_dist: f32,
+    hit_entity_keys: &[u64],
+) -> Vec3 {
+    let mut best_dir: Option<(f32, Vec3)> = None;
+    let search_r = max_search_dist.clamp(2.0, 16.0);
+
+    for p in &world.players {
+        if p.is_dead || p.hero_team == owner_team {
+            continue;
+        }
+        let key = 1_000_000_u64 + p.slot_index as u64;
+        if hit_entity_keys.contains(&key) {
+            continue;
+        }
+        let target_pt = p.soldier_pos + Vec3::Y * 1.1;
+        let to_t = target_pt - impact_pos;
+        let d = to_t.length();
+        if d > 0.2 && d <= search_r && best_dir.map_or(true, |(bd, _)| d < bd) {
+            best_dir = Some((d, to_t / d));
+        }
+    }
+    if best_dir.is_none() {
+        for c in &world.creeps {
+            if c.is_dead || c.team == owner_team {
+                continue;
+            }
+            let key = 3_000_000_u64 + c.id;
+            if hit_entity_keys.contains(&key) {
+                continue;
+            }
+            let target_pt = c.pos + Vec3::Y * 0.9;
+            let to_t = target_pt - impact_pos;
+            let d = to_t.length();
+            if d > 0.2 && d <= search_r && best_dir.map_or(true, |(bd, _)| d < bd) {
+                best_dir = Some((d, to_t / d));
+            }
+        }
+    }
+    if best_dir.is_none() {
+        for (t_idx, t) in world.targets.iter().enumerate() {
+            if t.is_dead {
+                continue;
+            }
+            let key = 4_000_000_u64 + t_idx as u64;
+            if hit_entity_keys.contains(&key) {
+                continue;
+            }
+            let target_pt = t.base_pos + Vec3::Y * 1.1;
+            let to_t = target_pt - impact_pos;
+            let d = to_t.length();
+            if d > 0.2 && d <= search_r && best_dir.map_or(true, |(bd, _)| d < bd) {
+                best_dir = Some((d, to_t / d));
+            }
+        }
+    }
+    if let Some((_, dir)) = best_dir {
+        return dir;
+    }
+
+    let n = Vec3::new(fallback_normal.x, 0.0, fallback_normal.z).normalize_or_zero();
+    let v_flat = Vec3::new(incoming_vel.x, 0.0, incoming_vel.z).normalize_or_zero();
+    let refl = if n.length_squared() > 0.01 {
+        let r = v_flat - 2.0 * v_flat.dot(n) * n;
+        if r.length_squared() > 0.01 { r.normalize() } else { -v_flat }
+    } else {
+        Vec3::new(v_flat.x * 0.707 - v_flat.z * 0.707, 0.0, v_flat.x * 0.707 + v_flat.z * 0.707).normalize_or_zero()
+    };
+    if refl.length_squared() > 0.01 { refl } else { Vec3::X }
+}
+
 fn creep_toxic_slow_at(pools: &[ActiveToxicPool], pos: Vec3, team: TeamId) -> f32 {
     let mut mult = 1.0_f32;
     for pool in pools {
@@ -16033,7 +16200,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex => {
                 let water_hit = sample_water_surface_at(&config, pos);
                 let ground_y = sample_terrain_top_y(&config, pos.x, pos.z);
                 let zone_y = water_hit.map(|(wy, _)| wy.max(ground_y)).unwrap_or(ground_y.max(pos.y - 0.35));
@@ -16044,6 +16211,7 @@ fn shared_authoritative_react_system(
                     GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0),
                     GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength),
                     GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0),
+                    GrenadeKind::GravityVortex => (GrenadeZoneKind::GravityVortex, config.combat.vortex_zone_height, eff_strength),
                     _ => unreachable!(),
                 };
                 world.grenade_zones.push(ActiveGrenadeZone {
@@ -16191,7 +16359,7 @@ fn shared_authoritative_react_system(
                 if p.hero_team == bullet.owner_team || p.courier_is_dead {
                     continue;
                 }
-                if bullet.piercing
+                if !bullet.hit_entity_keys.is_empty()
                     && bullet
                         .hit_entity_keys
                         .contains(&(2_000_000_u64 + p.slot_index as u64))
@@ -16221,7 +16389,7 @@ fn shared_authoritative_react_system(
                 if Some(p.slot_index) == bullet.owner_slot || p.hero_team == bullet.owner_team || p.is_dead {
                     continue;
                 }
-                if bullet.piercing
+                if !bullet.hit_entity_keys.is_empty()
                     && bullet
                         .hit_entity_keys
                         .contains(&(1_000_000_u64 + p.slot_index as u64))
@@ -16259,7 +16427,7 @@ fn shared_authoritative_react_system(
                 if c.is_dead {
                     continue;
                 }
-                if bullet.piercing
+                if !bullet.hit_entity_keys.is_empty()
                     && bullet
                         .hit_entity_keys
                         .contains(&(3_000_000_u64 + c.id))
@@ -16301,13 +16469,13 @@ fn shared_authoritative_react_system(
                         true
                     }
                 })
-                .map(|(hit_ent, hit)| (hit_ent, hit.point, hit.toi))
+                .map(|(hit_ent, hit)| (hit_ent, hit.point, hit.toi, hit.normal))
         } else {
             None
         };
 
         let hero_wins = match (best_hero_hit, ray_hit.as_ref()) {
-            (Some((_, h_toi)), Some((_, _, s_toi))) => h_toi <= *s_toi,
+            (Some((_, h_toi)), Some((_, _, s_toi, _))) => h_toi <= *s_toi,
             (Some(_), None) => true,
             _ => false,
         };
@@ -16427,8 +16595,9 @@ fn shared_authoritative_react_system(
                 trauma_max: config.combat.shot_fire_trauma_max,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            let hero_key = 1_000_000_u64 + world.players[enemy_idx].slot_index as u64;
             if bullet.piercing {
-                bullet.hit_entity_keys.push(1_000_000_u64 + world.players[enemy_idx].slot_index as u64);
+                bullet.hit_entity_keys.push(hero_key);
                 tf.translation = new_pos;
                 if bullet.remaining_range <= 0.0 {
                     commands.entity(entity).despawn();
@@ -16440,6 +16609,29 @@ fn shared_authoritative_react_system(
                         vfx_source: bullet.vfx_source.clone(),
                     });
                 }
+            } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
+                bullet.hit_entity_keys.push(hero_key);
+                let fallback_n = (impact_pos - world.players[enemy_idx].soldier_pos).normalize_or_zero();
+                let next_dir = compute_entity_ricochet_dir(
+                    &world,
+                    impact_pos,
+                    bullet.velocity,
+                    fallback_n,
+                    bullet.owner_team,
+                    bullet.remaining_range,
+                    &bullet.hit_entity_keys,
+                );
+                let speed = bullet.velocity.length().max(1.0);
+                bullet.velocity = next_dir * speed;
+                bullet.remaining_bounces -= 1;
+                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                tf.translation = impact_pos + next_dir * 0.35;
+                world.bullets_snapshot.push(BulletSnapshot {
+                    id: bullet.id,
+                    translation: tf.translation,
+                    velocity: bullet.velocity,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
             } else {
                 commands.entity(entity).despawn();
             }
@@ -16447,7 +16639,7 @@ fn shared_authoritative_react_system(
         }
 
         let courier_wins = match (best_courier_hit, ray_hit.as_ref()) {
-            (Some((_, cour_toi)), Some((_, _, s_toi))) => cour_toi <= *s_toi,
+            (Some((_, cour_toi)), Some((_, _, s_toi, _))) => cour_toi <= *s_toi,
             (Some(_), None) => true,
             _ => false,
         };
@@ -16545,8 +16737,9 @@ fn shared_authoritative_react_system(
                 trauma_max: config.combat.shot_fire_trauma_max,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            let cour_key = 2_000_000_u64 + world.players[cour_p_idx].slot_index as u64;
             if bullet.piercing {
-                bullet.hit_entity_keys.push(2_000_000_u64 + world.players[cour_p_idx].slot_index as u64);
+                bullet.hit_entity_keys.push(cour_key);
                 tf.translation = new_pos;
                 if bullet.remaining_range <= 0.0 {
                     commands.entity(entity).despawn();
@@ -16558,6 +16751,29 @@ fn shared_authoritative_react_system(
                         vfx_source: bullet.vfx_source.clone(),
                     });
                 }
+            } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
+                bullet.hit_entity_keys.push(cour_key);
+                let fallback_n = (impact_pos - world.players[cour_p_idx].courier_pos).normalize_or_zero();
+                let next_dir = compute_entity_ricochet_dir(
+                    &world,
+                    impact_pos,
+                    bullet.velocity,
+                    fallback_n,
+                    bullet.owner_team,
+                    bullet.remaining_range,
+                    &bullet.hit_entity_keys,
+                );
+                let speed = bullet.velocity.length().max(1.0);
+                bullet.velocity = next_dir * speed;
+                bullet.remaining_bounces -= 1;
+                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                tf.translation = impact_pos + next_dir * 0.35;
+                world.bullets_snapshot.push(BulletSnapshot {
+                    id: bullet.id,
+                    translation: tf.translation,
+                    velocity: bullet.velocity,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
             } else {
                 commands.entity(entity).despawn();
             }
@@ -16565,7 +16781,7 @@ fn shared_authoritative_react_system(
         }
 
         let creep_wins = match (best_creep_hit, ray_hit.as_ref()) {
-            (Some((_, c_toi)), Some((_, _, s_toi))) => c_toi <= *s_toi,
+            (Some((_, c_toi)), Some((_, _, s_toi, _))) => c_toi <= *s_toi,
             (Some(_), None) => true,
             _ => false,
         };
@@ -16766,8 +16982,9 @@ fn shared_authoritative_react_system(
                 trauma_max: config.combat.shot_fire_trauma_max,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            let creep_key = 3_000_000_u64 + world.creeps[c_idx].id;
             if bullet.piercing {
-                bullet.hit_entity_keys.push(3_000_000_u64 + world.creeps[c_idx].id);
+                bullet.hit_entity_keys.push(creep_key);
                 tf.translation = new_pos;
                 if bullet.remaining_range <= 0.0 {
                     commands.entity(entity).despawn();
@@ -16779,13 +16996,36 @@ fn shared_authoritative_react_system(
                         vfx_source: bullet.vfx_source.clone(),
                     });
                 }
+            } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
+                bullet.hit_entity_keys.push(creep_key);
+                let fallback_n = (impact_pos - world.creeps[c_idx].pos).normalize_or_zero();
+                let next_dir = compute_entity_ricochet_dir(
+                    &world,
+                    impact_pos,
+                    bullet.velocity,
+                    fallback_n,
+                    bullet.owner_team,
+                    bullet.remaining_range,
+                    &bullet.hit_entity_keys,
+                );
+                let speed = bullet.velocity.length().max(1.0);
+                bullet.velocity = next_dir * speed;
+                bullet.remaining_bounces -= 1;
+                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                tf.translation = impact_pos + next_dir * 0.35;
+                world.bullets_snapshot.push(BulletSnapshot {
+                    id: bullet.id,
+                    translation: tf.translation,
+                    velocity: bullet.velocity,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
             } else {
                 commands.entity(entity).despawn();
             }
             continue;
         }
 
-        if let Some((hit_entity, impact_pos, _)) = ray_hit {
+        if let Some((hit_entity, impact_pos, _, hit_normal)) = ray_hit {
             let mut target_destroyed = false;
             let mut impact_surface = if tree_query.contains(hit_entity) {
                 ImpactSurface::Tree
@@ -16948,6 +17188,37 @@ fn shared_authoritative_react_system(
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
                 });
+            } else if bullet.aoe_radius <= 0.0
+                && bullet.remaining_bounces > 0
+                && bullet.remaining_range > 0.25
+            {
+                if let Some(&t_idx) = target_idx_by_entity.get(&hit_entity) {
+                    let t_key = 4_000_000_u64 + t_idx as u64;
+                    if !bullet.hit_entity_keys.contains(&t_key) {
+                        bullet.hit_entity_keys.push(t_key);
+                    }
+                }
+                let n = hit_normal.normalize_or_zero();
+                let speed = bullet.velocity.length().max(1.0);
+                let mut refl = bullet.velocity - 2.0 * bullet.velocity.dot(n) * n;
+                if n.y.abs() > 0.65 {
+                    refl.y = refl.y.clamp(-0.22 * speed, 0.25 * speed);
+                }
+                let refl_dir = refl.normalize_or_zero();
+                if refl_dir.length_squared() > 0.01 {
+                    bullet.velocity = refl_dir * speed;
+                    bullet.remaining_bounces -= 1;
+                    bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                    tf.translation = impact_pos + n * 0.09;
+                    world.bullets_snapshot.push(BulletSnapshot {
+                        id: bullet.id,
+                        translation: tf.translation,
+                        velocity: bullet.velocity,
+                        vfx_source: bullet.vfx_source.clone(),
+                    });
+                } else {
+                    commands.entity(entity).despawn();
+                }
             } else {
                 commands.entity(entity).despawn();
             }
@@ -17006,6 +17277,28 @@ fn shared_authoritative_react_system(
                         trauma_max: config.combat.shot_fire_trauma_max,
                         vfx_source: bullet.vfx_source.clone(),
                     });
+                    if bullet.remaining_bounces > 0 && !bullet.water_skipped && bullet.remaining_range > 0.25 {
+                        world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                            start: old_pos,
+                            end: wp,
+                            vfx_source: bullet.vfx_source.clone(),
+                        });
+                        bullet.water_skipped = true;
+                        bullet.remaining_bounces -= 1;
+                        bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                        bullet.remaining_range += bullet.water_skip_range_bonus;
+                        let speed = bullet.velocity.length().max(1.0);
+                        let skip_v = Vec3::new(bullet.velocity.x, bullet.velocity.y.abs().clamp(0.6, 2.8), bullet.velocity.z);
+                        bullet.velocity = skip_v.normalize_or_zero() * speed;
+                        tf.translation = wp + Vec3::Y * 0.22;
+                        world.bullets_snapshot.push(BulletSnapshot {
+                            id: bullet.id,
+                            translation: tf.translation,
+                            velocity: bullet.velocity,
+                            vfx_source: bullet.vfx_source.clone(),
+                        });
+                        continue;
+                    }
                 }
             }
 
@@ -17645,14 +17938,49 @@ fn shared_authoritative_react_system(
 
     // به‌روزرسانی مناطق فعال نارنجک‌ها (دود، آتش، ویژن) و اعمال دمیج بر ثانیه نارنجک آتشین
     world.fire_grenade_burn_active = false;
+    world.vortex_pull_active = false;
     for p in &mut world.players {
         p.fire_grenade_burn_active = false;
+        p.vortex_pull_active = false;
     }
     let mut active_gzones = std::mem::take(&mut world.grenade_zones);
     for zone in &mut active_gzones {
         zone.remaining_secs -= dt;
         if zone.remaining_secs <= 0.0 {
             continue;
+        }
+        if zone.kind == GrenadeZoneKind::GravityVortex && zone.dps > 0.0 {
+            for p_idx in 0..world.players.len() {
+                if world.players[p_idx].is_dead
+                    || world.players[p_idx].hero_team == zone.owner_team
+                    || world.players[p_idx].bullet_immunity_remaining > 0.0
+                {
+                    continue;
+                }
+                let h_pos = world.players[p_idx].soldier_pos;
+                let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    world.players[p_idx].vortex_pull_active = true;
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.vortex_pull_active = true;
+                    }
+                }
+            }
+            for c_idx in 0..world.creeps.len() {
+                if world.creeps[c_idx].is_dead || world.creeps[c_idx].team == zone.owner_team {
+                    continue;
+                }
+                let c_pos = world.creeps[c_idx].pos;
+                let to_c = Vec3::new(zone.pos.x - c_pos.x, 0.0, zone.pos.z - c_pos.z);
+                let flat_d = to_c.length();
+                if flat_d <= zone.radius
+                    && flat_d > config.combat.vortex_center_deadzone
+                    && (c_pos.y - zone.pos.y).abs() <= zone.height
+                {
+                    let step = (zone.dps * 0.85 * dt).min((flat_d - config.combat.vortex_center_deadzone).max(0.0));
+                    world.creeps[c_idx].pos += (to_c / flat_d) * step;
+                }
+            }
         }
         if zone.kind == GrenadeZoneKind::Fire && zone.dps > 0.0 {
             let tick_dmg = zone.dps * dt;
@@ -19742,6 +20070,10 @@ fn step_lane_creeps_system(
                             toxic_pool_dps: 0.0,
                             toxic_slow_ratio: 0.0,
                             piercing: false,
+                            remaining_bounces: 0,
+                            bounce_damage_bonus_pct: 0.0,
+                            water_skip_range_bonus: 0.0,
+                            water_skipped: false,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_pos),
@@ -20601,6 +20933,10 @@ fn step_turrets_system(
                         toxic_pool_dps: 0.0,
                         toxic_slow_ratio: 0.0,
                         piercing: false,
+                        remaining_bounces: 0,
+                        bounce_damage_bonus_pct: 0.0,
+                        water_skip_range_bonus: 0.0,
+                        water_skipped: false,
                         hit_entity_keys: Vec::new(),
                     },
                     Transform::from_translation(muzzle_origin + shot_dir * (t_world_radius + 0.55)),
@@ -20669,6 +21005,10 @@ fn step_turrets_system(
                             toxic_pool_dps: 0.0,
                             toxic_slow_ratio: 0.0,
                             piercing: false,
+                            remaining_bounces: 0,
+                            bounce_damage_bonus_pct: 0.0,
+                            water_skip_range_bonus: 0.0,
+                            water_skipped: false,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_origin + shot_dir * 0.6),

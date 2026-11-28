@@ -750,6 +750,7 @@ fn process_audio_events_system(
                         GrenadeKind::StaminaDrain => (&a.grenade_stamina_drain_detonate_sound, a.grenade_stamina_drain_detonate_volume),
                         GrenadeKind::Disarm => (&a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
                         GrenadeKind::Vision => (&a.grenade_vision_detonate_sound, a.grenade_vision_detonate_volume),
+                        GrenadeKind::GravityVortex => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
                     };
                     play_spatial_sound(
                         &mut commands,
@@ -1724,6 +1725,7 @@ fn update_grenade_zone_loops_system(
                 GrenadeZoneKind::Smoke => a.grenade_smoke_loop_volume,
                 GrenadeZoneKind::Fire => a.grenade_fire_loop_volume,
                 GrenadeZoneKind::Vision => a.grenade_vision_loop_volume,
+                GrenadeZoneKind::GravityVortex => a.grenade_vortex_loop_volume,
             };
             let dist = ctx.listener_pos.distance(z_pos);
             let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
@@ -1741,6 +1743,7 @@ fn update_grenade_zone_loops_system(
             GrenadeZoneKind::Smoke => (&a.grenade_smoke_loop_sound, a.grenade_smoke_loop_volume),
             GrenadeZoneKind::Fire => (&a.grenade_fire_loop_sound, a.grenade_fire_loop_volume),
             GrenadeZoneKind::Vision => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
+            GrenadeZoneKind::GravityVortex => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
         };
         if let Some(handle) = cache.get_or_load(path, &asset_server) {
             let dist = ctx.listener_pos.distance(z_pos);

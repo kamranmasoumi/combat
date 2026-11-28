@@ -302,6 +302,34 @@ impl Material for VisionZoneMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct VortexZoneUniforms {
+    pub core_color: Vec4,
+    pub ring_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct VortexZoneMaterial {
+    #[uniform(0)]
+    pub uniforms: VortexZoneUniforms,
+}
+
+impl Material for VortexZoneMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_vortex_zone.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -353,6 +381,27 @@ pub struct BladeBulletMaterial {
 impl Material for BladeBulletMaterial {
     fn fragment_shader() -> ShaderRef {
         "shaders/vfx_blade_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct GravitonBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for GravitonBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_graviton_bullet.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
@@ -618,6 +667,7 @@ pub enum BulletMaterialHandle {
     Electric(Handle<ElectricBulletMaterial>),
     Flame(Handle<FlameBulletMaterial>),
     Blade(Handle<BladeBulletMaterial>),
+    Graviton(Handle<GravitonBulletMaterial>),
     Pistol(Handle<PistolBulletMaterial>),
     Kinetic(Handle<KineticBulletMaterial>),
 }
@@ -677,6 +727,9 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Blade(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Graviton(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Pistol(h) => {
@@ -854,7 +907,9 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<SmokeCloudMaterial>::default())
             .add_plugins(MaterialPlugin::<FireZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<VisionZoneMaterial>::default())
+            .add_plugins(MaterialPlugin::<VortexZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<PistolBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<KineticBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
@@ -917,6 +972,7 @@ fn register_bullet_profile(
     electric_mats: &mut Assets<ElectricBulletMaterial>,
     flame_mats: &mut Assets<FlameBulletMaterial>,
     blade_mats: &mut Assets<BladeBulletMaterial>,
+    graviton_mats: &mut Assets<GravitonBulletMaterial>,
     pistol_mats: &mut Assets<PistolBulletMaterial>,
     kinetic_mats: &mut Assets<KineticBulletMaterial>,
 ) {
@@ -979,6 +1035,9 @@ fn register_bullet_profile(
         "shaders/vfx_blade_bullet.wesl" => {
             BulletMaterialHandle::Blade(blade_mats.add(BladeBulletMaterial { uniforms }))
         }
+        "shaders/vfx_graviton_bullet.wesl" => {
+            BulletMaterialHandle::Graviton(graviton_mats.add(GravitonBulletMaterial { uniforms }))
+        }
         "shaders/vfx_pistol_bullet.wesl" => {
             BulletMaterialHandle::Pistol(pistol_mats.add(PistolBulletMaterial { uniforms }))
         }
@@ -1009,6 +1068,7 @@ fn init_bullet_vfx_registry_system(
     mut electric_mats: ResMut<Assets<ElectricBulletMaterial>>,
     mut flame_mats: ResMut<Assets<FlameBulletMaterial>>,
     mut blade_mats: ResMut<Assets<BladeBulletMaterial>>,
+    mut graviton_mats: ResMut<Assets<GravitonBulletMaterial>>,
     mut pistol_mats: ResMut<Assets<PistolBulletMaterial>>,
     mut kinetic_mats: ResMut<Assets<KineticBulletMaterial>>,
 ) {
@@ -1029,6 +1089,7 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
+        &mut graviton_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1048,6 +1109,7 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
+        &mut graviton_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1066,6 +1128,7 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
+        &mut graviton_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -1083,6 +1146,7 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
+        &mut graviton_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -2047,6 +2111,7 @@ fn process_vfx_events_system(
                         GrenadeKind::StaminaDrain => (ge.stamina_drain_color_rgb, (1.0, 0.92, 0.45), 1.15, 420_000.0, false, true),
                         GrenadeKind::Disarm => (ge.disarm_color_rgb, (0.45, 0.92, 1.0), 1.20, 560_000.0, false, true),
                         GrenadeKind::Vision => (ge.vision_color_rgb, (0.75, 1.0, 0.88), 1.45, 440_000.0, false, false),
+                        GrenadeKind::GravityVortex => (ge.vortex_core_rgb, ge.vortex_ring_rgb, 1.30, 620_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 

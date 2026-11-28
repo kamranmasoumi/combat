@@ -38,7 +38,7 @@ use moba_shared::{
     AncientSnapshot, BarracksSnapshot, ChatMessageEntry, ChatMessageKind,
     CustomPhysicsWorld, PausePhase, PauseSnapshot, soldier_collision_groups, ModelTransformConfig,
     RemotePlayerSnapshot, ServerLobbyPacket, TopBarHeroInfo, TurretSnapshot, SharedFogOfWar,
-    WeaponKind, CHANNEL_RELIABLE_LOBBY,
+    GrenadeKind, GrenadeZoneKind, GrenadeZoneSnapshot, WeaponKind, CHANNEL_RELIABLE_LOBBY,
     BulletVfxSource, FOW_GRID_H, FOW_GRID_W, ColliderDisabled, GameConfig,
     GameplayFxEvent, HeroKillRewardEntry, ItemsConfig, MapObjectId, MobaSharedPhysicsPlugin, PhysicsRole, PhysicsSoldier,
     ScoreboardHeroInfo, ServerWorldSnapshot, SpectatorCameraMode, SpectatorFogMode, SpectatorPlaybackSnapshot, Stance, TeamId, UpperBodyAction, Velocity, CHANNEL_RELIABLE_FX,
@@ -59,7 +59,7 @@ mod updater_client;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -189,10 +189,14 @@ fn main() {
             weapon_damage: h.weapon.damage,
             projectile_speed: h.weapon.projectile_speed,
             weapon_max_range: h.weapon.max_range,
+            grenade_kind: h.grenade.kind,
             grenade_charges: h.grenade.max_charges,
             grenade_max_charges: h.grenade.max_charges,
             grenade_recharge_remaining: 0.0,
             grenade_throw_duration_secs: h.grenade.throw_duration_secs,
+            sonic_debuff_remaining: 0.0,
+            sonic_debuff_total: 0.0,
+            disarm_remaining: 0.0,
             last_hits: 0,
             denies: 0,
             assists: 0,
@@ -396,6 +400,7 @@ fn main() {
                     environment_vfx_and_water_animation_system,
                     update_swing_rope_visual_system,
                     sync_toxic_pools_visual_system,
+                    sync_grenade_zones_visual_system,
                     sync_electric_beams_visual_system,
                     gameplay_fx_system,
                     level_up_vfx_system,
@@ -1053,6 +1058,7 @@ struct ClientRenderState {
     swing_pulley_pos: Option<Vec3>,
     swing_throw_progress: f32,
     toxic_pools: Vec<moba_shared::ToxicPoolSnapshot>,
+    grenade_zones: Vec<GrenadeZoneSnapshot>,
     electric_beams: Vec<moba_shared::ElectricBeamSnapshot>,
     is_dead: bool,
     death_anim_name: String,
@@ -1103,6 +1109,7 @@ impl ClientRenderState {
             swing_pulley_pos: None,
             swing_throw_progress: 0.0,
             toxic_pools: Vec::new(),
+            grenade_zones: Vec::new(),
             electric_beams: Vec::new(),
             is_dead: false,
             death_anim_name: String::new(),
@@ -1385,6 +1392,9 @@ fn on_exit_ingame_system(
     audio_ctx.in_game = false;
     audio_ctx.in_hero_select = false;
     audio_ctx.active_beams.clear();
+    audio_ctx.sonic_debuff_remaining = 0.0;
+    audio_ctx.sonic_debuff_total = 0.0;
+    audio_ctx.active_grenade_zones.clear();
     audio_ctx.active_courier_pos = None;
     audio_ctx.running_creeps_nearest_pos = None;
     audio_ctx.running_creeps_count = 0;
@@ -2942,6 +2952,159 @@ fn sync_toxic_pools_visual_system(
 
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Component)]
+enum GrenadeZoneVisualHandle {
+    Smoke(Handle<SmokeCloudMaterial>),
+    Fire(Handle<FireZoneMaterial>),
+    Vision(Handle<VisionZoneMaterial>),
+}
+
+#[derive(Component)]
+struct GrenadeZoneVisual {
+    id: u64,
+    kind: GrenadeZoneKind,
+}
+
+#[derive(SystemParam)]
+struct GrenadeZoneMaterials<'w> {
+    smoke_mats: ResMut<'w, Assets<SmokeCloudMaterial>>,
+    fire_mats: ResMut<'w, Assets<FireZoneMaterial>>,
+    vision_mats: ResMut<'w, Assets<VisionZoneMaterial>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_grenade_zones_visual_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    match_flow: Res<ClientMatchFlow>,
+    render_state: Res<ClientRenderState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut zone_mats: GrenadeZoneMaterials,
+    mut zone_q: Query<(Entity, &GrenadeZoneVisual, &GrenadeZoneVisualHandle, &mut Transform)>,
+) {
+    let t_secs = time.elapsed_secs();
+    if !match_flow.is_in_game() {
+        for (ent, _, _, _) in &zone_q {
+            safe_despawn(&mut commands, ent);
+        }
+        return;
+    }
+
+    let ge = &config.fx.grenade_explosion_vfx;
+    let mut existing_ids = Vec::new();
+    for (ent, zvis, handle, mut tf) in &mut zone_q {
+        if let Some(snap) = render_state.grenade_zones.iter().find(|z| z.id == zvis.id && z.kind == zvis.kind) {
+            existing_ids.push(zvis.id);
+            let frac = (snap.remaining_secs / snap.total_duration.max(0.1)).clamp(0.0, 1.0);
+            match handle {
+                GrenadeZoneVisualHandle::Smoke(mat_h) => {
+                    let expand = (1.0 - (1.0 - (snap.total_duration - snap.remaining_secs).min(0.45) / 0.45).powi(2)).clamp(0.35, 1.0);
+                    tf.translation = snap.pos + Vec3::Y * (snap.height * 0.42);
+                    tf.scale = Vec3::new(snap.radius * expand, snap.height * 0.55 * expand, snap.radius * expand);
+                    if let Some(mut mat) = zone_mats.smoke_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::Fire(mat_h) => {
+                    let pulse = 0.96 + 0.04 * (t_secs * 7.0 + snap.id as f32).sin();
+                    tf.translation = snap.pos + Vec3::Y * 0.08;
+                    tf.scale = Vec3::new(snap.radius * pulse, 1.0, snap.radius * pulse);
+                    if let Some(mut mat) = zone_mats.fire_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::Vision(mat_h) => {
+                    tf.translation = snap.pos + Vec3::Y * 0.10;
+                    tf.scale = Vec3::new(snap.radius, 1.0, snap.radius);
+                    if let Some(mut mat) = zone_mats.vision_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                    }
+                }
+            }
+        } else {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+
+    for snap in &render_state.grenade_zones {
+        if existing_ids.contains(&snap.id) {
+            continue;
+        }
+        let seed = (snap.id as f32) * 0.73;
+        match snap.kind {
+            GrenadeZoneKind::Smoke => {
+                let c = ge.smoke_color_rgb;
+                let mat_h = zone_mats.smoke_mats.add(SmokeCloudMaterial {
+                    uniforms: SmokeCloudUniforms {
+                        base_color: Vec4::new(c.0, c.1, c.2, 1.0),
+                        shadow_color: Vec4::new(c.0 * 0.62, c.1 * 0.64, c.2 * 0.68, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, ge.smoke_alpha),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::Smoke(mat_h.clone()),
+                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(32, 18))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * (snap.height * 0.42))
+                        .with_scale(Vec3::new(snap.radius * 0.4, snap.height * 0.3, snap.radius * 0.4)),
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::Fire => {
+                let fc = ge.fire_core_rgb;
+                let fe = ge.fire_edge_rgb;
+                let mat_h = zone_mats.fire_mats.add(FireZoneMaterial {
+                    uniforms: FireZoneUniforms {
+                        core_color: Vec4::new(fc.0, fc.1, fc.2, 1.0),
+                        edge_color: Vec4::new(fe.0, fe.1, fe.2, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, 3.2),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::Fire(mat_h.clone()),
+                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.08)
+                        .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                    PointLight {
+                        color: Color::srgb(fc.0, fc.1, fc.2),
+                        intensity: 180_000.0,
+                        range: (snap.radius * 2.2).clamp(6.0, 18.0),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::Vision => {
+                let vc = ge.vision_color_rgb;
+                let mat_h = zone_mats.vision_mats.add(VisionZoneMaterial {
+                    uniforms: VisionZoneUniforms {
+                        ring_color: Vec4::new(vc.0, vc.1, vc.2, 1.0),
+                        fill_color: Vec4::new(vc.0 * 0.35, vc.1 * 0.55, vc.2 * 0.45, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, 2.6),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::Vision(mat_h.clone()),
+                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.10)
+                        .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                    NotShadowCaster,
+                ));
+            }
+        }
+    }
+}
+
 fn sync_electric_beams_visual_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -4286,6 +4449,7 @@ fn client_receive_snapshot_and_sync_system(
         render_state.swing_pulley_pos = snap.swing_pulley_pos;
         render_state.swing_throw_progress = snap.swing_throw_progress;
         render_state.toxic_pools = snap.toxic_pools;
+        render_state.grenade_zones = snap.grenade_zones;
         render_state.electric_beams = snap.electric_beams;
         render_state.is_dead = snap.is_dead;
         render_state.death_anim_name = snap.death_anim_name;
@@ -4494,9 +4658,20 @@ fn client_receive_snapshot_and_sync_system(
 
         for g_snap in &snap.grenades {
             if !seen_grenades.contains(&g_snap.id) {
+                let ge = &config.fx.grenade_explosion_vfx;
+                let led_rgb = match g_snap.kind {
+                    GrenadeKind::Explosive => ge.fireball_edge_rgb,
+                    GrenadeKind::Smoke => ge.smoke_color_rgb,
+                    GrenadeKind::Sonic => ge.sonic_color_rgb,
+                    GrenadeKind::Fire => ge.fire_core_rgb,
+                    GrenadeKind::Slow => ge.slow_color_rgb,
+                    GrenadeKind::StaminaDrain => ge.stamina_drain_color_rgb,
+                    GrenadeKind::Disarm => ge.disarm_color_rgb,
+                    GrenadeKind::Vision => ge.vision_color_rgb,
+                };
                 let led_mat = fx_res.materials.add(StandardMaterial {
-                    base_color: Color::srgb(1.0, 0.12, 0.08),
-                    emissive: LinearRgba::new(14.0, 0.6, 0.4, 1.0),
+                    base_color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
+                    emissive: LinearRgba::new(led_rgb.0 * 12.0, led_rgb.1 * 12.0, led_rgb.2 * 12.0, 1.0),
                     unlit: true,
                     ..default()
                 });
@@ -4511,11 +4686,14 @@ fn client_receive_snapshot_and_sync_system(
                         grenade_physics_bundle(
                             &config,
                             g_snap.id,
+                            g_snap.kind,
                             0,
                             TeamId::Dawn,
                             1.5,
                             0.0,
                             1.0,
+                            0.0,
+                            0.0,
                             g_snap.translation,
                             g_snap.rotation,
                             g_snap.linear_velocity,
@@ -4529,7 +4707,7 @@ fn client_receive_snapshot_and_sync_system(
                             MeshMaterial3d(led_mat),
                             Transform::from_xyz(0.0, config.physics.grenade_collider_radius * 0.9, 0.0),
                             PointLight {
-                                color: Color::srgb(1.0, 0.10, 0.08),
+                                color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
                                 intensity: 95_000.0,
                                 range: 5.5,
                                 shadow_maps_enabled: false,
@@ -4753,6 +4931,7 @@ fn spawn_fx_from_server_event(
         GameplayFxEvent::GrenadeExploded {
             pos,
             aoe_radius,
+            grenade_kind,
             in_water,
             water_y,
             trauma_add,
@@ -4761,12 +4940,14 @@ fn spawn_fx_from_server_event(
         } => {
             audio_q.0.push(ClientAudioEvent::GrenadeExploded {
                 pos,
+                grenade_kind,
                 in_water,
                 weapon_source: weapon_source.clone(),
             });
             vfx_q.0.push(ClientVfxEvent::GrenadeExploded {
                 pos,
                 aoe_radius,
+                grenade_kind,
                 in_water,
                 water_y,
                 weapon_source,
@@ -8954,15 +9135,17 @@ fn update_hero_hud_system(
         **t = format!("[E] {} {}/{}", tag, h.ammo_in_mag, base_mag);
     }
     if let Ok(mut t) = extra_stats.grenade_q.single_mut() {
+        let g_tag = h.grenade_kind.short_label();
         if h.grenade_charges < h.grenade_max_charges && h.grenade_recharge_remaining > 0.0 {
             **t = format!(
-                "[F] GRN {}/{} ({}s)",
+                "[F] {} {}/{} ({}s)",
+                g_tag,
                 h.grenade_charges,
                 h.grenade_max_charges,
                 h.grenade_recharge_remaining.ceil() as u32
             );
         } else {
-            **t = format!("[F] GRN {}/{}", h.grenade_charges, h.grenade_max_charges);
+            **t = format!("[F] {} {}/{}", g_tag, h.grenade_charges, h.grenade_max_charges);
         }
     }
 
@@ -10945,7 +11128,49 @@ fn match_overlay_ui_system(
 
                     spawn_stat_bar_row(sp, "DMG", "Primary Weapon", format!("{:.0} dmg x{} | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m", h.weapon.damage, h.weapon.pellets_per_shot, h.weapon.fire_rate_secs, h.weapon.magazine_size, h.weapon.reload_duration_secs, h.weapon.max_range), (h.weapon.damage * h.weapon.pellets_per_shot as f32) / 140.0, Color::srgb(0.98, 0.42, 0.35));
                     spawn_stat_bar_row(sp, "PST", "Secondary Pistol", format!("{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m", h.pistol.damage, h.pistol.fire_rate_secs, h.pistol.magazine_size, h.pistol.reload_duration_secs, h.pistol.max_range), h.pistol.damage / 40.0, Color::srgb(0.75, 0.80, 0.95));
-                    spawn_stat_bar_row(sp, "GRN", "Tactical Grenade", format!("{:.0} dmg | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.damage, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs), h.grenade.damage / 220.0, Color::srgb(0.98, 0.58, 0.20));
+                    let (g_desc, g_ratio, g_col) = match h.grenade.kind {
+                        GrenadeKind::Explosive => (
+                            format!("{:.0} dmg | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.damage, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs),
+                            h.grenade.damage / 220.0,
+                            Color::srgb(0.98, 0.45, 0.16),
+                        ),
+                        GrenadeKind::Smoke => (
+                            format!("FoW Cloud {:.1}s | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs),
+                            h.grenade.effect_duration_secs / 10.0,
+                            Color::srgb(0.84, 0.88, 0.94),
+                        ),
+                        GrenadeKind::Sonic => (
+                            format!("-{:.0}% Vis & Mute {:.1}s | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_strength,
+                            Color::srgb(0.68, 0.92, 1.0),
+                        ),
+                        GrenadeKind::Fire => (
+                            format!("{:.0} DPS ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_strength / 70.0,
+                            Color::srgb(1.0, 0.52, 0.12),
+                        ),
+                        GrenadeKind::Slow => (
+                            format!("-{:.0}% Move ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_strength / 0.65,
+                            Color::srgb(0.24, 0.78, 1.0),
+                        ),
+                        GrenadeKind::StaminaDrain => (
+                            format!("Zero Stamina ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_duration_secs / 5.0,
+                            Color::srgb(0.95, 0.78, 0.18),
+                        ),
+                        GrenadeKind::Disarm => (
+                            format!("No Fire ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_duration_secs / 4.5,
+                            Color::srgb(0.88, 0.28, 1.0),
+                        ),
+                        GrenadeKind::Vision => (
+                            format!("Team Vision {:.1}m ({:.1}s) | CD {:.0}s", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.recharge_secs),
+                            h.grenade.aoe_radius / 20.0,
+                            Color::srgb(0.24, 1.0, 0.62),
+                        ),
+                    };
+                    spawn_stat_bar_row(sp, h.grenade.kind.short_label(), h.grenade.kind.display_name(), g_desc, g_ratio, g_col);
 
                     sp.spawn((
                         Node {
@@ -17761,6 +17986,14 @@ fn sync_audio_context_system(
     p.audio_ctx.running_creeps_count = running_count;
 
     p.audio_ctx.active_beams.clear();
+    p.audio_ctx.active_grenade_zones.clear();
+    if in_game && !p.render_state.is_dead {
+        p.audio_ctx.sonic_debuff_remaining = p.hero_hud.0.sonic_debuff_remaining;
+        p.audio_ctx.sonic_debuff_total = p.hero_hud.0.sonic_debuff_total;
+    } else {
+        p.audio_ctx.sonic_debuff_remaining = 0.0;
+        p.audio_ctx.sonic_debuff_total = 0.0;
+    }
     if in_game {
         for b in &p.render_state.electric_beams {
             p.audio_ctx.active_beams.push(ActiveBeamAudio {
@@ -17770,6 +18003,9 @@ fn sync_audio_context_system(
                 end_pos: b.end_pos,
                 hit_any: b.hit_any,
             });
+        }
+        for z in &p.render_state.grenade_zones {
+            p.audio_ctx.active_grenade_zones.push((z.id, z.kind, z.pos, z.radius));
         }
     }
 

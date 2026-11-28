@@ -1,7 +1,7 @@
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use moba_shared::{BulletVfxSource, GameConfig, ImpactSurface, ItemsConfig, ShotAudioSource, WeaponKind, WeatherKind};
+use moba_shared::{BulletVfxSource, GameConfig, GrenadeKind, GrenadeZoneKind, ImpactSurface, ItemsConfig, ShotAudioSource, WeaponKind, WeatherKind};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,9 +89,13 @@ impl AudioSettingsState {
         }
         let ch_v = self.channel_volumes[cat.index()].clamp(0.0, 1.0);
         // افکت بم و گنگ شدن صدای محیط و نبرد هنگام کم بودن سلامتی (ضربان قلب و هشدارها دک نمی‌شوند)
-        let duck = match cat {
-            AudioCategory::Alerts | AudioCategory::Ui => 1.0,
-            _ => low_hp_duck,
+        let duck = if low_hp_duck <= 0.0001 {
+            0.0
+        } else {
+            match cat {
+                AudioCategory::Alerts | AudioCategory::Ui => 1.0,
+                _ => low_hp_duck,
+            }
         };
         (self.master_volume * ch_v * duck).clamp(0.0, 1.0)
     }
@@ -116,6 +120,7 @@ pub enum ClientAudioEvent {
     },
     GrenadeExploded {
         pos: Vec3,
+        grenade_kind: GrenadeKind,
         in_water: bool,
         weapon_source: Option<BulletVfxSource>,
     },
@@ -221,6 +226,9 @@ pub struct AudioFrameContext {
     pub running_creeps_nearest_pos: Option<Vec3>,
     pub running_creeps_count: usize,
     pub active_beams: Vec<ActiveBeamAudio>,
+    pub sonic_debuff_remaining: f32,
+    pub sonic_debuff_total: f32,
+    pub active_grenade_zones: Vec<(u64, GrenadeZoneKind, Vec3, f32)>,
 }
 
 #[derive(Resource, Default)]
@@ -290,6 +298,15 @@ struct AmbientZoneLoop {
 }
 
 #[derive(Component)]
+struct SonicTinnitusLoop;
+
+#[derive(Component)]
+struct GrenadeZoneLoopAudio {
+    zone_id: u64,
+    kind: GrenadeZoneKind,
+}
+
+#[derive(Component)]
 struct BeamWeaponLoopAudio {
     beam_id: u64,
     hero_id: String,
@@ -318,6 +335,8 @@ struct AudioRuntimeTimers {
     ambient_spawned: bool,
     rain_loop_spawned: bool,
     snow_loop_spawned: bool,
+    sonic_tinnitus_loop_spawned: bool,
+    sonic_muted: bool,
     rain_audio_blend: f32,
     snow_audio_blend: f32,
     pending_thunder_timers: Vec<(f32, f32)>,
@@ -366,6 +385,7 @@ impl Plugin for MobaAudioPlugin {
                     update_locomotion_and_low_hp_audio_system,
                     update_loops_and_ambient_zones_system,
                     update_beam_weapon_loops_system,
+                    update_grenade_zone_loops_system,
                     sync_audio_sink_volumes_system,
                 )
                     .chain(),
@@ -537,7 +557,9 @@ fn process_audio_events_system(
         return;
     }
 
-    let duck = if timers.low_hp_duck_factor > 0.0 {
+    let duck = if timers.sonic_muted {
+        0.0
+    } else if timers.low_hp_duck_factor > 0.0 {
         timers.low_hp_duck_factor
     } else {
         1.0
@@ -679,6 +701,7 @@ fn process_audio_events_system(
             }
             ClientAudioEvent::GrenadeExploded {
                 pos,
+                grenade_kind,
                 in_water,
                 weapon_source,
             } => {
@@ -708,10 +731,21 @@ fn process_audio_events_system(
                         );
                     }
                 } else {
-                    let (sound_path, vol) = if in_water {
-                        (&a.grenade_water_explosion_sound, a.grenade_water_explosion_volume)
-                    } else {
-                        (&a.grenade_explosion_sound, a.grenade_explosion_volume)
+                    let (sound_path, vol) = match grenade_kind {
+                        GrenadeKind::Explosive => {
+                            if in_water {
+                                (&a.grenade_water_explosion_sound, a.grenade_water_explosion_volume)
+                            } else {
+                                (&a.grenade_explosion_sound, a.grenade_explosion_volume)
+                            }
+                        }
+                        GrenadeKind::Smoke => (&a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
+                        GrenadeKind::Sonic => (&a.grenade_sonic_detonate_sound, a.grenade_sonic_detonate_volume),
+                        GrenadeKind::Fire => (&a.grenade_fire_detonate_sound, a.grenade_fire_detonate_volume),
+                        GrenadeKind::Slow => (&a.grenade_slow_detonate_sound, a.grenade_slow_detonate_volume),
+                        GrenadeKind::StaminaDrain => (&a.grenade_stamina_drain_detonate_sound, a.grenade_stamina_drain_detonate_volume),
+                        GrenadeKind::Disarm => (&a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
+                        GrenadeKind::Vision => (&a.grenade_vision_detonate_sound, a.grenade_vision_detonate_volume),
                     };
                     play_spatial_sound(
                         &mut commands,
@@ -1022,13 +1056,22 @@ fn update_locomotion_and_low_hp_audio_system(
         timers.heartbeat_timer = 0.0;
     }
 
+    let sonic_active = ctx.in_game && !ctx.hero_is_dead && ctx.sonic_debuff_remaining > 0.0;
+    timers.sonic_muted = sonic_active;
     if timers.low_hp_duck_factor <= 0.0 {
         timers.low_hp_duck_factor = 1.0;
     }
     timers.low_hp_duck_factor = timers.low_hp_duck_factor + (target_duck - timers.low_hp_duck_factor) * (6.0 * dt).clamp(0.0, 1.0);
 
     for mut bg in &mut vignette_q {
-        bg.0 = Color::srgba(0.86, 0.05, 0.05, vignette_alpha);
+        if sonic_active {
+            let s_fade = (ctx.sonic_debuff_remaining / ctx.sonic_debuff_total.max(0.1)).clamp(0.0, 1.0);
+            let sc = config.fx.grenade_explosion_vfx.sonic_color_rgb;
+            let s_alpha = config.fx.grenade_explosion_vfx.sonic_vignette_max_alpha * (0.35 + 0.65 * s_fade);
+            bg.0 = Color::srgba(sc.0, sc.1, sc.2, s_alpha.max(vignette_alpha));
+        } else {
+            bg.0 = Color::srgba(0.86, 0.05, 0.05, vignette_alpha);
+        }
     }
 
     if !ctx.in_game || ctx.hero_is_dead {
@@ -1048,7 +1091,7 @@ fn update_locomotion_and_low_hp_audio_system(
                 &asset_server,
                 &mut cache,
                 &settings,
-                timers.low_hp_duck_factor,
+                if timers.sonic_muted { 0.0 } else { timers.low_hp_duck_factor },
                 AudioCategory::Movement,
                 &a.shallow_water_step_sound,
                 a.shallow_water_step_volume,
@@ -1075,7 +1118,7 @@ fn update_locomotion_and_low_hp_audio_system(
                     &asset_server,
                     &mut cache,
                     &settings,
-                    timers.low_hp_duck_factor,
+                    if timers.sonic_muted { 0.0 } else { timers.low_hp_duck_factor },
                     AudioCategory::Movement,
                     path,
                     if loco.starts_with("walk_crouching") { base_vol * a.crouch_footstep_volume_multiplier } else { base_vol },
@@ -1119,7 +1162,9 @@ fn update_loops_and_ambient_zones_system(
     mut teleport_loop_q: Query<(&TeleportLoopAudio, &mut Transform, Option<&mut SpatialAudioSink>), (Without<SpatialListener>, Without<CourierFlyLoop>, Without<CreepMarchLoop>, Without<AmbientZoneLoop>, Without<SwingAirLoop>, Without<SwimmingLoop>, Without<HeroSelectMusicLoop>)>,
 ) {
     let a = &config.audio;
-    let duck = if timers.low_hp_duck_factor > 0.0 {
+    let duck = if timers.sonic_muted {
+        0.0
+    } else if timers.low_hp_duck_factor > 0.0 {
         timers.low_hp_duck_factor
     } else {
         1.0
@@ -1402,7 +1447,9 @@ fn sync_audio_sink_volumes_system(
     mut normal_sinks: Query<(&TaggedAudio, &mut AudioSink), Without<SpatialAudioSink>>,
     mut spatial_sinks: Query<(&TaggedAudio, &mut SpatialAudioSink), Without<AudioSink>>,
 ) {
-    let duck = if timers.low_hp_duck_factor > 0.0 {
+    let duck = if timers.sonic_muted {
+        0.0
+    } else if timers.low_hp_duck_factor > 0.0 {
         timers.low_hp_duck_factor
     } else {
         1.0
@@ -1440,7 +1487,9 @@ fn update_beam_weapon_loops_system(
     }
 
     let a = &config.audio;
-    let duck = if timers.low_hp_duck_factor > 0.0 {
+    let duck = if timers.sonic_muted {
+        0.0
+    } else if timers.low_hp_duck_factor > 0.0 {
         timers.low_hp_duck_factor
     } else {
         1.0
@@ -1556,6 +1605,108 @@ fn update_beam_weapon_loops_system(
                     Transform::from_translation(beam.end_pos * a.spatial_scale),
                 ));
             }
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn update_grenade_zone_loops_system(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    config: Res<GameConfig>,
+    settings: Res<AudioSettingsState>,
+    ctx: Res<AudioFrameContext>,
+    mut timers: ResMut<AudioRuntimeTimers>,
+    mut cache: ResMut<AudioAssetCache>,
+    mut tinnitus_q: Query<Option<&mut AudioSink>, With<SonicTinnitusLoop>>,
+    mut zone_loop_q: Query<
+        (Entity, &GrenadeZoneLoopAudio, &mut Transform, Option<&mut SpatialAudioSink>),
+        Without<SpatialListener>,
+    >,
+) {
+    let a = &config.audio;
+
+    if ctx.in_game && !timers.sonic_tinnitus_loop_spawned {
+        if let Some(handle) = cache.get_or_load(&a.grenade_sonic_tinnitus_loop_sound, &asset_server) {
+            commands.spawn((
+                SonicTinnitusLoop,
+                AudioPlayer::new(handle),
+                PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+            ));
+            timers.sonic_tinnitus_loop_spawned = true;
+        }
+    }
+    if let Ok(Some(mut sink)) = tinnitus_q.single_mut() {
+        let target_vol = if ctx.in_game && !ctx.hero_is_dead && ctx.sonic_debuff_remaining > 0.0 {
+            let fade = (ctx.sonic_debuff_remaining / a.grenade_sonic_tinnitus_fade_secs.max(0.05)).clamp(0.0, 1.0);
+            (settings.master_volume * a.grenade_sonic_tinnitus_volume * fade).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        sink.set_volume(Volume::Linear(target_vol));
+    }
+
+    if !ctx.in_game {
+        for (ent, _, _, _) in &zone_loop_q {
+            commands.entity(ent).despawn();
+        }
+        return;
+    }
+
+    let duck = if timers.sonic_muted {
+        0.0
+    } else if timers.low_hp_duck_factor > 0.0 {
+        timers.low_hp_duck_factor
+    } else {
+        1.0
+    };
+
+    let mut active_ids = Vec::new();
+    for (ent, z_audio, mut tf, sink_opt) in &mut zone_loop_q {
+        let Some(&(_, _, z_pos, _)) = ctx
+            .active_grenade_zones
+            .iter()
+            .find(|&&(zid, zkind, _, _)| zid == z_audio.zone_id && zkind == z_audio.kind)
+        else {
+            commands.entity(ent).despawn();
+            continue;
+        };
+        tf.translation = z_pos * config.audio.spatial_scale;
+        if let Some(mut sink) = sink_opt {
+            let base_vol = match z_audio.kind {
+                GrenadeZoneKind::Smoke => a.grenade_smoke_loop_volume,
+                GrenadeZoneKind::Fire => a.grenade_fire_loop_volume,
+                GrenadeZoneKind::Vision => a.grenade_vision_loop_volume,
+            };
+            let dist = ctx.listener_pos.distance(z_pos);
+            let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
+            let vol = settings.effective_gain(AudioCategory::Weapons, duck) * atten * base_vol;
+            sink.set_volume(Volume::Linear(vol));
+        }
+        active_ids.push((z_audio.zone_id, z_audio.kind));
+    }
+
+    for &(zid, zkind, z_pos, _) in &ctx.active_grenade_zones {
+        if active_ids.contains(&(zid, zkind)) {
+            continue;
+        }
+        let (path, base_vol) = match zkind {
+            GrenadeZoneKind::Smoke => (&a.grenade_smoke_loop_sound, a.grenade_smoke_loop_volume),
+            GrenadeZoneKind::Fire => (&a.grenade_fire_loop_sound, a.grenade_fire_loop_volume),
+            GrenadeZoneKind::Vision => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
+        };
+        if let Some(handle) = cache.get_or_load(path, &asset_server) {
+            let dist = ctx.listener_pos.distance(z_pos);
+            let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
+            let vol = settings.effective_gain(AudioCategory::Weapons, duck) * atten * base_vol;
+            commands.spawn((
+                GrenadeZoneLoopAudio { zone_id: zid, kind: zkind },
+                Transform::from_translation(z_pos * config.audio.spatial_scale),
+                GlobalTransform::default(),
+                AudioPlayer::new(handle),
+                PlaybackSettings::LOOP
+                    .with_spatial(true)
+                    .with_volume(Volume::Linear(vol)),
+            ));
         }
     }
 }

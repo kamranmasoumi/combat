@@ -821,7 +821,8 @@ fn item_matches_search(item: &ItemDef, query_lower: &str) -> bool {
             let has_regen = s.hp_regen_bonus.abs() > 0.0001;
             let has_armor = s.armor_bonus.abs() > 0.0001;
             let has_stam = s.max_stamina_bonus.abs() > 0.0001 || s.stamina_regen_bonus.abs() > 0.0001;
-            let has_gren = s.grenade_damage_bonus.abs() > 0.0001
+            let has_gren = s.grenade_power_pct.abs() > 0.0001
+                || s.grenade_duration_pct.abs() > 0.0001
                 || s.grenade_aoe_bonus.abs() > 0.0001
                 || s.grenade_max_charges_bonus != 0
                 || s.grenade_recharge_speed_pct.abs() > 0.0001;
@@ -852,7 +853,7 @@ fn item_matches_search(item: &ItemDef, query_lower: &str) -> bool {
                 || (token == "regen" || token == "heal" || token == "sustain") && has_regen
                 || (token == "armor" || token == "def" || token == "defense") && has_armor
                 || (token == "stamina" || token == "sprint") && has_stam
-                || (token == "grenade" || token == "bomb" || token == "aoe" || token == "blast") && has_gren
+                || (token == "grenade" || token == "bomb" || token == "aoe" || token == "blast" || token == "smoke" || token == "sonic" || token == "fire" || token == "slow" || token == "disarm" || token == "vision" || token == "duration") && has_gren
                 || (token == "invis" || token == "stealth" || token == "shadow") && has_invis
                 || (token == "tp" || token == "teleport" || token == "scroll") && has_tp
                 || (token == "mode" || token == "toggle" || token == "switch") && has_modes

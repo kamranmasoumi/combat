@@ -10,7 +10,7 @@ use bevy_hanabi::prelude::{
     SetPositionSphereModifier, SetVelocitySphereModifier, ShapeDimension, SizeOverLifetimeModifier,
     SpawnerSettings,
 };
-use moba_shared::{particle_physics_bundle, BulletVfxSource, GameConfig, ImpactSurface, WeaponKind, WeaponVfxProfile, WeatherKind};
+use moba_shared::{particle_physics_bundle, BulletVfxSource, GameConfig, GrenadeKind, ImpactSurface, WeaponKind, WeaponVfxProfile, WeatherKind};
 use std::collections::HashMap;
 
 // -----------------------------------------------------------------------------
@@ -206,6 +206,90 @@ pub struct ToxicPoolMaterial {
 impl Material for ToxicPoolMaterial {
     fn fragment_shader() -> ShaderRef {
         "shaders/vfx_toxic_pool.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct SmokeCloudUniforms {
+    pub base_color: Vec4,
+    pub shadow_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SmokeCloudMaterial {
+    #[uniform(0)]
+    pub uniforms: SmokeCloudUniforms,
+}
+
+impl Material for SmokeCloudMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_smoke_cloud.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct FireZoneUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct FireZoneMaterial {
+    #[uniform(0)]
+    pub uniforms: FireZoneUniforms,
+}
+
+impl Material for FireZoneMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_fire_zone.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct VisionZoneUniforms {
+    pub ring_color: Vec4,
+    pub fill_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct VisionZoneMaterial {
+    #[uniform(0)]
+    pub uniforms: VisionZoneUniforms,
+}
+
+impl Material for VisionZoneMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_vision_zone.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
@@ -631,6 +715,7 @@ pub enum ClientVfxEvent {
     GrenadeExploded {
         pos: Vec3,
         aoe_radius: f32,
+        grenade_kind: GrenadeKind,
         in_water: bool,
         water_y: f32,
         weapon_source: Option<BulletVfxSource>,
@@ -766,6 +851,9 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<FlameBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<FlameBeamMaterial>::default())
             .add_plugins(MaterialPlugin::<ToxicPoolMaterial>::default())
+            .add_plugins(MaterialPlugin::<SmokeCloudMaterial>::default())
+            .add_plugins(MaterialPlugin::<FireZoneMaterial>::default())
+            .add_plugins(MaterialPlugin::<VisionZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<PistolBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<KineticBulletMaterial>::default())
@@ -1942,12 +2030,104 @@ fn process_vfx_events_system(
             ClientVfxEvent::GrenadeExploded {
                 pos,
                 aoe_radius,
+                grenade_kind,
                 in_water,
                 water_y,
                 weapon_source,
             } => {
                 let ge = &config.fx.grenade_explosion_vfx;
                 let seed = next_vfx_rand(&mut rng_seed) * 50.0;
+
+                if weapon_source.is_none() && grenade_kind != GrenadeKind::Explosive {
+                    let (core_rgb, edge_rgb, ring_dur_mult, light_intensity, spawn_smoke_burst, spawn_sparks_burst) = match grenade_kind {
+                        GrenadeKind::Smoke => (ge.smoke_color_rgb, (ge.smoke_color_rgb.0 * 0.72, ge.smoke_color_rgb.1 * 0.75, ge.smoke_color_rgb.2 * 0.80), 1.35, 220_000.0, true, false),
+                        GrenadeKind::Sonic => (ge.sonic_color_rgb, (1.0, 1.0, 1.0), 1.25, 950_000.0, false, true),
+                        GrenadeKind::Fire => (ge.fire_core_rgb, ge.fire_edge_rgb, 1.15, 520_000.0, true, true),
+                        GrenadeKind::Slow => (ge.slow_color_rgb, (0.75, 0.96, 1.0), 1.20, 380_000.0, true, false),
+                        GrenadeKind::StaminaDrain => (ge.stamina_drain_color_rgb, (1.0, 0.92, 0.45), 1.15, 420_000.0, false, true),
+                        GrenadeKind::Disarm => (ge.disarm_color_rgb, (0.45, 0.92, 1.0), 1.20, 560_000.0, false, true),
+                        GrenadeKind::Vision => (ge.vision_color_rgb, (0.75, 1.0, 0.88), 1.45, 440_000.0, false, false),
+                        GrenadeKind::Explosive => unreachable!(),
+                    };
+
+                    let ring_mat = mats.shockwave_materials.add(ShockwaveRingMaterial {
+                        uniforms: ShockwaveUniforms {
+                            core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
+                            edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
+                            params: Vec4::new(0.0, ge.fireball_bloom_intensity * 0.55, 10.0, 0.0),
+                        },
+                    });
+                    commands.spawn((
+                        Mesh3d(handles.shockwave_ring_mesh.clone()),
+                        MeshMaterial3d(ring_mat.clone()),
+                        Transform::from_translation(pos + Vec3::Y * 0.14).with_scale(Vec3::splat(0.35)),
+                        NotShadowCaster,
+                        ShockwaveRingInstance {
+                            timer: Timer::from_seconds(ge.shockwave_duration_secs * ring_dur_mult, TimerMode::Once),
+                            start_scale: 0.35,
+                            end_scale: aoe_radius * 1.15,
+                            mat_handle: ring_mat,
+                        },
+                    ));
+
+                    let fb_mat = mats.fireball_materials.add(ExplosionFireballMaterial {
+                        uniforms: ExplosionFireballUniforms {
+                            core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
+                            edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
+                            params: Vec4::new(0.0, ge.fireball_bloom_intensity * 0.65, seed, 0.0),
+                        },
+                    });
+                    let max_r = (aoe_radius * 0.42).clamp(1.2, 3.6);
+                    commands.spawn((
+                        Mesh3d(handles.fireball_sphere_mesh.clone()),
+                        MeshMaterial3d(fb_mat.clone()),
+                        Transform::from_translation(pos + Vec3::Y * 0.55).with_scale(Vec3::splat(0.35)),
+                        NotShadowCaster,
+                        ExplosionFireballInstance {
+                            timer: Timer::from_seconds(ge.fireball_duration_secs * 0.85, TimerMode::Once),
+                            start_scale: 0.35,
+                            end_scale: max_r,
+                            mat_handle: fb_mat,
+                        },
+                    ));
+
+                    if spawn_sparks_burst {
+                        commands.spawn((
+                            ParticleEffect::new(handles.explosion_sparks.clone()),
+                            Transform::from_translation(pos + Vec3::Y * 0.35),
+                            Visibility::default(),
+                            OneShotVfxDespawn {
+                                timer: Timer::from_seconds(0.85, TimerMode::Once),
+                            },
+                        ));
+                    }
+                    if spawn_smoke_burst {
+                        commands.spawn((
+                            ParticleEffect::new(handles.explosion_smoke.clone()),
+                            Transform::from_translation(pos + Vec3::Y * 0.45),
+                            Visibility::default(),
+                            OneShotVfxDespawn {
+                                timer: Timer::from_seconds(1.25, TimerMode::Once),
+                            },
+                        ));
+                    }
+
+                    commands.spawn((
+                        PointLight {
+                            color: Color::srgb(core_rgb.0, core_rgb.1, core_rgb.2),
+                            intensity: light_intensity,
+                            range: (aoe_radius * 2.2).clamp(8.0, 26.0),
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                        Transform::from_translation(pos + Vec3::Y * 1.15),
+                        OneShotLightFade {
+                            timer: Timer::from_seconds(0.35, TimerMode::Once),
+                            initial_intensity: light_intensity,
+                        },
+                    ));
+                    continue;
+                }
 
                 if in_water {
                     let surface_pos = Vec3::new(pos.x, water_y, pos.z);

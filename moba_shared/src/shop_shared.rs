@@ -1,4 +1,4 @@
-use crate::WeatherKind;
+use crate::{GrenadeKind, WeatherKind};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -72,7 +72,8 @@ pub struct HeroEnvironmentStatModifier {
     pub max_hp_bonus: f32,
     pub max_stamina_bonus: f32,
     pub armor_bonus: f32,
-    pub grenade_damage_bonus: f32,
+    pub grenade_power_pct: f32,
+    pub grenade_duration_pct: f32,
     pub grenade_aoe_bonus: f32,
     pub grenade_max_charges_bonus: i32,
     pub grenade_recharge_speed_pct: f32,
@@ -98,7 +99,8 @@ impl HeroEnvironmentStatModifier {
             max_hp_bonus: 0.0,
             max_stamina_bonus: 0.0,
             armor_bonus: 0.0,
-            grenade_damage_bonus: 0.0,
+            grenade_power_pct: 0.0,
+            grenade_duration_pct: 0.0,
             grenade_aoe_bonus: 0.0,
             grenade_max_charges_bonus: 0,
             grenade_recharge_speed_pct: 0.0,
@@ -123,7 +125,8 @@ impl HeroEnvironmentStatModifier {
         self.max_hp_bonus += other.max_hp_bonus;
         self.max_stamina_bonus += other.max_stamina_bonus;
         self.armor_bonus += other.armor_bonus;
-        self.grenade_damage_bonus += other.grenade_damage_bonus;
+        self.grenade_power_pct += other.grenade_power_pct;
+        self.grenade_duration_pct += other.grenade_duration_pct;
         self.grenade_aoe_bonus += other.grenade_aoe_bonus;
         self.grenade_max_charges_bonus += other.grenade_max_charges_bonus;
         self.grenade_recharge_speed_pct += other.grenade_recharge_speed_pct;
@@ -192,7 +195,8 @@ impl HeroEnvironmentStatModifier {
         push_flat(&mut lines, &mut buffs, &mut debuffs, self.max_hp_bonus, "Max HP");
         push_flat(&mut lines, &mut buffs, &mut debuffs, self.max_stamina_bonus, "Max Stamina");
         push_flat(&mut lines, &mut buffs, &mut debuffs, self.armor_bonus, "Armor");
-        push_flat(&mut lines, &mut buffs, &mut debuffs, self.grenade_damage_bonus, "Grenade Damage");
+        push_pct(&mut lines, &mut buffs, &mut debuffs, self.grenade_power_pct, "Grenade Power");
+        push_pct(&mut lines, &mut buffs, &mut debuffs, self.grenade_duration_pct, "Grenade Duration");
         push_flat(&mut lines, &mut buffs, &mut debuffs, self.grenade_aoe_bonus, "Grenade AoE");
         push_int(&mut lines, &mut buffs, &mut debuffs, self.grenade_max_charges_bonus, "Grenade Charges");
         push_pct(&mut lines, &mut buffs, &mut debuffs, self.grenade_recharge_speed_pct, "Grenade Recharge");
@@ -219,7 +223,8 @@ impl HeroEnvironmentStatModifier {
             max_hp_bonus: self.max_hp_bonus,
             max_stamina_bonus: self.max_stamina_bonus,
             armor_bonus: self.armor_bonus,
-            grenade_damage_bonus: self.grenade_damage_bonus,
+            grenade_power_pct: self.grenade_power_pct,
+            grenade_duration_pct: self.grenade_duration_pct,
             grenade_aoe_bonus: self.grenade_aoe_bonus,
             grenade_max_charges_bonus: self.grenade_max_charges_bonus,
             grenade_recharge_speed_pct: self.grenade_recharge_speed_pct,
@@ -275,7 +280,8 @@ pub struct ItemStatsModifier {
     pub max_hp_bonus: f32,
     pub max_stamina_bonus: f32,
     pub armor_bonus: f32,
-    pub grenade_damage_bonus: f32,
+    pub grenade_power_pct: f32,
+    pub grenade_duration_pct: f32,
     pub grenade_aoe_bonus: f32,
     pub grenade_max_charges_bonus: i32,
     pub grenade_recharge_speed_pct: f32,
@@ -308,7 +314,8 @@ impl ItemStatsModifier {
             max_hp_bonus: 0.0,
             max_stamina_bonus: 0.0,
             armor_bonus: 0.0,
-            grenade_damage_bonus: 0.0,
+            grenade_power_pct: 0.0,
+            grenade_duration_pct: 0.0,
             grenade_aoe_bonus: 0.0,
             grenade_max_charges_bonus: 0,
             grenade_recharge_speed_pct: 0.0,
@@ -340,7 +347,8 @@ impl ItemStatsModifier {
         self.max_hp_bonus += other.max_hp_bonus;
         self.max_stamina_bonus += other.max_stamina_bonus;
         self.armor_bonus += other.armor_bonus;
-        self.grenade_damage_bonus += other.grenade_damage_bonus;
+        self.grenade_power_pct += other.grenade_power_pct;
+        self.grenade_duration_pct += other.grenade_duration_pct;
         self.grenade_aoe_bonus += other.grenade_aoe_bonus;
         self.grenade_max_charges_bonus += other.grenade_max_charges_bonus;
         self.grenade_recharge_speed_pct += other.grenade_recharge_speed_pct;
@@ -413,7 +421,8 @@ impl ItemStatsModifier {
         push_f32(&mut buffs, &mut debuffs, self.max_stamina_bonus, "Max Stamina", "");
         push_f32(&mut buffs, &mut debuffs, self.stamina_regen_bonus, "Stamina Regen", "/s");
         push_f32(&mut buffs, &mut debuffs, self.armor_bonus, "Armor", "");
-        push_f32(&mut buffs, &mut debuffs, self.grenade_damage_bonus, "Grenade Damage", "");
+        push_pct(&mut buffs, &mut debuffs, self.grenade_power_pct, "Grenade Power");
+        push_pct(&mut buffs, &mut debuffs, self.grenade_duration_pct, "Grenade Duration");
         push_f32(&mut buffs, &mut debuffs, self.grenade_aoe_bonus, "Grenade AOE", "m");
         push_i32(&mut buffs, &mut debuffs, self.grenade_max_charges_bonus, "Grenade Max Charges");
         push_pct(&mut buffs, &mut debuffs, self.grenade_recharge_speed_pct, "Grenade Recharge Speed");
@@ -660,6 +669,18 @@ pub struct StatLimitsConfig {
     pub cryo_debuff_bar_color_rgb: (f32, f32, f32),
     pub null_mute_debuff_bar_color_rgb: (f32, f32, f32),
     pub sonar_debuff_bar_color_rgb: (f32, f32, f32),
+    pub min_grenade_power_mult: f32,
+    pub min_grenade_duration_mult: f32,
+    pub max_grenade_slow_ratio: f32,
+    pub min_grenade_slow_multiplier: f32,
+    pub max_sonic_vision_reduction_ratio: f32,
+    pub min_sonic_vision_multiplier: f32,
+    pub max_stamina_drain_regen_penalty: f32,
+    pub sonic_debuff_bar_color_rgb: (f32, f32, f32),
+    pub slow_grenade_debuff_bar_color_rgb: (f32, f32, f32),
+    pub stamina_drain_debuff_bar_color_rgb: (f32, f32, f32),
+    pub disarm_debuff_bar_color_rgb: (f32, f32, f32),
+    pub fire_grenade_debuff_bar_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -735,6 +756,13 @@ impl ItemsConfig {
         assert!(lim.min_grenade_aoe > 0.0, "stat_limits.min_grenade_aoe باید مثبت باشد");
         assert!(lim.min_grenade_recharge_mult > 0.0, "stat_limits.min_grenade_recharge_mult باید مثبت باشد");
         assert!(lim.min_grenade_recharge_secs > 0.0, "stat_limits.min_grenade_recharge_secs باید مثبت باشد");
+        assert!(lim.min_grenade_power_mult > 0.0 && lim.min_grenade_power_mult <= 1.0, "stat_limits.min_grenade_power_mult نامعتبر است");
+        assert!(lim.min_grenade_duration_mult > 0.0 && lim.min_grenade_duration_mult <= 1.0, "stat_limits.min_grenade_duration_mult نامعتبر است");
+        assert!(lim.max_grenade_slow_ratio > 0.0 && lim.max_grenade_slow_ratio < 1.0, "stat_limits.max_grenade_slow_ratio نامعتبر است");
+        assert!(lim.min_grenade_slow_multiplier > 0.0 && lim.min_grenade_slow_multiplier <= 1.0, "stat_limits.min_grenade_slow_multiplier نامعتبر است");
+        assert!(lim.max_sonic_vision_reduction_ratio > 0.0 && lim.max_sonic_vision_reduction_ratio < 1.0, "stat_limits.max_sonic_vision_reduction_ratio نامعتبر است");
+        assert!(lim.min_sonic_vision_multiplier > 0.0 && lim.min_sonic_vision_multiplier <= 1.0, "stat_limits.min_sonic_vision_multiplier نامعتبر است");
+        assert!(lim.max_stamina_drain_regen_penalty > 0.0 && lim.max_stamina_drain_regen_penalty <= 1.0, "stat_limits.max_stamina_drain_regen_penalty نامعتبر است");
         assert!(lim.beam_dps_per_primary_damage > 0.0, "stat_limits.beam_dps_per_primary_damage باید مثبت باشد");
         assert!(lim.beam_charge_per_magazine_bonus > 0.0, "stat_limits.beam_charge_per_magazine_bonus باید مثبت باشد");
         assert!(lim.toxic_dps_per_primary_damage >= 0.0, "stat_limits.toxic_dps_per_primary_damage نامعتبر است");
@@ -1328,10 +1356,70 @@ pub fn recompute_player_slot_stats(
         }
     }
 
-    // تقویت نارنجک‌ها با آیتم‌ها
+    // تقویت جامع نارنجک اختصاصی هر هیرو با ارتقای سطح هیرو + آیتم‌ها + محیط
     let base_g = base.grenade;
-    p.hero_grenade.damage = (base_g.damage + total_mod.grenade_damage_bonus).max(lim.min_weapon_damage);
-    p.hero_grenade.aoe_radius = (base_g.aoe_radius + total_mod.grenade_aoe_bonus).max(lim.min_grenade_aoe);
+    let g_lvl_steps = p.hero_level.saturating_sub(1) as f32;
+    let g_power_mult = (1.0 + total_mod.grenade_power_pct).max(lim.min_grenade_power_mult);
+    let g_dur_mult = (1.0 + total_mod.grenade_duration_pct).max(lim.min_grenade_duration_mult);
+    p.hero_grenade.kind = base_g.kind;
+    p.hero_grenade.fuse_secs = base_g.fuse_secs;
+    p.hero_grenade.throw_duration_secs = base_g.throw_duration_secs;
+    p.hero_grenade.aoe_radius = (base_g.aoe_radius
+        + base.level_growth.grenade_aoe_per_level * g_lvl_steps
+        + total_mod.grenade_aoe_bonus)
+        .max(lim.min_grenade_aoe);
+    p.hero_grenade.effect_duration_secs = if base_g.effect_duration_secs > 0.0 {
+        ((base_g.effect_duration_secs + base.level_growth.grenade_duration_per_level * g_lvl_steps)
+            * g_dur_mult)
+            .max(0.25)
+    } else {
+        0.0
+    };
+    match base_g.kind {
+        GrenadeKind::Explosive => {
+            p.hero_grenade.damage = ((base_g.damage
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .max(lim.min_weapon_damage);
+            p.hero_grenade.effect_strength = 0.0;
+        }
+        GrenadeKind::Fire => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .max(lim.min_weapon_damage);
+        }
+        GrenadeKind::Slow => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(0.05, lim.max_grenade_slow_ratio);
+        }
+        GrenadeKind::Sonic => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(0.10, lim.max_sonic_vision_reduction_ratio);
+        }
+        GrenadeKind::StaminaDrain => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(0.0, lim.max_stamina_drain_regen_penalty);
+        }
+        GrenadeKind::Smoke | GrenadeKind::Disarm | GrenadeKind::Vision => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = 0.0;
+            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
+                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.5).max(lim.min_grenade_duration_mult);
+                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(0.25);
+            }
+        }
+    }
     p.hero_grenade.max_charges =
         ((base_g.max_charges as i32) + total_mod.grenade_max_charges_bonus).max(1) as u32;
     let g_recharge_mult = (1.0 + total_mod.grenade_recharge_speed_pct).max(lim.min_grenade_recharge_mult);

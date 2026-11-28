@@ -114,6 +114,29 @@ pub struct AudioConfig {
     pub grenade_explosion_volume: f32,
     pub grenade_water_explosion_sound: String,
     pub grenade_water_explosion_volume: f32,
+    pub grenade_smoke_detonate_sound: String,
+    pub grenade_smoke_detonate_volume: f32,
+    pub grenade_smoke_loop_sound: String,
+    pub grenade_smoke_loop_volume: f32,
+    pub grenade_sonic_detonate_sound: String,
+    pub grenade_sonic_detonate_volume: f32,
+    pub grenade_sonic_tinnitus_loop_sound: String,
+    pub grenade_sonic_tinnitus_volume: f32,
+    pub grenade_sonic_tinnitus_fade_secs: f32,
+    pub grenade_fire_detonate_sound: String,
+    pub grenade_fire_detonate_volume: f32,
+    pub grenade_fire_loop_sound: String,
+    pub grenade_fire_loop_volume: f32,
+    pub grenade_slow_detonate_sound: String,
+    pub grenade_slow_detonate_volume: f32,
+    pub grenade_stamina_drain_detonate_sound: String,
+    pub grenade_stamina_drain_detonate_volume: f32,
+    pub grenade_disarm_detonate_sound: String,
+    pub grenade_disarm_detonate_volume: f32,
+    pub grenade_vision_detonate_sound: String,
+    pub grenade_vision_detonate_volume: f32,
+    pub grenade_vision_loop_sound: String,
+    pub grenade_vision_loop_volume: f32,
     pub footstep_sounds: Vec<String>,
     pub footstep_volume: f32,
     pub rain_footstep_sounds: Vec<String>,
@@ -658,6 +681,29 @@ impl GameConfig {
         assert!(ge.water_geyser_height > 0.0, "grenade_explosion_vfx.water_geyser_height باید بزرگ‌تر از صفر باشد");
         assert!(ge.water_geyser_duration_secs > 0.0, "grenade_explosion_vfx.water_geyser_duration_secs باید بزرگ‌تر از صفر باشد");
         assert!(ge.shockwave_duration_secs > 0.0, "grenade_explosion_vfx.shockwave_duration_secs باید بزرگ‌تر از صفر باشد");
+        assert!(ge.smoke_alpha > 0.0 && ge.smoke_alpha <= 1.0, "grenade_explosion_vfx.smoke_alpha نامعتبر است");
+        assert!(ge.sonic_vignette_max_alpha >= 0.0 && ge.sonic_vignette_max_alpha <= 1.0, "grenade_explosion_vfx.sonic_vignette_max_alpha نامعتبر است");
+        let a = &self.audio;
+        for (lbl, path, vol) in [
+            ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
+            ("grenade_smoke_loop", &a.grenade_smoke_loop_sound, a.grenade_smoke_loop_volume),
+            ("grenade_sonic_detonate", &a.grenade_sonic_detonate_sound, a.grenade_sonic_detonate_volume),
+            ("grenade_sonic_tinnitus_loop", &a.grenade_sonic_tinnitus_loop_sound, a.grenade_sonic_tinnitus_volume),
+            ("grenade_fire_detonate", &a.grenade_fire_detonate_sound, a.grenade_fire_detonate_volume),
+            ("grenade_fire_loop", &a.grenade_fire_loop_sound, a.grenade_fire_loop_volume),
+            ("grenade_slow_detonate", &a.grenade_slow_detonate_sound, a.grenade_slow_detonate_volume),
+            ("grenade_stamina_drain_detonate", &a.grenade_stamina_drain_detonate_sound, a.grenade_stamina_drain_detonate_volume),
+            ("grenade_disarm_detonate", &a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
+            ("grenade_vision_detonate", &a.grenade_vision_detonate_sound, a.grenade_vision_detonate_volume),
+            ("grenade_vision_loop", &a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
+        ] {
+            assert!(!path.trim().is_empty(), "مسیر صدای '{}' خالی است", lbl);
+            assert!(vol >= 0.0 && vol <= 2.0 && vol.is_finite(), "حجم صدای '{}' نامعتبر است", lbl);
+        }
+        assert!(a.grenade_sonic_tinnitus_fade_secs > 0.0 && a.grenade_sonic_tinnitus_fade_secs.is_finite(), "audio.grenade_sonic_tinnitus_fade_secs باید مثبت باشد");
+        assert!(self.combat.smoke_zone_height > 0.0, "combat.smoke_zone_height باید مثبت باشد");
+        assert!(self.combat.smoke_inside_vision_radius >= 0.0, "combat.smoke_inside_vision_radius نامعتبر است");
+        assert!(self.combat.fire_zone_vertical_tolerance > 0.0, "combat.fire_zone_vertical_tolerance باید مثبت باشد");
     }
 
     pub fn validate_obstacles(&self) {
@@ -869,12 +915,27 @@ impl GameConfig {
             if hero.weapon.weapon_kind == WeaponKind::FlameBeam {
                 assert!(hero.weapon.beam_max_charge > 0.0 && hero.weapon.beam_drain_per_sec > 0.0 && hero.weapon.beam_dps > 0.0 && hero.weapon.beam_armor_reduction > 0.0, "سلاح آتش هیرو '{}' باید مقادیر بزرگ‌تر از صفر داشته باشد", hero.id);
             }
-            assert!(hero.grenade.damage > 0.0, "grenade.damage هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
+            assert!(hero.grenade.damage >= 0.0 && hero.grenade.damage.is_finite(), "grenade.damage هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.grenade.aoe_radius > 0.0, "grenade.aoe_radius هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.grenade.fuse_secs > 0.0, "grenade.fuse_secs هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.grenade.throw_duration_secs > 0.0, "grenade.throw_duration_secs هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.grenade.max_charges > 0, "grenade.max_charges هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
-                        assert!(hero.grenade.recharge_secs > 0.0, "grenade.recharge_secs هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
+            assert!(hero.grenade.recharge_secs > 0.0, "grenade.recharge_secs هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
+            assert!(hero.grenade.effect_duration_secs >= 0.0 && hero.grenade.effect_duration_secs.is_finite(), "grenade.effect_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.grenade.effect_strength >= 0.0 && hero.grenade.effect_strength.is_finite(), "grenade.effect_strength هیرو '{}' نامعتبر است", hero.id);
+            match hero.grenade.kind {
+                GrenadeKind::Explosive => assert!(hero.grenade.damage > 0.0, "نارنجک انفجاری هیرو '{}' باید damage > 0 داشته باشد", hero.id),
+                GrenadeKind::Smoke | GrenadeKind::Disarm | GrenadeKind::Vision => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0, "نارنجک {:?} هیرو '{}' باید effect_duration_secs > 0 داشته باشد", hero.grenade.kind, hero.id);
+                }
+                GrenadeKind::Fire => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک آتشین هیرو '{}' باید duration و DPS مثبت داشته باشد", hero.id);
+                }
+                GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
+                }
+            }
+            assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
             assert!(hero.swing.swing_speed > 0.0, "swing.swing_speed هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.swing.launch_delay_secs >= 0.0, "swing.launch_delay_secs هیرو '{}' نمی‌تواند منفی باشد", hero.id);
             assert!(hero.swing.stamina_cost >= 0.0, "swing.stamina_cost هیرو '{}' نمی‌تواند منفی باشد", hero.id);
@@ -2309,14 +2370,64 @@ pub struct CourierConfig {
     pub vision_range: f32,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum GrenadeKind {
+    Explosive,
+    Smoke,
+    Sonic,
+    Fire,
+    Slow,
+    StaminaDrain,
+    Disarm,
+    Vision,
+}
+
+impl GrenadeKind {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            GrenadeKind::Explosive => "Explosive Grenade",
+            GrenadeKind::Smoke => "Smoke Grenade",
+            GrenadeKind::Sonic => "Sonic Grenade",
+            GrenadeKind::Fire => "Incendiary Grenade",
+            GrenadeKind::Slow => "Slow Grenade",
+            GrenadeKind::StaminaDrain => "Exhaustion Grenade",
+            GrenadeKind::Disarm => "EMP Disarm Grenade",
+            GrenadeKind::Vision => "Recon Vision Grenade",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            GrenadeKind::Explosive => "FRAG",
+            GrenadeKind::Smoke => "SMK",
+            GrenadeKind::Sonic => "SNC",
+            GrenadeKind::Fire => "FIRE",
+            GrenadeKind::Slow => "SLOW",
+            GrenadeKind::StaminaDrain => "EXH",
+            GrenadeKind::Disarm => "EMP",
+            GrenadeKind::Vision => "VIS",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum GrenadeZoneKind {
+    Smoke,
+    Fire,
+    Vision,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct HeroGrenadeDef {
+    pub kind: GrenadeKind,
     pub damage: f32,
     pub aoe_radius: f32,
     pub fuse_secs: f32,
     pub throw_duration_secs: f32,
     pub max_charges: u32,
     pub recharge_secs: f32,
+    pub effect_duration_secs: f32,
+    pub effect_strength: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2409,6 +2520,9 @@ pub struct HeroLevelGrowth {
     pub beam_dps_per_level: f32,
     pub beam_attack_speed_slow_per_level: f32,
     pub beam_armor_reduction_per_level: f32,
+    pub grenade_power_per_level: f32,
+    pub grenade_duration_per_level: f32,
+    pub grenade_aoe_per_level: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2518,6 +2632,9 @@ pub struct CombatConfig {
     pub grenade_vertical_vel: f32,
     pub grenade_explosion_trauma_add: f32,
     pub grenade_explosion_trauma_max: f32,
+    pub smoke_zone_height: f32,
+    pub smoke_inside_vision_radius: f32,
+    pub fire_zone_vertical_tolerance: f32,
     pub hero_stand_hitbox_height: f32,
     pub hero_crouch_hitbox_height: f32,
     pub hero_stand_aim_chest_height: f32,
@@ -2745,6 +2862,16 @@ pub struct GrenadeExplosionVfxConfig {
     pub water_geyser_height: f32,
     pub water_geyser_duration_secs: f32,
     pub shockwave_duration_secs: f32,
+    pub smoke_color_rgb: (f32, f32, f32),
+    pub smoke_alpha: f32,
+    pub sonic_color_rgb: (f32, f32, f32),
+    pub sonic_vignette_max_alpha: f32,
+    pub fire_core_rgb: (f32, f32, f32),
+    pub fire_edge_rgb: (f32, f32, f32),
+    pub slow_color_rgb: (f32, f32, f32),
+    pub stamina_drain_color_rgb: (f32, f32, f32),
+    pub disarm_color_rgb: (f32, f32, f32),
+    pub vision_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3402,6 +3529,7 @@ pub enum GameplayFxEvent {
     GrenadeExploded {
         pos: Vec3,
         aoe_radius: f32,
+        grenade_kind: GrenadeKind,
         in_water: bool,
         water_y: f32,
         trauma_add: f32,
@@ -3521,10 +3649,23 @@ pub struct ToxicPoolSnapshot {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GrenadeSnapshot {
     pub id: u64,
+    pub kind: GrenadeKind,
     pub translation: Vec3,
     pub rotation: Quat,
     pub linear_velocity: Vec3,
     pub angular_velocity: Vec3,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GrenadeZoneSnapshot {
+    pub id: u64,
+    pub kind: GrenadeZoneKind,
+    pub pos: Vec3,
+    pub radius: f32,
+    pub height: f32,
+    pub remaining_secs: f32,
+    pub total_duration: f32,
+    pub owner_team: TeamId,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -4178,10 +4319,14 @@ pub struct HeroSnapshot {
     pub weapon_damage: f32,
     pub projectile_speed: f32,
     pub weapon_max_range: f32,
+    pub grenade_kind: GrenadeKind,
     pub grenade_charges: u32,
     pub grenade_max_charges: u32,
     pub grenade_recharge_remaining: f32,
     pub grenade_throw_duration_secs: f32,
+    pub sonic_debuff_remaining: f32,
+    pub sonic_debuff_total: f32,
+    pub disarm_remaining: f32,
     pub last_hits: u32,
     pub denies: u32,
     pub assists: u32,
@@ -4372,6 +4517,7 @@ pub struct ServerWorldSnapshot {
     pub bullets: Vec<BulletSnapshot>,
     pub grenades: Vec<GrenadeSnapshot>,
     pub toxic_pools: Vec<ToxicPoolSnapshot>,
+    pub grenade_zones: Vec<GrenadeZoneSnapshot>,
     pub electric_beams: Vec<ElectricBeamSnapshot>,
     pub active_teleports: Vec<ActiveTeleportSnapshot>,
     pub targets: Vec<TargetSnapshot>,
@@ -6448,11 +6594,14 @@ pub struct PhysicsSoldier {
 #[derive(Component)]
 pub struct PhysicsGrenade {
     pub id: u64,
+    pub kind: GrenadeKind,
     pub owner_slot: usize,
     pub owner_team: TeamId,
     pub remaining_fuse: f32,
     pub damage: f32,
     pub aoe_radius: f32,
+    pub effect_duration_secs: f32,
+    pub effect_strength: f32,
 }
 
 #[derive(Component)]
@@ -7156,14 +7305,18 @@ pub fn soldier_physics_bundle(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn grenade_physics_bundle(
     config: &GameConfig,
     id: u64,
+    kind: GrenadeKind,
     owner_slot: usize,
     owner_team: TeamId,
     fuse_secs: f32,
     damage: f32,
     aoe_radius: f32,
+    effect_duration_secs: f32,
+    effect_strength: f32,
     translation: Vec3,
     rotation: Quat,
     linear_velocity: Vec3,
@@ -7180,11 +7333,14 @@ pub fn grenade_physics_bundle(
     (
         PhysicsGrenade {
             id,
+            kind,
             owner_slot,
             owner_team,
             remaining_fuse: fuse_secs,
             damage,
             aoe_radius,
+            effect_duration_secs,
+            effect_strength,
         },
         CustomRigidBody::Dynamic,
         CustomCollider::ball(config.physics.grenade_collider_radius),
@@ -7411,6 +7567,39 @@ pub const FOW_GRID_H: usize = 120;
 /// سیستم Fog of War مشترک (Server-Authoritative در moba_shared)
 /// سرور هر تیک دید هیرو و سازه‌های تیم را محاسبه می‌کند، آبجکت‌های خارج از دید را فیلتر می‌کند
 /// و ماسک فشرده دید (`fog_visible_mask`) را برای نمایش به کلاینت می‌فرستد.
+/// بررسی قطع شدن خط دید بین ناظر و هدف توسط ابرهای دود فعال (نارنجک دودزا)
+pub fn is_segment_blocked_by_smoke(
+    observer_pos: Vec3,
+    target_pos: Vec3,
+    smoke_zones: &[(Vec3, f32, f32)],
+    inside_vision_radius: f32,
+) -> bool {
+    if smoke_zones.is_empty() {
+        return false;
+    }
+    let ab = Vec2::new(target_pos.x - observer_pos.x, target_pos.z - observer_pos.z);
+    let dist_xz = ab.length();
+    if dist_xz <= inside_vision_radius {
+        return false;
+    }
+    let ab_len_sq = ab.length_squared().max(1e-6);
+    let seg_min_y = observer_pos.y.min(target_pos.y);
+    let seg_max_y = observer_pos.y.max(target_pos.y) + 1.6;
+    for &(s_pos, s_rad, s_h) in smoke_zones {
+        if seg_max_y < s_pos.y - 0.5 || seg_min_y > s_pos.y + s_h {
+            continue;
+        }
+        let ac = Vec2::new(s_pos.x - observer_pos.x, s_pos.z - observer_pos.z);
+        let t = (ac.dot(ab) / ab_len_sq).clamp(0.0, 1.0);
+        let closest = Vec2::new(observer_pos.x + ab.x * t, observer_pos.z + ab.y * t);
+        let d_sq = (closest - Vec2::new(s_pos.x, s_pos.z)).length_squared();
+        if d_sq <= s_rad * s_rad {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Clone, Debug)]
 pub struct SharedFogOfWar {
     pub terrain_y: Vec<f32>,
@@ -7424,6 +7613,8 @@ pub struct SharedFogOfWar {
     pub min_visible_y: Vec<f32>,
     pub under_bridge_visible: Vec<bool>,
     pub allied_sources: Vec<(Vec3, f32)>,
+    pub smoke_zones: Vec<(Vec3, f32, f32)>,
+    pub hero_vision_mult: f32,
 }
 
 impl SharedFogOfWar {
@@ -7702,6 +7893,8 @@ impl SharedFogOfWar {
             min_visible_y: vec![f32::INFINITY; total],
             under_bridge_visible: vec![false; total],
             allied_sources,
+            smoke_zones: Vec::new(),
+            hero_vision_mult: 1.0,
         }
     }
 
@@ -7866,6 +8059,22 @@ impl SharedFogOfWar {
                 if observer_in_pit != cell_in_pit {
                     break;
                 }
+                if dist > config.combat.smoke_inside_vision_radius && !self.smoke_zones.is_empty() {
+                    let mut blocked_by_smoke = false;
+                    for &(s_pos, s_rad, s_h) in &self.smoke_zones {
+                        if origin_y >= s_pos.y - 1.5 && origin_y <= s_pos.y + s_h {
+                            let dx_s = wx - s_pos.x;
+                            let dz_s = wz - s_pos.z;
+                            if dx_s * dx_s + dz_s * dz_s <= s_rad * s_rad {
+                                blocked_by_smoke = true;
+                                break;
+                            }
+                        }
+                    }
+                    if blocked_by_smoke {
+                        break;
+                    }
+                }
                 let Some((gx, gz)) = Self::world_to_cell(config, wx, wz) else {
                     break;
                 };
@@ -7984,7 +8193,7 @@ impl SharedFogOfWar {
 
         let (hero_ground_y, hero_under_bridge) = self.effective_observer_y(config, hero_pos);
 
-        let base_hero_vision = config.hero_effective_vision(hero, match_elapsed_secs, weather);
+        let base_hero_vision = config.hero_effective_vision(hero, match_elapsed_secs, weather) * self.hero_vision_mult.clamp(0.05, 1.0);
         let hero_range = base_hero_vision
             + if !hero_under_bridge && hero_ground_y >= config.map.high_ground_occlusion_min_diff {
                 hero.high_ground_vision_bonus
@@ -8240,6 +8449,18 @@ pub struct PlayerSlotState {
     pub electric_fire_rate_slow_remaining: f32,
     pub electric_fire_rate_slow_ratio: f32,
     pub flame_armor_debuff_remaining: f32,
+    pub sonic_debuff_remaining: f32,
+    pub sonic_debuff_total: f32,
+    pub sonic_vision_reduction_ratio: f32,
+    pub grenade_slow_remaining: f32,
+    pub grenade_slow_total: f32,
+    pub grenade_slow_ratio: f32,
+    pub stamina_drain_debuff_remaining: f32,
+    pub stamina_drain_debuff_total: f32,
+    pub stamina_drain_regen_penalty: f32,
+    pub disarm_remaining: f32,
+    pub disarm_total: f32,
+    pub fire_grenade_burn_active: bool,
     pub flame_armor_debuff_amount: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
@@ -8389,6 +8610,18 @@ pub struct AuthoritativeWorldState {
     pub electric_fire_rate_slow_remaining: f32,
     pub electric_fire_rate_slow_ratio: f32,
     pub flame_armor_debuff_remaining: f32,
+    pub sonic_debuff_remaining: f32,
+    pub sonic_debuff_total: f32,
+    pub sonic_vision_reduction_ratio: f32,
+    pub grenade_slow_remaining: f32,
+    pub grenade_slow_total: f32,
+    pub grenade_slow_ratio: f32,
+    pub stamina_drain_debuff_remaining: f32,
+    pub stamina_drain_debuff_total: f32,
+    pub stamina_drain_regen_penalty: f32,
+    pub disarm_remaining: f32,
+    pub disarm_total: f32,
+    pub fire_grenade_burn_active: bool,
     pub flame_armor_debuff_amount: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
@@ -8497,10 +8730,26 @@ pub struct AuthoritativeWorldState {
     pub grenades_snapshot: Vec<GrenadeSnapshot>,
     pub toxic_pools: Vec<ActiveToxicPool>,
     pub toxic_pools_snapshot: Vec<ToxicPoolSnapshot>,
+    pub grenade_zones: Vec<ActiveGrenadeZone>,
+    pub grenade_zones_snapshot: Vec<GrenadeZoneSnapshot>,
     pub electric_beams_snapshot: Vec<ElectricBeamSnapshot>,
     pub pending_fx: Vec<GameplayFxEvent>,
     /// رویدادهای خصوصی که فقط برای اسلات مشخص‌شده ارسال می‌شوند (LastHitGold، HeroLeveledUp)
     pub pending_private_fx: Vec<(usize, GameplayFxEvent)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveGrenadeZone {
+    pub id: u64,
+    pub kind: GrenadeZoneKind,
+    pub pos: Vec3,
+    pub radius: f32,
+    pub height: f32,
+    pub remaining_secs: f32,
+    pub total_duration: f32,
+    pub dps: f32,
+    pub owner_slot: Option<usize>,
+    pub owner_team: TeamId,
 }
 
 #[derive(Clone, Debug)]
@@ -8613,6 +8862,18 @@ impl AuthoritativeWorldState {
             electric_fire_rate_slow_remaining: 0.0,
             electric_fire_rate_slow_ratio: 0.0,
             flame_armor_debuff_remaining: 0.0,
+            sonic_debuff_remaining: 0.0,
+            sonic_debuff_total: 0.0,
+            sonic_vision_reduction_ratio: 0.0,
+            grenade_slow_remaining: 0.0,
+            grenade_slow_total: 0.0,
+            grenade_slow_ratio: 0.0,
+            stamina_drain_debuff_remaining: 0.0,
+            stamina_drain_debuff_total: 0.0,
+            stamina_drain_regen_penalty: 0.0,
+            disarm_remaining: 0.0,
+            disarm_total: 0.0,
+            fire_grenade_burn_active: false,
             flame_armor_debuff_amount: 0.0,
             active_beam_request: None,
             hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -8795,6 +9056,8 @@ impl AuthoritativeWorldState {
             grenades_snapshot: Vec::new(),
             toxic_pools: Vec::new(),
             toxic_pools_snapshot: Vec::new(),
+            grenade_zones: Vec::new(),
+            grenade_zones_snapshot: Vec::new(),
             electric_beams_snapshot: Vec::new(),
             pending_fx: Vec::new(),
             pending_private_fx: Vec::new(),
@@ -8877,6 +9140,18 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.electric_fire_rate_slow_remaining, &mut p.electric_fire_rate_slow_remaining);
         std::mem::swap(&mut self.electric_fire_rate_slow_ratio, &mut p.electric_fire_rate_slow_ratio);
         std::mem::swap(&mut self.flame_armor_debuff_remaining, &mut p.flame_armor_debuff_remaining);
+        std::mem::swap(&mut self.sonic_debuff_remaining, &mut p.sonic_debuff_remaining);
+        std::mem::swap(&mut self.sonic_debuff_total, &mut p.sonic_debuff_total);
+        std::mem::swap(&mut self.sonic_vision_reduction_ratio, &mut p.sonic_vision_reduction_ratio);
+        std::mem::swap(&mut self.grenade_slow_remaining, &mut p.grenade_slow_remaining);
+        std::mem::swap(&mut self.grenade_slow_total, &mut p.grenade_slow_total);
+        std::mem::swap(&mut self.grenade_slow_ratio, &mut p.grenade_slow_ratio);
+        std::mem::swap(&mut self.stamina_drain_debuff_remaining, &mut p.stamina_drain_debuff_remaining);
+        std::mem::swap(&mut self.stamina_drain_debuff_total, &mut p.stamina_drain_debuff_total);
+        std::mem::swap(&mut self.stamina_drain_regen_penalty, &mut p.stamina_drain_regen_penalty);
+        std::mem::swap(&mut self.disarm_remaining, &mut p.disarm_remaining);
+        std::mem::swap(&mut self.disarm_total, &mut p.disarm_total);
+        std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.flame_armor_debuff_amount, &mut p.flame_armor_debuff_amount);
         std::mem::swap(&mut self.active_beam_request, &mut p.active_beam_request);
         std::mem::swap(&mut self.hero_shallow_water_speed_multiplier, &mut p.hero_shallow_water_speed_multiplier);
@@ -9371,6 +9646,18 @@ impl AuthoritativeWorldState {
                 electric_fire_rate_slow_remaining: 0.0,
                 electric_fire_rate_slow_ratio: 0.0,
                 flame_armor_debuff_remaining: 0.0,
+                sonic_debuff_remaining: 0.0,
+                sonic_debuff_total: 0.0,
+                sonic_vision_reduction_ratio: 0.0,
+                grenade_slow_remaining: 0.0,
+                grenade_slow_total: 0.0,
+                grenade_slow_ratio: 0.0,
+                stamina_drain_debuff_remaining: 0.0,
+                stamina_drain_debuff_total: 0.0,
+                stamina_drain_regen_penalty: 0.0,
+                disarm_remaining: 0.0,
+                disarm_total: 0.0,
+                fire_grenade_burn_active: false,
                 flame_armor_debuff_amount: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -9568,6 +9855,18 @@ impl AuthoritativeWorldState {
                 electric_fire_rate_slow_remaining: 0.0,
                 electric_fire_rate_slow_ratio: 0.0,
                 flame_armor_debuff_remaining: 0.0,
+                sonic_debuff_remaining: 0.0,
+                sonic_debuff_total: 0.0,
+                sonic_vision_reduction_ratio: 0.0,
+                grenade_slow_remaining: 0.0,
+                grenade_slow_total: 0.0,
+                grenade_slow_ratio: 0.0,
+                stamina_drain_debuff_remaining: 0.0,
+                stamina_drain_debuff_total: 0.0,
+                stamina_drain_regen_penalty: 0.0,
+                disarm_remaining: 0.0,
+                disarm_total: 0.0,
+                fire_grenade_burn_active: false,
                 flame_armor_debuff_amount: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
@@ -9978,6 +10277,17 @@ impl AuthoritativeWorldState {
         snap.bullets.retain(|b| is_pos_vis(b.translation));
         snap.grenades.retain(|g| is_pos_vis(g.translation));
         snap.toxic_pools.retain(|tp| is_pos_vis(tp.pos));
+        snap.grenade_zones.retain(|gz| match gz.kind {
+            GrenadeZoneKind::Vision => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::Smoke => {
+                is_pos_vis(gz.pos)
+                    || is_pos_vis(gz.pos + Vec3::new(gz.radius + 0.8, 0.0, 0.0))
+                    || is_pos_vis(gz.pos + Vec3::new(-(gz.radius + 0.8), 0.0, 0.0))
+                    || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, gz.radius + 0.8))
+                    || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
+            }
+            GrenadeZoneKind::Fire => is_pos_vis(gz.pos),
+        });
         snap.electric_beams
             .retain(|eb| is_pos_vis(eb.start_pos) || is_pos_vis(eb.end_pos));
     }
@@ -10104,6 +10414,23 @@ impl AuthoritativeWorldState {
             .retain(|g| reveal_all || self.fog_of_war.is_world_pos_visible(config, g.translation));
         snap.toxic_pools
             .retain(|tp| reveal_all || self.fog_of_war.is_world_pos_visible(config, tp.pos));
+        snap.grenade_zones.retain(|gz| {
+            reveal_all
+                || match gz.kind {
+                    GrenadeZoneKind::Vision => {
+                        gz.owner_team == viewer_team
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                    }
+                    GrenadeZoneKind::Smoke => {
+                        self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(gz.radius + 0.8, 0.0, 0.0))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(-(gz.radius + 0.8), 0.0, 0.0))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, gz.radius + 0.8))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
+                    }
+                    GrenadeZoneKind::Fire => self.fog_of_war.is_world_pos_visible(config, gz.pos),
+                }
+        });
         snap.electric_beams.retain(|eb| {
             reveal_all
                 || self.fog_of_war.is_world_pos_visible(config, eb.start_pos)
@@ -10478,8 +10805,24 @@ impl AuthoritativeWorldState {
                 GameplayFxEvent::BulletImpact { impact_pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *impact_pos)
                 }
-                GameplayFxEvent::GrenadeExploded { pos, .. }
-                | GameplayFxEvent::SlideDust { pos }
+                GameplayFxEvent::GrenadeExploded {
+                    pos,
+                    aoe_radius,
+                    grenade_kind,
+                    ..
+                } => {
+                    let r = aoe_radius + 0.8;
+                    self.demo_reveal_full_map
+                        || fow.is_world_pos_visible(config, *pos)
+                        || (*grenade_kind == GrenadeKind::Smoke
+                            && (fow.is_world_pos_visible(config, *pos + Vec3::new(r, 0.0, 0.0))
+                                || fow.is_world_pos_visible(config, *pos + Vec3::new(-r, 0.0, 0.0))
+                                || fow.is_world_pos_visible(config, *pos + Vec3::new(0.0, 0.0, r))
+                                || fow.is_world_pos_visible(config, *pos + Vec3::new(0.0, 0.0, -r))))
+                        || (*grenade_kind == GrenadeKind::Sonic
+                            && viewer.soldier_pos.distance(*pos) <= *aoe_radius + 1.5)
+                }
+                GameplayFxEvent::SlideDust { pos }
                 | GameplayFxEvent::WaterSplash { pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
@@ -10595,6 +10938,18 @@ impl AuthoritativeWorldState {
         self.electric_fire_rate_slow_remaining = 0.0;
         self.electric_fire_rate_slow_ratio = 0.0;
         self.flame_armor_debuff_remaining = 0.0;
+        self.sonic_debuff_remaining = 0.0;
+        self.sonic_debuff_total = 0.0;
+        self.sonic_vision_reduction_ratio = 0.0;
+        self.grenade_slow_remaining = 0.0;
+        self.grenade_slow_total = 0.0;
+        self.grenade_slow_ratio = 0.0;
+        self.stamina_drain_debuff_remaining = 0.0;
+        self.stamina_drain_debuff_total = 0.0;
+        self.stamina_drain_regen_penalty = 0.0;
+        self.disarm_remaining = 0.0;
+        self.disarm_total = 0.0;
+        self.fire_grenade_burn_active = false;
         self.flame_armor_debuff_amount = 0.0;
         self.active_beam_request = None;
         self.hero_shallow_water_speed_multiplier = hero.shallow_water_speed_multiplier;
@@ -10740,10 +11095,14 @@ impl AuthoritativeWorldState {
                 } else {
                     self.hero_weapon.max_range
                 },
+                grenade_kind: self.hero_grenade.kind,
                 grenade_charges: self.grenade_charges,
                 grenade_max_charges: self.hero_grenade.max_charges,
                 grenade_recharge_remaining: self.grenade_recharge_remaining.max(0.0),
                 grenade_throw_duration_secs: self.hero_grenade.throw_duration_secs,
+                sonic_debuff_remaining: self.sonic_debuff_remaining.max(0.0),
+                sonic_debuff_total: self.sonic_debuff_total.max(0.0),
+                disarm_remaining: self.disarm_remaining.max(0.0),
                 last_hits: self.last_hits,
                 denies: self.denies,
                 assists: self.assists,
@@ -10931,6 +11290,79 @@ impl AuthoritativeWorldState {
                             color_rgb: items_cfg.stat_limits.flame_debuff_bar_color_rgb,
                         });
                     }
+                    if self.sonic_debuff_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_sonic_debuff".to_string(),
+                            item_id: String::new(),
+                            label: "SONIC CONCUSSION".to_string(),
+                            short_tag: "SNC".to_string(),
+                            details: vec![
+                                format!("-{:.0}% Vision Range", self.sonic_vision_reduction_ratio * 100.0),
+                                "-Audio Deafened (Tinnitus)".to_string(),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.sonic_debuff_remaining.max(0.0),
+                            total_secs: self.sonic_debuff_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.sonic_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.grenade_slow_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_slow_debuff".to_string(),
+                            item_id: String::new(),
+                            label: "SLOW GRENADE".to_string(),
+                            short_tag: "SLOW".to_string(),
+                            details: vec![format!("-{:.0}% Move Speed", self.grenade_slow_ratio * 100.0)],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.grenade_slow_remaining.max(0.0),
+                            total_secs: self.grenade_slow_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.slow_grenade_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.stamina_drain_debuff_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_stamina_debuff".to_string(),
+                            item_id: String::new(),
+                            label: "STAMINA EXHAUSTED".to_string(),
+                            short_tag: "EXH".to_string(),
+                            details: vec![format!("-{:.0}% Stamina Regen", self.stamina_drain_regen_penalty * 100.0)],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.stamina_drain_debuff_remaining.max(0.0),
+                            total_secs: self.stamina_drain_debuff_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.stamina_drain_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.disarm_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_disarm_debuff".to_string(),
+                            item_id: String::new(),
+                            label: "WEAPONS DISARMED".to_string(),
+                            short_tag: "EMP".to_string(),
+                            details: vec!["-Cannot Fire Weapons".to_string()],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.disarm_remaining.max(0.0),
+                            total_secs: self.disarm_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.disarm_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.fire_grenade_burn_active {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_fire_burn".to_string(),
+                            item_id: String::new(),
+                            label: "INCENDIARY FIRE".to_string(),
+                            short_tag: "BURN".to_string(),
+                            details: vec!["-Taking Burn DPS".to_string()],
+                            is_debuff: true,
+                            is_timed: false,
+                            remaining_secs: 0.0,
+                            total_secs: 0.0,
+                            color_rgb: items_cfg.stat_limits.fire_grenade_debuff_bar_color_rgb,
+                        });
+                    }
                     if self.electric_fire_rate_slow_remaining > 0.0 && self.electric_fire_rate_slow_ratio > 0.0 {
                         buffs.push(ActiveBuffSnapshot {
                             id: "electric_fire_rate_slow".to_string(),
@@ -11014,6 +11446,7 @@ impl AuthoritativeWorldState {
             bullets: self.bullets_snapshot.clone(),
             grenades: self.grenades_snapshot.clone(),
             toxic_pools: self.toxic_pools_snapshot.clone(),
+            grenade_zones: self.grenade_zones_snapshot.clone(),
             electric_beams: self.electric_beams_snapshot.clone(),
             active_teleports: Vec::new(),
             creeps: Vec::new(),
@@ -11664,6 +12097,18 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.wall_climb_mountain_index = None;
     world.in_water = false;
     world.flame_armor_debuff_remaining = 0.0;
+    world.sonic_debuff_remaining = 0.0;
+    world.sonic_debuff_total = 0.0;
+    world.sonic_vision_reduction_ratio = 0.0;
+    world.grenade_slow_remaining = 0.0;
+    world.grenade_slow_total = 0.0;
+    world.grenade_slow_ratio = 0.0;
+    world.stamina_drain_debuff_remaining = 0.0;
+    world.stamina_drain_debuff_total = 0.0;
+    world.stamina_drain_regen_penalty = 0.0;
+    world.disarm_remaining = 0.0;
+    world.disarm_total = 0.0;
+    world.fire_grenade_burn_active = false;
     world.flame_armor_debuff_amount = 0.0;
     world.electric_fire_rate_slow_remaining = 0.0;
     world.electric_fire_rate_slow_ratio = 0.0;
@@ -12314,6 +12759,18 @@ fn shared_drive_single_player(
             world.in_water = false;
             world.active_beam_request = None;
             world.flame_armor_debuff_remaining = 0.0;
+            world.sonic_debuff_remaining = 0.0;
+            world.sonic_debuff_total = 0.0;
+            world.sonic_vision_reduction_ratio = 0.0;
+            world.grenade_slow_remaining = 0.0;
+            world.grenade_slow_total = 0.0;
+            world.grenade_slow_ratio = 0.0;
+            world.stamina_drain_debuff_remaining = 0.0;
+            world.stamina_drain_debuff_total = 0.0;
+            world.stamina_drain_regen_penalty = 0.0;
+            world.disarm_remaining = 0.0;
+            world.disarm_total = 0.0;
+            world.fire_grenade_burn_active = false;
             world.flame_armor_debuff_amount = 0.0;
             world.electric_fire_rate_slow_remaining = 0.0;
             world.electric_fire_rate_slow_ratio = 0.0;
@@ -12876,7 +13333,12 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
-            let hero_move_mult = world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 };
+            let gren_slow_mult = if world.grenade_slow_remaining > 0.0 {
+                (1.0 - world.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+            } else {
+                1.0
+            };
+            let hero_move_mult = world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 };
             let shallow_mult = hero_cfg.shallow_water_speed_multiplier;
             let deep_mult = hero_cfg.deep_water_speed_multiplier;
 
@@ -12974,9 +13436,15 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
+            let gren_slow_mult = if world.grenade_slow_remaining > 0.0 {
+                (1.0 - world.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+            } else {
+                1.0
+            };
             let hero_move_mult = world.hero_move_speed_multiplier
                 * world.toxic_slow_multiplier
                 * cryo_slow_mult
+                * gren_slow_mult
                 * if world.invisibility_remaining > 0.0 {
                     1.0 + world.invis_move_speed_bonus_pct
                 } else {
@@ -13017,7 +13485,12 @@ fn shared_drive_single_player(
 
         // احیای استامینا فقط در حالت‌هایی که مصرف فعال نداریم (ایستاده، راه رفتن، نشستن، شناور، توقف روی صخره)
         if !stamina_drained_this_tick && !world.traversal.is_active {
-            world.hero_stamina = (world.hero_stamina + world.hero_stamina_regen_per_sec * dt)
+            let stamina_regen_mult = if world.stamina_drain_debuff_remaining > 0.0 {
+                (1.0 - world.stamina_drain_regen_penalty).clamp(0.05, 1.0)
+            } else {
+                1.0
+            };
+            world.hero_stamina = (world.hero_stamina + world.hero_stamina_regen_per_sec * stamina_regen_mult * dt)
                 .min(world.hero_max_stamina);
             if world.stamina_exhausted && world.hero_stamina >= hero_stamina_resume_min {
                 world.stamina_exhausted = false;
@@ -14143,6 +14616,33 @@ fn step_shooting_and_grenade_spawn(
             world.flame_armor_debuff_amount = 0.0;
         }
     }
+    if world.sonic_debuff_remaining > 0.0 {
+        world.sonic_debuff_remaining = (world.sonic_debuff_remaining - dt).max(0.0);
+        if world.sonic_debuff_remaining <= 0.0 {
+            world.sonic_debuff_total = 0.0;
+            world.sonic_vision_reduction_ratio = 0.0;
+        }
+    }
+    if world.grenade_slow_remaining > 0.0 {
+        world.grenade_slow_remaining = (world.grenade_slow_remaining - dt).max(0.0);
+        if world.grenade_slow_remaining <= 0.0 {
+            world.grenade_slow_total = 0.0;
+            world.grenade_slow_ratio = 0.0;
+        }
+    }
+    if world.stamina_drain_debuff_remaining > 0.0 {
+        world.stamina_drain_debuff_remaining = (world.stamina_drain_debuff_remaining - dt).max(0.0);
+        if world.stamina_drain_debuff_remaining <= 0.0 {
+            world.stamina_drain_debuff_total = 0.0;
+            world.stamina_drain_regen_penalty = 0.0;
+        }
+    }
+    if world.disarm_remaining > 0.0 {
+        world.disarm_remaining = (world.disarm_remaining - dt).max(0.0);
+        if world.disarm_remaining <= 0.0 {
+            world.disarm_total = 0.0;
+        }
+    }
 
     if world.is_dead || world.traversal.is_active || world.current_locomotion == "swimming" {
         return;
@@ -14176,11 +14676,14 @@ fn step_shooting_and_grenade_spawn(
             commands.spawn(grenade_physics_bundle(
                 config,
                 id,
+                world.hero_grenade.kind,
                 world.active_slot,
                 world.hero_team,
                 world.hero_grenade.fuse_secs,
                 world.hero_grenade.damage,
                 world.hero_grenade.aoe_radius,
+                world.hero_grenade.effect_duration_secs,
+                world.hero_grenade.effect_strength,
                 spawn_pos,
                 Quat::IDENTITY,
                 lin_vel,
@@ -14192,6 +14695,11 @@ fn step_shooting_and_grenade_spawn(
 
     if world.reload_remaining.is_some() {
         world.active_beam_request = None;
+        return;
+    }
+    if world.disarm_remaining > 0.0 {
+        world.active_beam_request = None;
+        world.firing_anim_remaining = None;
         return;
     }
 
@@ -15069,6 +15577,7 @@ fn apply_damage_to_ancient(
         world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
             pos: anc_pos + Vec3::Y * 3.0,
             aoe_radius: items_cfg.stat_limits.ancient_destroy_explosion_radius,
+            grenade_kind: GrenadeKind::Explosive,
             in_water: false,
             water_y: anc_pos.y,
             trauma_add: config.combat.grenade_explosion_trauma_add,
@@ -15358,6 +15867,7 @@ fn apply_aoe_explosion(
     world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
         pos,
         aoe_radius,
+        grenade_kind: GrenadeKind::Explosive,
         in_water: water_hit.is_some(),
         water_y: water_hit.map(|(wy, _)| wy).unwrap_or(pos.y),
         trauma_add: config.combat.grenade_explosion_trauma_add,
@@ -15481,15 +15991,19 @@ fn shared_authoritative_react_system(
         if grenade.remaining_fuse <= 0.0 {
             exploded_grenades.push((
                 tf.translation,
+                grenade.kind,
                 grenade.owner_slot,
                 grenade.owner_team,
                 grenade.damage,
                 grenade.aoe_radius,
+                grenade.effect_duration_secs,
+                grenade.effect_strength,
             ));
             commands.entity(entity).despawn();
         } else {
             world.grenades_snapshot.push(GrenadeSnapshot {
                 id: grenade.id,
+                kind: grenade.kind,
                 translation: tf.translation,
                 rotation: tf.rotation,
                 linear_velocity: vel.linear,
@@ -15498,23 +16012,158 @@ fn shared_authoritative_react_system(
         }
     }
 
-    for (pos, owner_slot, owner_team, dmg, aoe_radius) in exploded_grenades {
-        apply_aoe_explosion(
-            &mut commands,
-            &config,
-            &items_cfg,
-            &mut world,
-            &target_entity_by_idx,
-            &turret_entity_by_idx,
-            &barracks_entity_by_idx,
-            &ancient_entity_by_idx,
-            pos,
-            Some(owner_slot),
-            owner_team,
-            dmg,
-            aoe_radius,
-            None,
-        );
+    for (pos, g_kind, owner_slot, owner_team, dmg, aoe_radius, eff_dur, eff_strength) in exploded_grenades {
+        match g_kind {
+            GrenadeKind::Explosive => {
+                apply_aoe_explosion(
+                    &mut commands,
+                    &config,
+                    &items_cfg,
+                    &mut world,
+                    &target_entity_by_idx,
+                    &turret_entity_by_idx,
+                    &barracks_entity_by_idx,
+                    &ancient_entity_by_idx,
+                    pos,
+                    Some(owner_slot),
+                    owner_team,
+                    dmg,
+                    aoe_radius,
+                    None,
+                );
+            }
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision => {
+                let water_hit = sample_water_surface_at(&config, pos);
+                let ground_y = sample_terrain_top_y(&config, pos.x, pos.z);
+                let zone_y = water_hit.map(|(wy, _)| wy.max(ground_y)).unwrap_or(ground_y.max(pos.y - 0.35));
+                let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
+                let zone_id = world.next_entity_id;
+                world.next_entity_id += 1;
+                let (zone_kind, zone_height, zone_dps) = match g_kind {
+                    GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0),
+                    GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength),
+                    GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0),
+                    _ => unreachable!(),
+                };
+                world.grenade_zones.push(ActiveGrenadeZone {
+                    id: zone_id,
+                    kind: zone_kind,
+                    pos: zone_pos,
+                    radius: aoe_radius,
+                    height: zone_height,
+                    remaining_secs: eff_dur,
+                    total_duration: eff_dur.max(0.1),
+                    dps: zone_dps,
+                    owner_slot: Some(owner_slot),
+                    owner_team,
+                });
+                world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+                    pos: zone_pos,
+                    aoe_radius,
+                    grenade_kind: g_kind,
+                    in_water: water_hit.is_some(),
+                    water_y: water_hit.map(|(wy, _)| wy).unwrap_or(zone_pos.y),
+                    trauma_add: config.combat.grenade_explosion_trauma_add * 0.45,
+                    trauma_max: config.combat.grenade_explosion_trauma_max * 0.55,
+                    weapon_source: None,
+                });
+            }
+            GrenadeKind::Sonic | GrenadeKind::Slow | GrenadeKind::StaminaDrain | GrenadeKind::Disarm => {
+                let water_hit = sample_water_surface_at(&config, pos);
+                for p_idx in 0..world.players.len() {
+                    if world.players[p_idx].is_dead
+                        || world.players[p_idx].hero_team == owner_team
+                        || world.players[p_idx].bullet_immunity_remaining > 0.0
+                    {
+                        continue;
+                    }
+                    let h_pos = world.players[p_idx].soldier_pos;
+                    if h_pos.distance(pos) <= aoe_radius {
+                        let is_active_slot = world.players[p_idx].slot_index == world.active_slot;
+                        match g_kind {
+                            GrenadeKind::Sonic => {
+                                let ratio = eff_strength.clamp(0.10, items_cfg.stat_limits.max_sonic_vision_reduction_ratio);
+                                world.players[p_idx].sonic_debuff_remaining = world.players[p_idx].sonic_debuff_remaining.max(eff_dur);
+                                world.players[p_idx].sonic_debuff_total = world.players[p_idx].sonic_debuff_total.max(eff_dur);
+                                world.players[p_idx].sonic_vision_reduction_ratio = world.players[p_idx].sonic_vision_reduction_ratio.max(ratio);
+                                if is_active_slot {
+                                    world.sonic_debuff_remaining = world.sonic_debuff_remaining.max(eff_dur);
+                                    world.sonic_debuff_total = world.sonic_debuff_total.max(eff_dur);
+                                    world.sonic_vision_reduction_ratio = world.sonic_vision_reduction_ratio.max(ratio);
+                                }
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: h_pos + Vec3::Y * 2.1,
+                                    text: "DEAFENED!".to_string(),
+                                    color_rgb: items_cfg.stat_limits.sonic_debuff_bar_color_rgb,
+                                });
+                            }
+                            GrenadeKind::Slow => {
+                                let ratio = eff_strength.clamp(0.05, items_cfg.stat_limits.max_grenade_slow_ratio);
+                                world.players[p_idx].grenade_slow_remaining = world.players[p_idx].grenade_slow_remaining.max(eff_dur);
+                                world.players[p_idx].grenade_slow_total = world.players[p_idx].grenade_slow_total.max(eff_dur);
+                                world.players[p_idx].grenade_slow_ratio = world.players[p_idx].grenade_slow_ratio.max(ratio);
+                                if is_active_slot {
+                                    world.grenade_slow_remaining = world.grenade_slow_remaining.max(eff_dur);
+                                    world.grenade_slow_total = world.grenade_slow_total.max(eff_dur);
+                                    world.grenade_slow_ratio = world.grenade_slow_ratio.max(ratio);
+                                }
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: h_pos + Vec3::Y * 2.1,
+                                    text: "SLOWED!".to_string(),
+                                    color_rgb: items_cfg.stat_limits.slow_grenade_debuff_bar_color_rgb,
+                                });
+                            }
+                            GrenadeKind::StaminaDrain => {
+                                let pen = eff_strength.clamp(0.0, items_cfg.stat_limits.max_stamina_drain_regen_penalty);
+                                world.players[p_idx].hero_stamina = 0.0;
+                                world.players[p_idx].stamina_exhausted = true;
+                                world.players[p_idx].stamina_drain_debuff_remaining = world.players[p_idx].stamina_drain_debuff_remaining.max(eff_dur);
+                                world.players[p_idx].stamina_drain_debuff_total = world.players[p_idx].stamina_drain_debuff_total.max(eff_dur);
+                                world.players[p_idx].stamina_drain_regen_penalty = world.players[p_idx].stamina_drain_regen_penalty.max(pen);
+                                if is_active_slot {
+                                    world.hero_stamina = 0.0;
+                                    world.stamina_exhausted = true;
+                                    world.stamina_drain_debuff_remaining = world.stamina_drain_debuff_remaining.max(eff_dur);
+                                    world.stamina_drain_debuff_total = world.stamina_drain_debuff_total.max(eff_dur);
+                                    world.stamina_drain_regen_penalty = world.stamina_drain_regen_penalty.max(pen);
+                                }
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: h_pos + Vec3::Y * 2.1,
+                                    text: "STAMINA ZERO!".to_string(),
+                                    color_rgb: items_cfg.stat_limits.stamina_drain_debuff_bar_color_rgb,
+                                });
+                            }
+                            GrenadeKind::Disarm => {
+                                world.players[p_idx].disarm_remaining = world.players[p_idx].disarm_remaining.max(eff_dur);
+                                world.players[p_idx].disarm_total = world.players[p_idx].disarm_total.max(eff_dur);
+                                world.players[p_idx].active_beam_request = None;
+                                if is_active_slot {
+                                    world.disarm_remaining = world.disarm_remaining.max(eff_dur);
+                                    world.disarm_total = world.disarm_total.max(eff_dur);
+                                    world.active_beam_request = None;
+                                }
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: h_pos + Vec3::Y * 2.1,
+                                    text: "DISARMED!".to_string(),
+                                    color_rgb: items_cfg.stat_limits.disarm_debuff_bar_color_rgb,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+                    pos,
+                    aoe_radius,
+                    grenade_kind: g_kind,
+                    in_water: water_hit.is_some(),
+                    water_y: water_hit.map(|(wy, _)| wy).unwrap_or(pos.y),
+                    trauma_add: config.combat.grenade_explosion_trauma_add * 0.55,
+                    trauma_max: config.combat.grenade_explosion_trauma_max * 0.65,
+                    weapon_source: None,
+                });
+            }
+        }
     }
 
     let mut aoe_bullet_explosions: Vec<(Vec3, Option<usize>, TeamId, f32, f32, BulletVfxSource)> = Vec::new();
@@ -15873,6 +16522,7 @@ fn shared_authoritative_react_system(
                 world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
                     pos: cour_pos,
                     aoe_radius: 3.5,
+                    grenade_kind: GrenadeKind::Explosive,
                     in_water: false,
                     water_y: cour_pos.y,
                     trauma_add: config.combat.shot_fire_trauma_add,
@@ -16992,6 +17642,176 @@ fn shared_authoritative_react_system(
         .collect();
     world.toxic_pools = active_pools;
 
+    // به‌روزرسانی مناطق فعال نارنجک‌ها (دود، آتش، ویژن) و اعمال دمیج بر ثانیه نارنجک آتشین
+    world.fire_grenade_burn_active = false;
+    for p in &mut world.players {
+        p.fire_grenade_burn_active = false;
+    }
+    let mut active_gzones = std::mem::take(&mut world.grenade_zones);
+    for zone in &mut active_gzones {
+        zone.remaining_secs -= dt;
+        if zone.remaining_secs <= 0.0 {
+            continue;
+        }
+        if zone.kind == GrenadeZoneKind::Fire && zone.dps > 0.0 {
+            let tick_dmg = zone.dps * dt;
+            for idx in 0..world.targets.len() {
+                if world.targets[idx].is_dead {
+                    continue;
+                }
+                let t_pos = world.targets[idx].base_pos;
+                let flat_d = Vec2::new(t_pos.x - zone.pos.x, t_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (t_pos.y - zone.pos.y).abs() <= zone.height {
+                    world.targets[idx].hp -= tick_dmg;
+                    if world.targets[idx].hp <= 0.0 {
+                        world.targets[idx].hp = 0.0;
+                        world.targets[idx].is_dead = true;
+                        world.targets[idx].respawn_remaining = world.targets[idx].respawn_duration;
+                        if let Some(&t_ent) = target_entity_by_idx.get(&idx) {
+                            commands.entity(t_ent).insert(ColliderDisabled);
+                        }
+                        if let Some(o_slot) = zone.owner_slot {
+                            let w_inner = &mut *world;
+                            if let Some(attacker) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                                attacker.last_hits += 1;
+                                attacker.hero_gold += 35;
+                                if attacker.soldier_pos.distance(t_pos) <= attacker.hero_xp_gain_radius {
+                                    grant_xp_to_player_slot(attacker, 45, &config, &items_cfg, &mut w_inner.pending_private_fx);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for p_idx in 0..world.players.len() {
+                if world.players[p_idx].is_dead || world.players[p_idx].hero_team == zone.owner_team {
+                    continue;
+                }
+                let h_pos = world.players[p_idx].soldier_pos;
+                let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    world.players[p_idx].fire_grenade_burn_active = true;
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.fire_grenade_burn_active = true;
+                    }
+                    apply_combat_damage_to_hero(
+                        &mut world,
+                        p_idx,
+                        zone.owner_slot,
+                        None,
+                        None,
+                        tick_dmg,
+                        0.0,
+                        false,
+                        true,
+                        false,
+                        false,
+                        h_pos + Vec3::Y * 0.9,
+                        &config,
+                        &items_cfg,
+                    );
+                }
+            }
+            for c_idx in 0..world.creeps.len() {
+                if world.creeps[c_idx].is_dead || world.creeps[c_idx].team == zone.owner_team {
+                    continue;
+                }
+                let c_pos = world.creeps[c_idx].pos;
+                let flat_d = Vec2::new(c_pos.x - zone.pos.x, c_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (c_pos.y - zone.pos.y).abs() <= zone.height {
+                    let c_stats = resolve_creep_stats(&config, world.creeps[c_idx].creep_type_id.as_deref());
+                    let (_, _, armor_bonus, _, _) = lane_creep_buffs(
+                        &config,
+                        &world.barracks,
+                        world.creeps[c_idx].team,
+                        world.creeps[c_idx].lane,
+                        world.creeps[c_idx].camp_index.is_none(),
+                    );
+                    let (_, time_armor_bonus, _, _) = lane_creep_time_scaling(
+                        &config,
+                        world.match_elapsed_secs,
+                        world.creeps[c_idx].camp_index.is_none(),
+                    );
+                    let (eff_dmg, _) = apply_creep_combat_effects(
+                        &mut world,
+                        zone.owner_slot,
+                        true,
+                        tick_dmg,
+                        dota2_armor_multiplier(c_stats.armor + time_armor_bonus + armor_bonus),
+                        0.0,
+                        true,
+                        c_pos,
+                        &items_cfg,
+                    );
+                    world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+                    aggro_creep_and_camp_on_hit(&mut world, c_idx, zone.owner_slot, &config);
+                    if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
+                        let c_team = world.creeps[c_idx].team;
+                        let gold_b = lane_creep_gold_bounty(
+                            &config,
+                            world.match_elapsed_secs,
+                            world.creeps[c_idx].camp_index.is_none(),
+                            c_stats.gold_bounty,
+                        );
+                        let xp_b = c_stats.xp_bounty;
+                        world.creeps[c_idx].is_dead = true;
+                        world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                        world.creeps[c_idx].anim_state = CreepAnimState::Die;
+                        if let Some(o_slot) = zone.owner_slot {
+                            if c_team != zone.owner_team {
+                                let w_inner = &mut *world;
+                                if let Some(attacker) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                                    attacker.last_hits += 1;
+                                    attacker.hero_gold += gold_b;
+                                    w_inner.pending_private_fx.push((
+                                        o_slot,
+                                        GameplayFxEvent::LastHitGold {
+                                            pos: c_pos + Vec3::Y * 1.4,
+                                            gold: gold_b,
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                        let eligible: Vec<usize> = world
+                            .players
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| {
+                                !p.is_dead
+                                    && p.hero_team == zone.owner_team
+                                    && p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        if !eligible.is_empty() && xp_b > 0 {
+                            let share = xp_b / (eligible.len() as u32);
+                            let w_inner = &mut *world;
+                            for e_idx in eligible {
+                                grant_xp_to_player_slot(&mut w_inner.players[e_idx], share, &config, &items_cfg, &mut w_inner.pending_private_fx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    active_gzones.retain(|z| z.remaining_secs > 0.0);
+    world.grenade_zones_snapshot = active_gzones
+        .iter()
+        .map(|z| GrenadeZoneSnapshot {
+            id: z.id,
+            kind: z.kind,
+            pos: z.pos,
+            radius: z.radius,
+            height: z.height,
+            remaining_secs: z.remaining_secs,
+            total_duration: z.total_duration,
+            owner_team: z.owner_team,
+        })
+        .collect();
+    world.grenade_zones = active_gzones;
+
     for (idx, target) in world.targets.iter_mut().enumerate() {
         if target.is_dead {
             target.respawn_remaining -= dt;
@@ -17054,7 +17874,12 @@ fn shared_authoritative_react_system(
                 p.soldier_pos,
                 p.effective_stance,
                 p.hero_scale,
-                config.hero_effective_vision(h, world.match_elapsed_secs, world.current_weather),
+                config.hero_effective_vision(h, world.match_elapsed_secs, world.current_weather)
+                    * if p.sonic_debuff_remaining > 0.0 {
+                        (1.0 - p.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
+                    } else {
+                        1.0
+                    },
                 h.high_ground_vision_bonus,
             )
         })
@@ -17209,8 +18034,13 @@ fn shared_authoritative_react_system(
             let courier_mult = config.effective_vision_multiplier(elapsed_secs, config.day_night.night_courier_vision_multiplier);
             let cur_weather = world.current_weather;
             let hero_alive = !world.is_dead;
+            let sonic_v_mult = if world.sonic_debuff_remaining > 0.0 {
+                (1.0 - world.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
+            } else {
+                1.0
+            };
             world.hero_vision_range = if hero_alive {
-                config.hero_effective_vision(hero, elapsed_secs, cur_weather)
+                config.hero_effective_vision(hero, elapsed_secs, cur_weather) * sonic_v_mult
             } else {
                 0.0
             };
@@ -17241,6 +18071,13 @@ fn shared_authoritative_react_system(
                 }
             }
             let hero_stance = world.effective_stance;
+            world.fog_of_war.hero_vision_mult = sonic_v_mult;
+            world.fog_of_war.smoke_zones = world
+                .grenade_zones
+                .iter()
+                .filter(|z| z.kind == GrenadeZoneKind::Smoke && z.remaining_secs > 0.0)
+                .map(|z| (z.pos, z.radius, z.height))
+                .collect();
             world.fog_of_war.update_for_hero_with_stance(
                 &config,
                 hero_pos,
@@ -17252,6 +18089,21 @@ fn shared_authoritative_react_system(
                 elapsed_secs,
                 cur_weather,
             );
+            let allied_vision_zones: Vec<(Vec3, f32)> = world
+                .grenade_zones
+                .iter()
+                .filter(|z| z.kind == GrenadeZoneKind::Vision && z.owner_team == my_team && z.remaining_secs > 0.0)
+                .map(|z| (z.pos, z.radius))
+                .collect();
+            for (vz_pos, vz_rad) in allied_vision_zones {
+                world.fog_of_war.reveal_from_source_with_eye(
+                    &config,
+                    vz_pos,
+                    config.map.fow_stand_eye_height,
+                    vz_rad,
+                    128,
+                );
+            }
             for (c_pos, c_range) in allied_courier_vision {
                 world.fog_of_war.reveal_from_source_with_eye(
                     &config,
@@ -17314,7 +18166,7 @@ fn shared_authoritative_react_system(
         }
     }
 
-    recompute_team_3d_los_visibility(&config, &physics_world, &mut world);
+    recompute_team_3d_los_visibility(&config, &items_cfg, &physics_world, &mut world);
 
     for idx in 0..world.targets.len() {
         let t_pos = world.targets[idx].base_pos;
@@ -17335,6 +18187,7 @@ fn shared_authoritative_react_system(
 /// تا قانون میدان دید برای همه موجودیت‌ها کاملاً یکسان و بدون نشت سلولی پشت سنگرهای کم‌ارتفاع باشد
 fn recompute_team_3d_los_visibility(
     config: &GameConfig,
+    items_cfg: &ItemsConfig,
     physics_world: &CustomPhysicsWorld,
     world: &mut AuthoritativeWorldState,
 ) {
@@ -17369,7 +18222,12 @@ fn recompute_team_3d_los_visibility(
         let h = config.active_hero(p.hero_index);
         if !p.is_dead {
             let eye = SharedFogOfWar::hero_eye_height(config, p.effective_stance, p.hero_scale);
-            let rng = config.hero_effective_vision(h, elapsed, weather);
+            let sonic_m = if p.sonic_debuff_remaining > 0.0 {
+                (1.0 - p.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
+            } else {
+                1.0
+            };
+            let rng = config.hero_effective_vision(h, elapsed, weather) * sonic_m;
             let item = (p.soldier_pos, eye, rng, h.high_ground_vision_bonus, 0.0);
             match p.hero_team {
                 TeamId::Dawn => dawn_obs.push(item),
@@ -17486,6 +18344,23 @@ fn recompute_team_3d_los_visibility(
         }
     }
 
+    for z in &world.grenade_zones {
+        if z.kind == GrenadeZoneKind::Vision && z.remaining_secs > 0.0 {
+            let item = (z.pos, struct_eye, z.radius, 0.0, 0.0);
+            match z.owner_team {
+                TeamId::Dawn => dawn_obs.push(item),
+                TeamId::Dusk => dusk_obs.push(item),
+                TeamId::Neutral => {}
+            }
+        }
+    }
+    let smoke_zones: Vec<(Vec3, f32, f32)> = world
+        .grenade_zones
+        .iter()
+        .filter(|z| z.kind == GrenadeZoneKind::Smoke && z.remaining_secs > 0.0)
+        .map(|z| (z.pos, z.radius, z.height))
+        .collect();
+
     let can_any_observer_see = |observers: &[(Vec3, f32, f32, f32, f32)],
                                 target_pos: Vec3,
                                 target_vis_h: f32|
@@ -17507,7 +18382,12 @@ fn recompute_team_3d_los_visibility(
             } else {
                 obs_pos
             };
-            if can_observer_see_target_3d(
+            if !is_segment_blocked_by_smoke(
+                start_pos,
+                target_pos,
+                &smoke_zones,
+                config.combat.smoke_inside_vision_radius,
+            ) && can_observer_see_target_3d(
                 physics_world,
                 config,
                 start_pos,

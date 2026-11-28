@@ -1,5 +1,6 @@
 import hmac
 import json
+import logging
 import re
 import secrets
 from datetime import timedelta
@@ -39,6 +40,16 @@ from .models import (
     Player,
     PlayerSessionToken,
 )
+from .tasks import send_otp_email_task
+
+logger = logging.getLogger(__name__)
+
+
+def _get_client_ip(request: HttpRequest) -> str:
+    forwarded_for = str(request.META.get("HTTP_X_FORWARDED_FOR", "") or "").split(",")[0].strip()
+    if forwarded_for:
+        return forwarded_for
+    return str(request.META.get("REMOTE_ADDR", "") or "").strip()
 
 
 def _is_internal_webhook_authorized(request: HttpRequest) -> bool:
@@ -109,6 +120,7 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
     """
     POST /api/v1/auth/request-otp/
     پشتیبانی از دو حالت مجزای Login و Register همراه با اعتبارسنجی نام کاربری در ثبت‌نام
+    و ارسال غیرهمزمان رمز یکبارمصرف از طریق Celery
     """
     data = _parse_json_body(request)
     email = str(data.get("email", "")).strip().lower()
@@ -131,6 +143,7 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
         if err:
             return JsonResponse({"error": err}, status=400)
     else:
+        mode = "login"
         if not existing_player:
             return JsonResponse(
                 {"error": "No account found for this email. Please Register first."},
@@ -150,26 +163,49 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
             status=429,
         )
 
-    # باطل کردن کدهای قبلی استفاده‌نشده این ایمیل
-    OtpVerification.objects.filter(email=email, is_used=False).update(is_used=True)
-
+    ttl_minutes = int(getattr(settings, "OTP_TTL_MINUTES", 5))
     otp_code = f"{secrets.randbelow(900000) + 100000}"
-    expires_at = timezone.now() + timedelta(minutes=int(getattr(settings, "OTP_TTL_MINUTES", 5)))
+    expires_at = timezone.now() + timedelta(minutes=ttl_minutes)
 
-    OtpVerification.objects.create(
-        email=email,
-        otp_code=otp_code,
-        username=username,
-        is_used=False,
-        expires_at=expires_at,
-    )
+    with transaction.atomic():
+        # باطل کردن کدهای قبلی استفاده‌نشده این ایمیل
+        OtpVerification.objects.filter(email=email, is_used=False).update(is_used=True)
+        otp_record = OtpVerification.objects.create(
+            email=email,
+            otp_code=otp_code,
+            username=username,
+            is_used=False,
+            expires_at=expires_at,
+        )
 
-    print(
-        f"\n========================================\n"
-        f"[AUTH OTP] Mode: {mode.upper()} | Email: {email} | Username: {username or '-'} | Code: {otp_code}\n"
-        f"========================================\n",
-        flush=True,
-    )
+    display_username = username or (existing_player.username if existing_player else "")
+    client_ip = _get_client_ip(request)
+
+    try:
+        send_otp_email_task.delay(
+            otp_id=otp_record.id,
+            email=email,
+            otp_code=otp_code,
+            mode=mode,
+            username=display_username,
+            ttl_minutes=ttl_minutes,
+            client_ip=client_ip,
+        )
+    except Exception:
+        logger.exception("Failed to enqueue OTP email task for %s", email)
+        OtpVerification.objects.filter(id=otp_record.id).update(is_used=True)
+        return JsonResponse(
+            {"error": "Unable to send OTP email right now. Please try again shortly."},
+            status=503,
+        )
+
+    if settings.DEBUG:
+        print(
+            f"\n========================================\n"
+            f"[AUTH OTP] Mode: {mode.upper()} | Email: {email} | Username: {display_username or '-'} | Code: {otp_code}\n"
+            f"========================================\n",
+            flush=True,
+        )
 
     return JsonResponse(
         {
@@ -177,6 +213,7 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
             "message": "OTP code sent.",
             "email": email,
             "mode": mode,
+            "expires_in_seconds": ttl_minutes * 60,
         },
         status=200,
     )

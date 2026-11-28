@@ -330,6 +330,34 @@ impl Material for VortexZoneMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct TectonicWallUniforms {
+    pub stone_color: Vec4,
+    pub crack_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TectonicWallMaterial {
+    #[uniform(0)]
+    pub uniforms: TectonicWallUniforms,
+}
+
+impl Material for TectonicWallMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_tectonic_wall.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -411,6 +439,27 @@ impl Material for GravitonBulletMaterial {
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct BoulderBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for BoulderBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_boulder_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
     }
 }
 
@@ -668,6 +717,7 @@ pub enum BulletMaterialHandle {
     Flame(Handle<FlameBulletMaterial>),
     Blade(Handle<BladeBulletMaterial>),
     Graviton(Handle<GravitonBulletMaterial>),
+    Boulder(Handle<BoulderBulletMaterial>),
     Pistol(Handle<PistolBulletMaterial>),
     Kinetic(Handle<KineticBulletMaterial>),
 }
@@ -730,6 +780,9 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Graviton(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Boulder(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Pistol(h) => {
@@ -833,6 +886,17 @@ struct HanabiEffectHandles {
     blood_air_droplet_mat: Handle<StandardMaterial>,
     fireball_sphere_mesh: Handle<Mesh>,
     water_geyser_mesh: Handle<Mesh>,
+    rock_chunk_mesh: Handle<Mesh>,
+    rock_chunk_mat: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct RockDebrisChunk {
+    velocity: Vec3,
+    angular_vel: Vec3,
+    timer: Timer,
+    base_scale: f32,
+    floor_y: f32,
 }
 
 #[derive(Component)]
@@ -908,8 +972,10 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<FireZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<VisionZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<VortexZoneMaterial>::default())
+            .add_plugins(MaterialPlugin::<TectonicWallMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<PistolBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<KineticBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
@@ -948,6 +1014,7 @@ impl Plugin for MobaVfxPlugin {
                 (
                     process_vfx_events_system,
                     update_vfx_lifetimes_system,
+                    update_rock_debris_chunks_system,
                     update_weather_vfx_system,
                     update_snow_accumulation_system,
                     update_tactical_auras_vfx_system,
@@ -973,6 +1040,7 @@ fn register_bullet_profile(
     flame_mats: &mut Assets<FlameBulletMaterial>,
     blade_mats: &mut Assets<BladeBulletMaterial>,
     graviton_mats: &mut Assets<GravitonBulletMaterial>,
+    boulder_mats: &mut Assets<BoulderBulletMaterial>,
     pistol_mats: &mut Assets<PistolBulletMaterial>,
     kinetic_mats: &mut Assets<KineticBulletMaterial>,
 ) {
@@ -1003,6 +1071,14 @@ fn register_bullet_profile(
             profile.projectile_radius,
             profile.projectile_length,
         ))
+    } else if matches!(
+        source,
+        BulletVfxSource::Hero {
+            weapon_kind: moba_shared::WeaponKind::FractureBoulder,
+            ..
+        }
+    ) {
+        meshes.add(build_jagged_boulder_mesh(profile.projectile_radius))
     } else {
         meshes.add(Capsule3d::new(
             profile.projectile_radius,
@@ -1038,6 +1114,9 @@ fn register_bullet_profile(
         "shaders/vfx_graviton_bullet.wesl" => {
             BulletMaterialHandle::Graviton(graviton_mats.add(GravitonBulletMaterial { uniforms }))
         }
+        "shaders/vfx_boulder_bullet.wesl" => {
+            BulletMaterialHandle::Boulder(boulder_mats.add(BoulderBulletMaterial { uniforms }))
+        }
         "shaders/vfx_pistol_bullet.wesl" => {
             BulletMaterialHandle::Pistol(pistol_mats.add(PistolBulletMaterial { uniforms }))
         }
@@ -1069,6 +1148,7 @@ fn init_bullet_vfx_registry_system(
     mut flame_mats: ResMut<Assets<FlameBulletMaterial>>,
     mut blade_mats: ResMut<Assets<BladeBulletMaterial>>,
     mut graviton_mats: ResMut<Assets<GravitonBulletMaterial>>,
+    mut boulder_mats: ResMut<Assets<BoulderBulletMaterial>>,
     mut pistol_mats: ResMut<Assets<PistolBulletMaterial>>,
     mut kinetic_mats: ResMut<Assets<KineticBulletMaterial>>,
 ) {
@@ -1089,7 +1169,8 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
-        &mut graviton_mats,
+            &mut graviton_mats,
+            &mut boulder_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1109,7 +1190,8 @@ fn init_bullet_vfx_registry_system(
         &mut electric_mats,
         &mut flame_mats,
         &mut blade_mats,
-        &mut graviton_mats,
+            &mut graviton_mats,
+            &mut boulder_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1129,6 +1211,7 @@ fn init_bullet_vfx_registry_system(
         &mut flame_mats,
         &mut blade_mats,
         &mut graviton_mats,
+        &mut boulder_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -1147,6 +1230,7 @@ fn init_bullet_vfx_registry_system(
         &mut flame_mats,
         &mut blade_mats,
         &mut graviton_mats,
+        &mut boulder_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -1617,6 +1701,13 @@ fn init_hanabi_vfx_assets_system(
         blood_air_droplet_mat,
         fireball_sphere_mesh,
         water_geyser_mesh,
+        rock_chunk_mesh: meshes.add(build_jagged_boulder_mesh(0.16)),
+        rock_chunk_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.08, 0.08, 0.09),
+            perceptual_roughness: 0.94,
+            metallic: 0.04,
+            ..default()
+        }),
     });
 }
 
@@ -1925,6 +2016,54 @@ fn process_vfx_events_system(
                     ImpactSurface::Water => (handles.water_splash.clone(), 0.65),
                 };
 
+                let is_boulder_hit = matches!(
+                    vfx_source,
+                    BulletVfxSource::Hero {
+                        weapon_kind: moba_shared::WeaponKind::FractureBoulder,
+                        ..
+                    }
+                );
+                if surface == ImpactSurface::StoneWall || is_boulder_hit {
+                    let chunk_count: usize = if is_boulder_hit { 14 } else { 8 };
+                    for ci in 0..chunk_count {
+                        let a = next_vfx_rand(&mut rng_seed) * std::f32::consts::TAU;
+                        let horiz_spd = if is_boulder_hit {
+                            3.0 + next_vfx_rand(&mut rng_seed) * 6.4
+                        } else {
+                            2.2 + next_vfx_rand(&mut rng_seed) * 4.8
+                        };
+                        let up_spd = if is_boulder_hit {
+                            4.2 + next_vfx_rand(&mut rng_seed) * 5.2
+                        } else {
+                            2.8 + next_vfx_rand(&mut rng_seed) * 4.0
+                        };
+                        let sc = if is_boulder_hit {
+                            0.55 + next_vfx_rand(&mut rng_seed) * 0.95
+                        } else {
+                            0.42 + next_vfx_rand(&mut rng_seed) * 0.72
+                        };
+                        let vel = Vec3::new(a.cos() * horiz_spd, up_spd, a.sin() * horiz_spd)
+                            - bullet_dir.normalize_or_zero() * (1.2 + (ci % 3) as f32 * 0.4);
+                        let ang_vel = Vec3::new(
+                            (next_vfx_rand(&mut rng_seed) - 0.5) * 16.0,
+                            (next_vfx_rand(&mut rng_seed) - 0.5) * 16.0,
+                            (next_vfx_rand(&mut rng_seed) - 0.5) * 16.0,
+                        );
+                        commands.spawn((
+                            Mesh3d(handles.rock_chunk_mesh.clone()),
+                            MeshMaterial3d(handles.rock_chunk_mat.clone()),
+                            Transform::from_translation(pos + Vec3::Y * 0.12)
+                                .with_scale(Vec3::splat(sc)),
+                            RockDebrisChunk {
+                                velocity: vel,
+                                angular_vel: ang_vel,
+                                timer: Timer::from_seconds(0.65 + next_vfx_rand(&mut rng_seed) * 0.55, TimerMode::Once),
+                                base_scale: sc,
+                                floor_y: (pos.y - 0.6).max(0.05),
+                            },
+                        ));
+                    }
+                }
                 let is_hero_impact = matches!(vfx_source, BulletVfxSource::Hero { .. });
                 if active_hanabi < MAX_ACTIVE_HANABI && (is_hero_impact || active_hanabi < MAX_ACTIVE_HANABI * 2 / 3) {
                     active_hanabi += 1;
@@ -2112,6 +2251,7 @@ fn process_vfx_events_system(
                         GrenadeKind::Disarm => (ge.disarm_color_rgb, (0.45, 0.92, 1.0), 1.20, 560_000.0, false, true),
                         GrenadeKind::Vision => (ge.vision_color_rgb, (0.75, 1.0, 0.88), 1.45, 440_000.0, false, false),
                         GrenadeKind::GravityVortex => (ge.vortex_core_rgb, ge.vortex_ring_rgb, 1.30, 620_000.0, false, true),
+                        GrenadeKind::TectonicWall => (ge.wall_crack_rgb, ge.wall_stone_rgb, 1.35, 540_000.0, true, false),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -4621,5 +4761,58 @@ fn update_snow_accumulation_system(
         }
         snow_state.last_pushed_snow = snow_amt;
         snow_state.last_pushed_night = night_b;
+    }
+}
+
+fn build_jagged_boulder_mesh(radius: f32) -> Mesh {
+    let mut mesh = Sphere::new(radius).mesh().uv(8, 6);
+    if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in positions.iter_mut() {
+            let v = Vec3::from_array(*p);
+            let len = v.length().max(1e-4);
+            let d = v / len;
+            let n1 = (d.x * 7.3 + d.y * 5.1).sin() * (d.z * 6.7 - d.y * 4.3).cos();
+            let n2 = (d.x * 13.1 - d.z * 11.7).cos() * (d.y * 9.3).sin();
+            let jitter = (1.0 + n1 * 0.22 + n2 * 0.12).clamp(0.72, 1.28);
+            let scaled = v * jitter;
+            *p = [scaled.x, scaled.y * 0.88, scaled.z];
+        }
+    }
+    mesh.duplicate_vertices();
+    mesh.compute_flat_normals();
+    mesh
+}
+
+fn update_rock_debris_chunks_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut q: Query<(Entity, &mut Transform, &mut RockDebrisChunk)>,
+) {
+    let dt = time.delta_secs().clamp(0.0, 0.05);
+    for (ent, mut tf, mut chunk) in &mut q {
+        chunk.timer.tick(time.delta());
+        if chunk.timer.is_finished() {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        chunk.velocity.y -= 22.0 * dt;
+        tf.translation += chunk.velocity * dt;
+        if tf.translation.y < chunk.floor_y {
+            tf.translation.y = chunk.floor_y;
+            chunk.velocity.y = chunk.velocity.y.abs() * 0.34;
+            chunk.velocity.x *= 0.68;
+            chunk.velocity.z *= 0.68;
+        }
+        tf.rotation *= Quat::from_euler(
+            EulerRot::XYZ,
+            chunk.angular_vel.x * dt,
+            chunk.angular_vel.y * dt,
+            chunk.angular_vel.z * dt,
+        );
+        let frac = 1.0 - chunk.timer.fraction();
+        let shrink = (frac / 0.30).clamp(0.0, 1.0);
+        tf.scale = Vec3::splat(chunk.base_scale * shrink);
     }
 }

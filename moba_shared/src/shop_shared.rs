@@ -693,6 +693,8 @@ pub struct StatLimitsConfig {
     pub fire_grenade_debuff_bar_color_rgb: (f32, f32, f32),
     pub max_vortex_pull_speed: f32,
     pub vortex_debuff_bar_color_rgb: (f32, f32, f32),
+    pub max_tectonic_wall_hp: f32,
+    pub stone_plating_buff_bar_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -776,6 +778,7 @@ impl ItemsConfig {
         assert!(lim.min_sonic_vision_multiplier > 0.0 && lim.min_sonic_vision_multiplier <= 1.0, "stat_limits.min_sonic_vision_multiplier نامعتبر است");
         assert!(lim.max_stamina_drain_regen_penalty > 0.0 && lim.max_stamina_drain_regen_penalty <= 1.0, "stat_limits.max_stamina_drain_regen_penalty نامعتبر است");
         assert!(lim.max_vortex_pull_speed > 0.0 && lim.max_vortex_pull_speed.is_finite(), "stat_limits.max_vortex_pull_speed باید مثبت باشد");
+        assert!(lim.max_tectonic_wall_hp > 0.0 && lim.max_tectonic_wall_hp.is_finite(), "stat_limits.max_tectonic_wall_hp باید مثبت باشد");
         assert!(lim.beam_dps_per_primary_damage > 0.0, "stat_limits.beam_dps_per_primary_damage باید مثبت باشد");
         assert!(lim.beam_charge_per_magazine_bonus > 0.0, "stat_limits.beam_charge_per_magazine_bonus باید مثبت باشد");
         assert!(lim.toxic_dps_per_primary_damage >= 0.0, "stat_limits.toxic_dps_per_primary_damage نامعتبر است");
@@ -1433,6 +1436,13 @@ pub fn recompute_player_slot_stats(
                 + base.level_growth.grenade_power_per_level * g_lvl_steps)
                 * g_power_mult)
                 .clamp(0.0, lim.max_stamina_drain_regen_penalty);
+        }
+        GrenadeKind::TectonicWall => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(50.0, lim.max_tectonic_wall_hp);
         }
         GrenadeKind::GravityVortex => {
             p.hero_grenade.damage = 0.0;

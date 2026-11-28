@@ -141,6 +141,10 @@ pub struct AudioConfig {
     pub grenade_vortex_detonate_volume: f32,
     pub grenade_vortex_loop_sound: String,
     pub grenade_vortex_loop_volume: f32,
+    pub grenade_wall_detonate_sound: String,
+    pub grenade_wall_detonate_volume: f32,
+    pub grenade_wall_loop_sound: String,
+    pub grenade_wall_loop_volume: f32,
     pub footstep_sounds: Vec<String>,
     pub footstep_volume: f32,
     pub rain_footstep_sounds: Vec<String>,
@@ -702,6 +706,8 @@ impl GameConfig {
             ("grenade_vision_loop", &a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
             ("grenade_vortex_detonate", &a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
             ("grenade_vortex_loop", &a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
+            ("grenade_wall_detonate", &a.grenade_wall_detonate_sound, a.grenade_wall_detonate_volume),
+            ("grenade_wall_loop", &a.grenade_wall_loop_sound, a.grenade_wall_loop_volume),
         ] {
             assert!(!path.trim().is_empty(), "مسیر صدای '{}' خالی است", lbl);
             assert!(vol >= 0.0 && vol <= 2.0 && vol.is_finite(), "حجم صدای '{}' نامعتبر است", lbl);
@@ -712,6 +718,8 @@ impl GameConfig {
         assert!(self.combat.fire_zone_vertical_tolerance > 0.0, "combat.fire_zone_vertical_tolerance باید مثبت باشد");
         assert!(self.combat.vortex_zone_height > 0.0, "combat.vortex_zone_height باید مثبت باشد");
         assert!(self.combat.vortex_center_deadzone >= 0.0, "combat.vortex_center_deadzone نامعتبر است");
+        assert!(self.combat.tectonic_wall_height > 0.0, "combat.tectonic_wall_height باید مثبت باشد");
+        assert!(self.combat.tectonic_wall_thickness > 0.0, "combat.tectonic_wall_thickness باید مثبت باشد");
     }
 
     pub fn validate_obstacles(&self) {
@@ -906,6 +914,11 @@ impl GameConfig {
             assert!(hero.weapon.aoe_radius >= 0.0, "weapon.aoe_radius هیرو '{}' نمی‌تواند منفی باشد", hero.id);
             assert!(hero.weapon.bounce_damage_bonus_pct > -1.0 && hero.weapon.bounce_damage_bonus_pct.is_finite(), "weapon.bounce_damage_bonus_pct هیرو '{}' باید بزرگ‌تر از -1.0 باشد", hero.id);
             assert!(hero.weapon.water_skip_range_bonus >= 0.0 && hero.weapon.water_skip_range_bonus.is_finite(), "weapon.water_skip_range_bonus هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.shrapnel_damage_ratio >= 0.0 && hero.weapon.shrapnel_damage_ratio <= 2.0 && hero.weapon.shrapnel_damage_ratio.is_finite(), "weapon.shrapnel_damage_ratio هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.shrapnel_range >= 0.0 && hero.weapon.shrapnel_range.is_finite(), "weapon.shrapnel_range هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.shrapnel_spread_rad >= 0.0 && hero.weapon.shrapnel_spread_rad.is_finite(), "weapon.shrapnel_spread_rad هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_self_armor_bonus >= 0.0 && hero.weapon.on_hit_self_armor_bonus.is_finite(), "weapon.on_hit_self_armor_bonus هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_self_armor_duration_secs >= 0.0 && hero.weapon.on_hit_self_armor_duration_secs.is_finite(), "weapon.on_hit_self_armor_duration_secs هیرو '{}' نامعتبر است", hero.id);
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -943,6 +956,9 @@ impl GameConfig {
                 }
                 GrenadeKind::GravityVortex => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک سیاه‌چاله هیرو '{}' باید duration و قدرت کشش مثبت داشته باشد", hero.id);
+                }
+                GrenadeKind::TectonicWall => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک دیوار سنگی هیرو '{}' باید duration و HP مثبت داشته باشد", hero.id);
                 }
                 GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
@@ -2317,6 +2333,7 @@ pub enum WeaponKind {
     FlameBeam,
     SpinningBlade,
     RicochetRail,
+    FractureBoulder,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -2367,6 +2384,12 @@ pub struct HeroWeaponDef {
     pub max_bounces: u32,
     pub bounce_damage_bonus_pct: f32,
     pub water_skip_range_bonus: f32,
+    pub shrapnel_count: u32,
+    pub shrapnel_damage_ratio: f32,
+    pub shrapnel_range: f32,
+    pub shrapnel_spread_rad: f32,
+    pub on_hit_self_armor_bonus: f32,
+    pub on_hit_self_armor_duration_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2398,6 +2421,7 @@ pub enum GrenadeKind {
     Disarm,
     Vision,
     GravityVortex,
+    TectonicWall,
 }
 
 impl GrenadeKind {
@@ -2412,6 +2436,7 @@ impl GrenadeKind {
             GrenadeKind::Disarm => "EMP Disarm Grenade",
             GrenadeKind::Vision => "Recon Vision Grenade",
             GrenadeKind::GravityVortex => "Gravity Vortex Grenade",
+            GrenadeKind::TectonicWall => "Tectonic Wall Grenade",
         }
     }
 
@@ -2426,6 +2451,7 @@ impl GrenadeKind {
             GrenadeKind::Disarm => "EMP",
             GrenadeKind::Vision => "VIS",
             GrenadeKind::GravityVortex => "VRTX",
+            GrenadeKind::TectonicWall => "WALL",
         }
     }
 }
@@ -2436,6 +2462,7 @@ pub enum GrenadeZoneKind {
     Fire,
     Vision,
     GravityVortex,
+    TectonicWall,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -2658,6 +2685,8 @@ pub struct CombatConfig {
     pub fire_zone_vertical_tolerance: f32,
     pub vortex_zone_height: f32,
     pub vortex_center_deadzone: f32,
+    pub tectonic_wall_height: f32,
+    pub tectonic_wall_thickness: f32,
     pub hero_stand_hitbox_height: f32,
     pub hero_crouch_hitbox_height: f32,
     pub hero_stand_aim_chest_height: f32,
@@ -2897,6 +2926,8 @@ pub struct GrenadeExplosionVfxConfig {
     pub vision_color_rgb: (f32, f32, f32),
     pub vortex_core_rgb: (f32, f32, f32),
     pub vortex_ring_rgb: (f32, f32, f32),
+    pub wall_stone_rgb: (f32, f32, f32),
+    pub wall_crack_rgb: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3650,6 +3681,7 @@ pub struct BulletSnapshot {
     pub translation: Vec3,
     pub velocity: Vec3,
     pub vfx_source: BulletVfxSource,
+    pub scale_mult: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3689,6 +3721,10 @@ pub struct GrenadeZoneSnapshot {
     pub pos: Vec3,
     pub radius: f32,
     pub height: f32,
+    pub thickness: f32,
+    pub yaw: f32,
+    pub hp: f32,
+    pub max_hp: f32,
     pub remaining_secs: f32,
     pub total_duration: f32,
     pub owner_team: TeamId,
@@ -6628,6 +6664,12 @@ pub struct PhysicsGrenade {
     pub aoe_radius: f32,
     pub effect_duration_secs: f32,
     pub effect_strength: f32,
+    pub throw_yaw: f32,
+}
+
+#[derive(Component)]
+pub struct TectonicWallCollider {
+    pub zone_id: u64,
 }
 
 #[derive(Component)]
@@ -6651,6 +6693,13 @@ pub struct PhysicsBullet {
     pub bounce_damage_bonus_pct: f32,
     pub water_skip_range_bonus: f32,
     pub water_skipped: bool,
+    pub shrapnel_count: u32,
+    pub shrapnel_damage_ratio: f32,
+    pub shrapnel_range: f32,
+    pub shrapnel_spread_rad: f32,
+    pub on_hit_self_armor_bonus: f32,
+    pub on_hit_self_armor_duration_secs: f32,
+    pub is_shrapnel: bool,
     pub hit_entity_keys: Vec<u64>,
 }
 
@@ -7347,6 +7396,7 @@ pub fn grenade_physics_bundle(
     aoe_radius: f32,
     effect_duration_secs: f32,
     effect_strength: f32,
+    throw_yaw: f32,
     translation: Vec3,
     rotation: Quat,
     linear_velocity: Vec3,
@@ -7371,6 +7421,7 @@ pub fn grenade_physics_bundle(
             aoe_radius,
             effect_duration_secs,
             effect_strength,
+            throw_yaw,
         },
         CustomRigidBody::Dynamic,
         CustomCollider::ball(config.physics.grenade_collider_radius),
@@ -7644,6 +7695,7 @@ pub struct SharedFogOfWar {
     pub under_bridge_visible: Vec<bool>,
     pub allied_sources: Vec<(Vec3, f32)>,
     pub smoke_zones: Vec<(Vec3, f32, f32)>,
+    pub wall_zones: Vec<(Vec3, f32, f32, f32, f32)>,
     pub hero_vision_mult: f32,
 }
 
@@ -7924,6 +7976,7 @@ impl SharedFogOfWar {
             under_bridge_visible: vec![false; total],
             allied_sources,
             smoke_zones: Vec::new(),
+            wall_zones: Vec::new(),
             hero_vision_mult: 1.0,
         }
     }
@@ -8088,6 +8141,25 @@ impl SharedFogOfWar {
                 let cell_in_pit = is_point_inside_roshan_pit(&config.map.roshan_pit, wx, wz);
                 if observer_in_pit != cell_in_pit {
                     break;
+                }
+                if dist > 0.35 && !self.wall_zones.is_empty() {
+                    let mut blocked_by_wall = false;
+                    for &(w_pos, w_half_w, w_half_t, w_h, w_yaw) in &self.wall_zones {
+                        if origin_y <= w_pos.y + w_h {
+                            let dx = wx - w_pos.x;
+                            let dz = wz - w_pos.z;
+                            let (sin_y, cos_y) = w_yaw.sin_cos();
+                            let local_x = dx * cos_y - dz * sin_y;
+                            let local_z = dx * sin_y + dz * cos_y;
+                            if local_x.abs() <= w_half_w && local_z.abs() <= w_half_t {
+                                blocked_by_wall = true;
+                                break;
+                            }
+                        }
+                    }
+                    if blocked_by_wall {
+                        break;
+                    }
                 }
                 if dist > config.combat.smoke_inside_vision_radius && !self.smoke_zones.is_empty() {
                     let mut blocked_by_smoke = false;
@@ -8493,6 +8565,9 @@ pub struct PlayerSlotState {
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub flame_armor_debuff_amount: f32,
+    pub stone_plating_remaining: f32,
+    pub stone_plating_total: f32,
+    pub stone_plating_armor_bonus: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
     pub hero_deep_water_speed_multiplier: f32,
@@ -8655,6 +8730,9 @@ pub struct AuthoritativeWorldState {
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub flame_armor_debuff_amount: f32,
+    pub stone_plating_remaining: f32,
+    pub stone_plating_total: f32,
+    pub stone_plating_armor_bonus: f32,
     pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
     pub hero_deep_water_speed_multiplier: f32,
@@ -8777,6 +8855,10 @@ pub struct ActiveGrenadeZone {
     pub pos: Vec3,
     pub radius: f32,
     pub height: f32,
+    pub thickness: f32,
+    pub yaw: f32,
+    pub hp: f32,
+    pub max_hp: f32,
     pub remaining_secs: f32,
     pub total_duration: f32,
     pub dps: f32,
@@ -8908,6 +8990,9 @@ impl AuthoritativeWorldState {
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             flame_armor_debuff_amount: 0.0,
+            stone_plating_remaining: 0.0,
+            stone_plating_total: 0.0,
+            stone_plating_armor_bonus: 0.0,
             active_beam_request: None,
             hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
             hero_deep_water_speed_multiplier: hero.deep_water_speed_multiplier,
@@ -9187,6 +9272,9 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.flame_armor_debuff_amount, &mut p.flame_armor_debuff_amount);
+        std::mem::swap(&mut self.stone_plating_remaining, &mut p.stone_plating_remaining);
+        std::mem::swap(&mut self.stone_plating_total, &mut p.stone_plating_total);
+        std::mem::swap(&mut self.stone_plating_armor_bonus, &mut p.stone_plating_armor_bonus);
         std::mem::swap(&mut self.active_beam_request, &mut p.active_beam_request);
         std::mem::swap(&mut self.hero_shallow_water_speed_multiplier, &mut p.hero_shallow_water_speed_multiplier);
         std::mem::swap(&mut self.hero_deep_water_speed_multiplier, &mut p.hero_deep_water_speed_multiplier);
@@ -9694,6 +9782,9 @@ impl AuthoritativeWorldState {
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 flame_armor_debuff_amount: 0.0,
+                stone_plating_remaining: 0.0,
+                stone_plating_total: 0.0,
+                stone_plating_armor_bonus: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
                 hero_deep_water_speed_multiplier: hero.deep_water_speed_multiplier,
@@ -9904,6 +9995,9 @@ impl AuthoritativeWorldState {
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 flame_armor_debuff_amount: 0.0,
+                stone_plating_remaining: 0.0,
+                stone_plating_total: 0.0,
+                stone_plating_armor_bonus: 0.0,
                 active_beam_request: None,
                 hero_shallow_water_speed_multiplier: hero.shallow_water_speed_multiplier,
                 hero_deep_water_speed_multiplier: hero.deep_water_speed_multiplier,
@@ -10323,6 +10417,15 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
+            GrenadeZoneKind::TectonicWall => {
+                let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
+                let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
+                is_pos_vis(gz.pos)
+                    || is_pos_vis(gz.pos + right)
+                    || is_pos_vis(gz.pos - right)
+                    || is_pos_vis(gz.pos + fwd)
+                    || is_pos_vis(gz.pos - fwd)
+            }
         });
         snap.electric_beams
             .retain(|eb| is_pos_vis(eb.start_pos) || is_pos_vis(eb.end_pos));
@@ -10465,6 +10568,15 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
                     GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
+                    GrenadeZoneKind::TectonicWall => {
+                        let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
+                        let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
+                        self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + right)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos - right)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + fwd)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos - fwd)
+                    }
                 }
         });
         snap.electric_beams.retain(|eb| {
@@ -10988,6 +11100,9 @@ impl AuthoritativeWorldState {
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.flame_armor_debuff_amount = 0.0;
+        self.stone_plating_remaining = 0.0;
+        self.stone_plating_total = 0.0;
+        self.stone_plating_armor_bonus = 0.0;
         self.active_beam_request = None;
         self.hero_shallow_water_speed_multiplier = hero.shallow_water_speed_multiplier;
         self.hero_deep_water_speed_multiplier = hero.deep_water_speed_multiplier;
@@ -11083,6 +11198,11 @@ impl AuthoritativeWorldState {
                 max_stamina: self.hero_max_stamina,
                 stamina_regen_per_sec: self.hero_stamina_regen_per_sec,
                 armor: self.hero_armor
+                    + if self.stone_plating_remaining > 0.0 {
+                        self.stone_plating_armor_bonus
+                    } else {
+                        0.0
+                    }
                     - if self.flame_armor_debuff_remaining > 0.0 {
                         self.flame_armor_debuff_amount
                     } else {
@@ -11311,6 +11431,20 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.bullet_immunity_remaining.max(0.0),
                             total_secs: self.bullet_immunity_total_secs.max(0.01),
                             color_rgb: items_cfg.bullet_immunity.buff_bar_color_rgb,
+                        });
+                    }
+                    if self.stone_plating_remaining > 0.0 && self.stone_plating_armor_bonus > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "stone_plating_buff".to_string(),
+                            item_id: String::new(),
+                            label: "STONE PLATING".to_string(),
+                            short_tag: "PLTE".to_string(),
+                            details: vec![format!("+{:.1} Armor", self.stone_plating_armor_bonus)],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.stone_plating_remaining.max(0.0),
+                            total_secs: self.stone_plating_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.stone_plating_buff_bar_color_rgb,
                         });
                     }
                     if self.flame_armor_debuff_remaining > 0.0 && self.flame_armor_debuff_amount > 0.0 {
@@ -12162,6 +12296,9 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.flame_armor_debuff_amount = 0.0;
+    world.stone_plating_remaining = 0.0;
+    world.stone_plating_total = 0.0;
+    world.stone_plating_armor_bonus = 0.0;
     world.electric_fire_rate_slow_remaining = 0.0;
     world.electric_fire_rate_slow_ratio = 0.0;
     world.toxic_slow_multiplier = 1.0;
@@ -12825,6 +12962,9 @@ fn shared_drive_single_player(
             world.fire_grenade_burn_active = false;
             world.vortex_pull_active = false;
             world.flame_armor_debuff_amount = 0.0;
+            world.stone_plating_remaining = 0.0;
+            world.stone_plating_total = 0.0;
+            world.stone_plating_armor_bonus = 0.0;
             world.electric_fire_rate_slow_remaining = 0.0;
             world.electric_fire_rate_slow_ratio = 0.0;
             world.toxic_slow_multiplier = 1.0;
@@ -13481,6 +13621,28 @@ fn shared_drive_single_player(
                         }
                     }
                 }
+                for z in &world.grenade_zones {
+                    if z.kind == GrenadeZoneKind::TectonicWall
+                        && z.remaining_secs > 0.0
+                        && z.hp > 0.0
+                        && world.soldier_pos.y >= z.pos.y - 0.5
+                        && world.soldier_pos.y <= z.pos.y + z.height
+                    {
+                        let dx = world.soldier_pos.x - z.pos.x;
+                        let dz = world.soldier_pos.z - z.pos.z;
+                        let (sin_y, cos_y) = z.yaw.sin_cos();
+                        let local_x = dx * cos_y - dz * sin_y;
+                        let local_z = dx * sin_y + dz * cos_y;
+                        let margin = config.soldier.player_radius * world.hero_scale + 0.12;
+                        let half_w = z.radius + margin;
+                        let half_t = z.thickness * 0.5 + margin;
+                        if local_x.abs() < half_w && local_z.abs() < half_t {
+                            let push_sign = if local_z >= 0.0 { 1.0 } else { -1.0 };
+                            let push_dist = (half_t - local_z.abs()) + 0.08;
+                            vortex_pull += Vec3::new(sin_y * push_sign, 0.0, cos_y * push_sign) * push_dist;
+                        }
+                    }
+                }
                 if world.is_moving {
                     let desired_delta =
                         world.move_input.normalize() * water_speed * dt + flow_drift + vortex_pull;
@@ -13559,6 +13721,28 @@ fn shared_drive_single_player(
                             let step = (z.dps * dt).min((d - config.combat.vortex_center_deadzone).max(0.0));
                             vortex_pull += (to_c / d) * step;
                         }
+                    }
+                }
+            }
+            for z in &world.grenade_zones {
+                if z.kind == GrenadeZoneKind::TectonicWall
+                    && z.remaining_secs > 0.0
+                    && z.hp > 0.0
+                    && world.soldier_pos.y >= z.pos.y - 0.5
+                    && world.soldier_pos.y <= z.pos.y + z.height
+                {
+                    let dx = world.soldier_pos.x - z.pos.x;
+                    let dz = world.soldier_pos.z - z.pos.z;
+                    let (sin_y, cos_y) = z.yaw.sin_cos();
+                    let local_x = dx * cos_y - dz * sin_y;
+                    let local_z = dx * sin_y + dz * cos_y;
+                    let margin = config.soldier.player_radius * world.hero_scale + 0.12;
+                    let half_w = z.radius + margin;
+                    let half_t = z.thickness * 0.5 + margin;
+                    if local_x.abs() < half_w && local_z.abs() < half_t {
+                        let push_sign = if local_z >= 0.0 { 1.0 } else { -1.0 };
+                        let push_dist = (half_t - local_z.abs()) + 0.08;
+                        vortex_pull += Vec3::new(sin_y * push_sign, 0.0, cos_y * push_sign) * push_dist;
                     }
                 }
             }
@@ -14698,6 +14882,13 @@ fn step_shooting_and_grenade_spawn(
             world.electric_fire_rate_slow_ratio = 0.0;
         }
     }
+    if world.stone_plating_remaining > 0.0 {
+        world.stone_plating_remaining = (world.stone_plating_remaining - dt).max(0.0);
+        if world.stone_plating_remaining <= 0.0 {
+            world.stone_plating_total = 0.0;
+            world.stone_plating_armor_bonus = 0.0;
+        }
+    }
     if world.flame_armor_debuff_remaining > 0.0 {
         world.flame_armor_debuff_remaining = (world.flame_armor_debuff_remaining - dt).max(0.0);
         if world.flame_armor_debuff_remaining <= 0.0 {
@@ -14772,6 +14963,7 @@ fn step_shooting_and_grenade_spawn(
                 world.hero_grenade.aoe_radius,
                 world.hero_grenade.effect_duration_secs,
                 world.hero_grenade.effect_strength,
+                lin_vel.x.atan2(lin_vel.z),
                 spawn_pos,
                 Quat::IDENTITY,
                 lin_vel,
@@ -14975,6 +15167,13 @@ fn step_shooting_and_grenade_spawn(
                     bounce_damage_bonus_pct: active_w.bounce_damage_bonus_pct,
                     water_skip_range_bonus: active_w.water_skip_range_bonus,
                     water_skipped: false,
+                    shrapnel_count: active_w.shrapnel_count,
+                    shrapnel_damage_ratio: active_w.shrapnel_damage_ratio,
+                    shrapnel_range: active_w.shrapnel_range,
+                    shrapnel_spread_rad: active_w.shrapnel_spread_rad,
+                    on_hit_self_armor_bonus: active_w.on_hit_self_armor_bonus,
+                    on_hit_self_armor_duration_secs: active_w.on_hit_self_armor_duration_secs,
+                    is_shrapnel: false,
                     hit_entity_keys: Vec::new(),
                 },
                 Transform::from_translation(muzzle_pos),
@@ -15074,6 +15273,11 @@ pub fn apply_combat_damage_to_hero(
 
     // 4. محاسبه آرمور (فرمول دوتا ۲ + دیباف شعله)
     let armor = world.players[victim_idx].hero_armor
+        + if world.players[victim_idx].stone_plating_remaining > 0.0 {
+            world.players[victim_idx].stone_plating_armor_bonus
+        } else {
+            0.0
+        }
         - if world.players[victim_idx].flame_armor_debuff_remaining > 0.0 {
             world.players[victim_idx].flame_armor_debuff_amount
         } else {
@@ -15197,6 +15401,11 @@ pub fn apply_combat_damage_to_hero(
                     && world.players[ai].bullet_immunity_remaining <= 0.0
                 {
                     let attacker_armor = world.players[ai].hero_armor
+                        + if world.players[ai].stone_plating_remaining > 0.0 {
+                            world.players[ai].stone_plating_armor_bonus
+                        } else {
+                            0.0
+                        }
                         - if world.players[ai].flame_armor_debuff_remaining > 0.0 {
                             world.players[ai].flame_armor_debuff_amount
                         } else {
@@ -15698,6 +15907,26 @@ fn apply_aoe_explosion(
     aoe_radius: f32,
     weapon_source: Option<BulletVfxSource>,
 ) {
+    // ۰. صدمه AOE به دیوارهای سنگی دشمن (TectonicWall)
+    let wall_aoe_dmg = dmg * items_cfg.stat_limits.aoe_building_damage_ratio;
+    if wall_aoe_dmg > 0.0 {
+        for z in &mut world.grenade_zones {
+            if z.kind == GrenadeZoneKind::TectonicWall
+                && z.remaining_secs > 0.0
+                && z.hp > 0.0
+                && z.owner_team != owner_team
+            {
+                let wall_center = z.pos + Vec3::Y * (z.height * 0.5);
+                if wall_center.distance(pos) <= aoe_radius + z.radius {
+                    z.hp = (z.hp - wall_aoe_dmg).max(0.0);
+                    if z.hp <= 0.0 {
+                        z.remaining_secs = 0.0;
+                    }
+                }
+            }
+        }
+    }
+
     // ۱. صدمه به اهداف تمرینی داخل شعاع AOE
     for idx in 0..world.targets.len() {
         let target_dead = world.targets[idx].is_dead;
@@ -16082,6 +16311,7 @@ fn shared_authoritative_react_system(
     barracks_query: Query<(Entity, &PhysicsBarracks)>,
     ancient_query: Query<(Entity, &PhysicsAncient)>,
     tree_query: Query<(), With<PhysicsTree>>,
+    wall_query: Query<(Entity, &TectonicWallCollider)>,
 ) {
     if match_state
         .as_ref()
@@ -16097,6 +16327,9 @@ fn shared_authoritative_react_system(
             commands.entity(entity).despawn();
         }
         for (entity, _, _, _) in &grenade_query {
+            commands.entity(entity).despawn();
+        }
+        for (entity, _) in &wall_query {
             commands.entity(entity).despawn();
         }
         world.bullets_snapshot.clear();
@@ -16150,6 +16383,10 @@ fn shared_authoritative_react_system(
         ancient_entity_by_idx.insert(p_anc.index, entity);
         ancient_idx_by_entity.insert(entity, p_anc.index);
     }
+    let wall_zone_by_entity: HashMap<Entity, u64> = wall_query
+        .iter()
+        .map(|(ent, w)| (ent, w.zone_id))
+        .collect();
 
     let mut exploded_grenades = Vec::new();
     world.grenades_snapshot.clear();
@@ -16166,6 +16403,7 @@ fn shared_authoritative_react_system(
                 grenade.aoe_radius,
                 grenade.effect_duration_secs,
                 grenade.effect_strength,
+                grenade.throw_yaw,
             ));
             commands.entity(entity).despawn();
         } else {
@@ -16180,7 +16418,7 @@ fn shared_authoritative_react_system(
         }
     }
 
-    for (pos, g_kind, owner_slot, owner_team, dmg, aoe_radius, eff_dur, eff_strength) in exploded_grenades {
+    for (pos, g_kind, owner_slot, owner_team, dmg, aoe_radius, eff_dur, eff_strength, throw_yaw) in exploded_grenades {
         match g_kind {
             GrenadeKind::Explosive => {
                 apply_aoe_explosion(
@@ -16200,26 +16438,73 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall => {
                 let water_hit = sample_water_surface_at(&config, pos);
                 let ground_y = sample_terrain_top_y(&config, pos.x, pos.z);
                 let zone_y = water_hit.map(|(wy, _)| wy.max(ground_y)).unwrap_or(ground_y.max(pos.y - 0.35));
                 let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
                 let zone_id = world.next_entity_id;
                 world.next_entity_id += 1;
-                let (zone_kind, zone_height, zone_dps) = match g_kind {
-                    GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0),
-                    GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength),
-                    GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0),
-                    GrenadeKind::GravityVortex => (GrenadeZoneKind::GravityVortex, config.combat.vortex_zone_height, eff_strength),
+                let (zone_kind, zone_height, zone_dps, zone_thickness, zone_yaw, zone_hp) = match g_kind {
+                    GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0, 0.0, 0.0, 0.0),
+                    GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength, 0.0, 0.0, 0.0),
+                    GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0, 0.0, 0.0, 0.0),
+                    GrenadeKind::GravityVortex => (GrenadeZoneKind::GravityVortex, config.combat.vortex_zone_height, eff_strength, 0.0, 0.0, 0.0),
+                    GrenadeKind::TectonicWall => (
+                        GrenadeZoneKind::TectonicWall,
+                        config.combat.tectonic_wall_height,
+                        0.0,
+                        config.combat.tectonic_wall_thickness,
+                        throw_yaw,
+                        eff_strength.max(50.0),
+                    ),
                     _ => unreachable!(),
                 };
+                if zone_kind == GrenadeZoneKind::TectonicWall {
+                    let half_w = aoe_radius.max(0.5);
+                    let half_h = zone_height * 0.5;
+                    let half_t = zone_thickness * 0.5;
+                    let wall_center = zone_pos + Vec3::Y * half_h;
+                    let wall_rot = Quat::from_rotation_y(zone_yaw);
+                    commands.spawn((
+                        TectonicWallCollider { zone_id },
+                        CustomRigidBody::Fixed,
+                        CustomCollider::cuboid(half_w, half_h, half_t),
+                        SurfaceMaterial {
+                            friction: config.physics.obstacle_friction,
+                            restitution: config.physics.obstacle_restitution,
+                        },
+                        world_collision_groups(),
+                        Transform::from_translation(wall_center).with_rotation(wall_rot),
+                    ));
+                    // بیرون راندن فوری کریپ‌های گیر افتاده داخل دیوار هنگام فوران
+                    let (sin_y, cos_y) = zone_yaw.sin_cos();
+                    for c in &mut world.creeps {
+                        if c.is_dead {
+                            continue;
+                        }
+                        let dx = c.pos.x - zone_pos.x;
+                        let dz = c.pos.z - zone_pos.z;
+                        let lx = dx * cos_y - dz * sin_y;
+                        let lz = dx * sin_y + dz * cos_y;
+                        let margin = 0.65;
+                        if lx.abs() < half_w + margin && lz.abs() < half_t + margin {
+                            let sgn = if lz >= 0.0 { 1.0 } else { -1.0 };
+                            let push = (half_t + margin - lz.abs()) + 0.15;
+                            c.pos += Vec3::new(sin_y * sgn, 0.0, cos_y * sgn) * push;
+                        }
+                    }
+                }
                 world.grenade_zones.push(ActiveGrenadeZone {
                     id: zone_id,
                     kind: zone_kind,
                     pos: zone_pos,
                     radius: aoe_radius,
                     height: zone_height,
+                    thickness: zone_thickness,
+                    yaw: zone_yaw,
+                    hp: zone_hp,
+                    max_hp: zone_hp,
                     remaining_secs: eff_dur,
                     total_duration: eff_dur.max(0.1),
                     dps: zone_dps,
@@ -16498,6 +16783,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 }
                 continue;
@@ -16596,6 +16882,75 @@ fn shared_authoritative_react_system(
                 vfx_source: bullet.vfx_source.clone(),
             });
             let hero_key = 1_000_000_u64 + world.players[enemy_idx].slot_index as u64;
+            if bullet.on_hit_self_armor_bonus > 0.0 && bullet.on_hit_self_armor_duration_secs > 0.0 {
+                if let Some(a_slot) = bullet.owner_slot {
+                    if let Some(attacker) = world.players.iter_mut().find(|p| p.slot_index == a_slot && !p.is_dead) {
+                        attacker.stone_plating_remaining = bullet.on_hit_self_armor_duration_secs;
+                        attacker.stone_plating_total = bullet.on_hit_self_armor_duration_secs;
+                        attacker.stone_plating_armor_bonus = bullet.on_hit_self_armor_bonus;
+                    }
+                    if world.active_slot == a_slot && !world.is_dead {
+                        world.stone_plating_remaining = bullet.on_hit_self_armor_duration_secs;
+                        world.stone_plating_total = bullet.on_hit_self_armor_duration_secs;
+                        world.stone_plating_armor_bonus = bullet.on_hit_self_armor_bonus;
+                    }
+                }
+            }
+            if bullet.shrapnel_count > 0 && bullet.shrapnel_damage_ratio > 0.0 && bullet.shrapnel_range > 0.25 {
+                let shard_n = bullet.shrapnel_count;
+                let shard_dmg = (bullet.damage * bullet.shrapnel_damage_ratio).max(items_cfg.stat_limits.min_pellet_effective_damage);
+                let shard_speed = bullet.velocity.length().max(18.0) * 1.10;
+                let base_flat = Vec3::new(step_dir.x, 0.0, step_dir.z).normalize_or_zero();
+                let fwd = if base_flat.length_squared() > 0.01 { base_flat } else { step_dir };
+                world.pending_fx.push(GameplayFxEvent::BulletImpact {
+                    impact_pos,
+                    bullet_dir: step_dir,
+                    surface: ImpactSurface::StoneWall,
+                    target_destroyed: true,
+                    trauma_add: config.combat.shot_fire_trauma_add * 0.6,
+                    trauma_max: config.combat.shot_fire_trauma_max,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                for si in 0..shard_n {
+                    let t = if shard_n <= 1 { 0.0 } else { (si as f32 / (shard_n - 1) as f32) * 2.0 - 1.0 };
+                    let ang = t * bullet.shrapnel_spread_rad;
+                    let s_dir = (Quat::from_rotation_y(ang) * fwd + Vec3::Y * 0.14).normalize_or_zero();
+                    let sid = world.next_entity_id;
+                    world.next_entity_id += 1;
+                    commands.spawn((
+                        PhysicsBullet {
+                            id: sid,
+                            owner_slot: bullet.owner_slot,
+                            owner_creep_id: bullet.owner_creep_id,
+                            owner_turret_index: bullet.owner_turret_index,
+                            owner_team: bullet.owner_team,
+                            vfx_source: bullet.vfx_source.clone(),
+                            velocity: s_dir * shard_speed,
+                            damage: shard_dmg,
+                            remaining_range: bullet.shrapnel_range,
+                            gravity: 10.0,
+                            aoe_radius: 0.0,
+                            toxic_pool_duration_secs: 0.0,
+                            toxic_pool_dps: 0.0,
+                            toxic_slow_ratio: 0.0,
+                            piercing: false,
+                            remaining_bounces: 0,
+                            bounce_damage_bonus_pct: 0.0,
+                            water_skip_range_bonus: 0.0,
+                            water_skipped: false,
+                            shrapnel_count: 0,
+                            shrapnel_damage_ratio: 0.0,
+                            shrapnel_range: 0.0,
+                            shrapnel_spread_rad: 0.0,
+                            on_hit_self_armor_bonus: 0.0,
+                            on_hit_self_armor_duration_secs: 0.0,
+                            is_shrapnel: true,
+                            hit_entity_keys: vec![hero_key],
+                        },
+                        Transform::from_translation(impact_pos + s_dir * 0.45),
+                    ));
+                }
+            }
             if bullet.piercing {
                 bullet.hit_entity_keys.push(hero_key);
                 tf.translation = new_pos;
@@ -16607,6 +16962,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -16631,6 +16987,7 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
+                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -16749,6 +17106,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -16773,6 +17131,7 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
+                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -16804,6 +17163,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 }
                 continue;
@@ -16983,6 +17343,61 @@ fn shared_authoritative_react_system(
                 vfx_source: bullet.vfx_source.clone(),
             });
             let creep_key = 3_000_000_u64 + world.creeps[c_idx].id;
+            if bullet.shrapnel_count > 0 && bullet.shrapnel_damage_ratio > 0.0 && bullet.shrapnel_range > 0.25 {
+                let shard_n = bullet.shrapnel_count;
+                let shard_dmg = (bullet.damage * bullet.shrapnel_damage_ratio).max(items_cfg.stat_limits.min_pellet_effective_damage);
+                let shard_speed = bullet.velocity.length().max(18.0) * 1.10;
+                let base_flat = Vec3::new(step_dir.x, 0.0, step_dir.z).normalize_or_zero();
+                let fwd = if base_flat.length_squared() > 0.01 { base_flat } else { step_dir };
+                world.pending_fx.push(GameplayFxEvent::BulletImpact {
+                    impact_pos,
+                    bullet_dir: step_dir,
+                    surface: ImpactSurface::StoneWall,
+                    target_destroyed: true,
+                    trauma_add: config.combat.shot_fire_trauma_add * 0.6,
+                    trauma_max: config.combat.shot_fire_trauma_max,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                for si in 0..shard_n {
+                    let t = if shard_n <= 1 { 0.0 } else { (si as f32 / (shard_n - 1) as f32) * 2.0 - 1.0 };
+                    let ang = t * bullet.shrapnel_spread_rad;
+                    let s_dir = (Quat::from_rotation_y(ang) * fwd + Vec3::Y * 0.14).normalize_or_zero();
+                    let sid = world.next_entity_id;
+                    world.next_entity_id += 1;
+                    commands.spawn((
+                        PhysicsBullet {
+                            id: sid,
+                            owner_slot: bullet.owner_slot,
+                            owner_creep_id: bullet.owner_creep_id,
+                            owner_turret_index: bullet.owner_turret_index,
+                            owner_team: bullet.owner_team,
+                            vfx_source: bullet.vfx_source.clone(),
+                            velocity: s_dir * shard_speed,
+                            damage: shard_dmg,
+                            remaining_range: bullet.shrapnel_range,
+                            gravity: 10.0,
+                            aoe_radius: 0.0,
+                            toxic_pool_duration_secs: 0.0,
+                            toxic_pool_dps: 0.0,
+                            toxic_slow_ratio: 0.0,
+                            piercing: false,
+                            remaining_bounces: 0,
+                            bounce_damage_bonus_pct: 0.0,
+                            water_skip_range_bonus: 0.0,
+                            water_skipped: false,
+                            shrapnel_count: 0,
+                            shrapnel_damage_ratio: 0.0,
+                            shrapnel_range: 0.0,
+                            shrapnel_spread_rad: 0.0,
+                            on_hit_self_armor_bonus: 0.0,
+                            on_hit_self_armor_duration_secs: 0.0,
+                            is_shrapnel: true,
+                            hit_entity_keys: vec![creep_key],
+                        },
+                        Transform::from_translation(impact_pos + s_dir * 0.45),
+                    ));
+                }
+            }
             if bullet.piercing {
                 bullet.hit_entity_keys.push(creep_key);
                 tf.translation = new_pos;
@@ -16994,6 +17409,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -17018,6 +17434,7 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
+                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -17038,7 +17455,35 @@ fn shared_authoritative_react_system(
                 }
                 _ => items_cfg.stat_limits.min_weapon_damage,
             };
-            if let Some(&tur_idx) = turret_idx_by_entity.get(&hit_entity) {
+            if let Some(&w_zone_id) = wall_zone_by_entity.get(&hit_entity) {
+                impact_surface = ImpactSurface::StoneWall;
+                if bullet.aoe_radius <= 0.0 {
+                    let mut wall_dmg_num: Option<f32> = None;
+                    if let Some(wz) = world.grenade_zones.iter_mut().find(|z| {
+                        z.id == w_zone_id && z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0
+                    }) {
+                        if wz.owner_team != bullet.owner_team {
+                            let eff_w_dmg = bullet.damage.max(min_bldg_hit_dmg);
+                            wz.hp = (wz.hp - eff_w_dmg).max(0.0);
+                            if eff_w_dmg >= 0.5 {
+                                wall_dmg_num = Some(eff_w_dmg);
+                            }
+                            if wz.hp <= 0.0 {
+                                wz.remaining_secs = 0.0;
+                                target_destroyed = true;
+                                commands.entity(hit_entity).despawn();
+                            }
+                        }
+                    }
+                    if let Some(amount) = wall_dmg_num {
+                        world.pending_fx.push(GameplayFxEvent::DamageNumber {
+                            pos: impact_pos + Vec3::Y * 0.4,
+                            amount,
+                            is_crit: false,
+                        });
+                    }
+                }
+            } else if let Some(&tur_idx) = turret_idx_by_entity.get(&hit_entity) {
                 impact_surface = ImpactSurface::Turret;
                 if bullet.aoe_radius <= 0.0 {
                     let (_, destroyed) = apply_damage_to_turret(
@@ -17100,6 +17545,7 @@ fn shared_authoritative_react_system(
                             translation: tf.translation,
                             velocity: bullet.velocity,
                             vfx_source: bullet.vfx_source.clone(),
+                            scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                         });
                     }
                     continue;
@@ -17170,15 +17616,70 @@ fn shared_authoritative_react_system(
                     });
                 }
             } else {
+                let shatter_now = bullet.shrapnel_count > 0 && bullet.shrapnel_damage_ratio > 0.0 && bullet.shrapnel_range > 0.25;
                 world.pending_fx.push(GameplayFxEvent::BulletImpact {
                     impact_pos,
                     bullet_dir: step_dir,
                     surface: impact_surface,
-                    target_destroyed,
+                    target_destroyed: target_destroyed || shatter_now,
                     trauma_add: config.combat.target_destroy_trauma_add,
                     trauma_max: config.combat.target_destroy_trauma_max,
                     vfx_source: bullet.vfx_source.clone(),
                 });
+                if shatter_now {
+                    let shard_n = bullet.shrapnel_count;
+                    let shard_dmg = (bullet.damage * bullet.shrapnel_damage_ratio).max(items_cfg.stat_limits.min_pellet_effective_damage);
+                    let shard_speed = bullet.velocity.length().max(18.0) * 0.95;
+                    let n = hit_normal.normalize_or_zero();
+                    let base_dir = if n.y > 0.45 {
+                        let flat = Vec3::new(bullet.velocity.x, 0.0, bullet.velocity.z).normalize_or_zero();
+                        if flat.length_squared() > 0.01 { flat } else { Vec3::new(step_dir.x, 0.0, step_dir.z).normalize_or_zero() }
+                    } else {
+                        let refl = bullet.velocity - 2.0 * bullet.velocity.dot(n) * n;
+                        Vec3::new(refl.x, 0.0, refl.z).normalize_or_zero()
+                    };
+                    let fwd = if base_dir.length_squared() > 0.01 { base_dir } else { Vec3::Z };
+                    let spawn_base = impact_pos + n * 0.28 + Vec3::Y * 0.16;
+                    for si in 0..shard_n {
+                        let t = if shard_n <= 1 { 0.0 } else { (si as f32 / (shard_n - 1) as f32) * 2.0 - 1.0 };
+                        let ang = t * bullet.shrapnel_spread_rad;
+                        let s_dir = (Quat::from_rotation_y(ang) * fwd + Vec3::Y * 0.22).normalize_or_zero();
+                        let sid = world.next_entity_id;
+                        world.next_entity_id += 1;
+                        commands.spawn((
+                            PhysicsBullet {
+                                id: sid,
+                                owner_slot: bullet.owner_slot,
+                                owner_creep_id: bullet.owner_creep_id,
+                                owner_turret_index: bullet.owner_turret_index,
+                                owner_team: bullet.owner_team,
+                                vfx_source: bullet.vfx_source.clone(),
+                                velocity: s_dir * shard_speed,
+                                damage: shard_dmg,
+                                remaining_range: bullet.shrapnel_range,
+                                gravity: 12.0,
+                                aoe_radius: 0.0,
+                                toxic_pool_duration_secs: 0.0,
+                                toxic_pool_dps: 0.0,
+                                toxic_slow_ratio: 0.0,
+                                piercing: false,
+                                remaining_bounces: 0,
+                                bounce_damage_bonus_pct: 0.0,
+                                water_skip_range_bonus: 0.0,
+                                water_skipped: false,
+                                shrapnel_count: 0,
+                                shrapnel_damage_ratio: 0.0,
+                                shrapnel_range: 0.0,
+                                shrapnel_spread_rad: 0.0,
+                                on_hit_self_armor_bonus: 0.0,
+                                on_hit_self_armor_duration_secs: 0.0,
+                                is_shrapnel: true,
+                                hit_entity_keys: Vec::new(),
+                            },
+                            Transform::from_translation(spawn_base + s_dir * 0.25),
+                        ));
+                    }
+                }
             }
             if bullet.piercing && target_idx_by_entity.contains_key(&hit_entity) && bullet.remaining_range > 0.0 {
                 tf.translation = new_pos;
@@ -17187,6 +17688,7 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
+                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                 });
             } else if bullet.aoe_radius <= 0.0
                 && bullet.remaining_bounces > 0
@@ -17215,6 +17717,7 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
+                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                     });
                 } else {
                     commands.entity(entity).despawn();
@@ -17296,6 +17799,7 @@ fn shared_authoritative_react_system(
                             translation: tf.translation,
                             velocity: bullet.velocity,
                             vfx_source: bullet.vfx_source.clone(),
+                            scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                         });
                         continue;
                     }
@@ -17344,6 +17848,7 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
+                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
                 });
             }
         }
@@ -18125,7 +18630,15 @@ fn shared_authoritative_react_system(
             }
         }
     }
-    active_gzones.retain(|z| z.remaining_secs > 0.0);
+    active_gzones.retain(|z| z.remaining_secs > 0.0 && (z.kind != GrenadeZoneKind::TectonicWall || z.hp > 0.0));
+    for (w_ent, w_col) in &wall_query {
+        let alive = active_gzones
+            .iter()
+            .any(|z| z.id == w_col.zone_id && z.kind == GrenadeZoneKind::TectonicWall);
+        if !alive {
+            commands.entity(w_ent).despawn();
+        }
+    }
     world.grenade_zones_snapshot = active_gzones
         .iter()
         .map(|z| GrenadeZoneSnapshot {
@@ -18134,6 +18647,10 @@ fn shared_authoritative_react_system(
             pos: z.pos,
             radius: z.radius,
             height: z.height,
+            thickness: z.thickness,
+            yaw: z.yaw,
+            hp: z.hp,
+            max_hp: z.max_hp,
             remaining_secs: z.remaining_secs,
             total_duration: z.total_duration,
             owner_team: z.owner_team,
@@ -18406,6 +18923,12 @@ fn shared_authoritative_react_system(
                 .iter()
                 .filter(|z| z.kind == GrenadeZoneKind::Smoke && z.remaining_secs > 0.0)
                 .map(|z| (z.pos, z.radius, z.height))
+                .collect();
+            world.fog_of_war.wall_zones = world
+                .grenade_zones
+                .iter()
+                .filter(|z| z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0)
+                .map(|z| (z.pos, z.radius, z.thickness * 0.5, z.height, z.yaw))
                 .collect();
             world.fog_of_war.update_for_hero_with_stance(
                 &config,
@@ -19118,6 +19641,7 @@ fn creep_obstacle_obb_2d(obs: &ObstacleDef) -> Option<(Vec2, Vec2, Quat, Quat, f
 #[inline]
 fn is_creep_blocked_by_obstacle(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     x: f32,
     y: f32,
     z: f32,
@@ -19141,6 +19665,19 @@ fn is_creep_blocked_by_obstacle(
             return true;
         }
     }
+    for &(center, half, _rot, inv_rot, min_y, max_y) in dynamic_walls {
+        if y + hitbox_height < min_y || y > max_y + 0.25 {
+            continue;
+        }
+        let local = inv_rot * Vec3::new(x - center.x, 0.0, z - center.y);
+        let cx = local.x.clamp(-half.x, half.x);
+        let cz = local.z.clamp(-half.y, half.y);
+        let dx = local.x - cx;
+        let dz = local.z - cz;
+        if dx * dx + dz * dz < r_sq {
+            return true;
+        }
+    }
     false
 }
 
@@ -19148,6 +19685,7 @@ fn is_creep_blocked_by_obstacle(
 #[inline]
 fn is_creep_walkable_xz(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     x: f32,
     y: f32,
     z: f32,
@@ -19156,12 +19694,13 @@ fn is_creep_walkable_xz(
     obs_radius: f32,
 ) -> bool {
     is_creep_safe_ground_xz(config, x, z, river_margin)
-        && !is_creep_blocked_by_obstacle(config, x, y, z, hitbox_height, obs_radius)
+        && !is_creep_blocked_by_obstacle(config, dynamic_walls, x, y, z, hitbox_height, obs_radius)
 }
 
 /// هدایت پیش‌نگرانه (Corner Steering) برای دور زدن نرم موانع روی مسیر لاین بدون گیر کردن یا نوسان چپ‌و‌راست
 fn steer_dir_around_obstacles(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     creep_id: u64,
     cur_pos: Vec3,
     desired_dir: Vec3,
@@ -19212,6 +19751,32 @@ fn steer_dir_around_obstacles(
         }
     }
 
+    for &(center, half, rot, inv_rot, min_y, max_y) in dynamic_walls {
+        if cur_pos.y + hitbox_height < min_y || cur_pos.y > max_y + 0.25 {
+            continue;
+        }
+        let max_r = half.length() + obs_radius + lookahead;
+        if cur_xz.distance_squared(center) > max_r * max_r {
+            continue;
+        }
+        let r_sq = obs_radius * obs_radius;
+        for s in 1..=SAMPLES {
+            let d = lookahead * (s as f32 / SAMPLES as f32);
+            let p = cur_xz + dir2 * d;
+            let local = inv_rot * Vec3::new(p.x - center.x, 0.0, p.y - center.y);
+            let cx = local.x.clamp(-half.x, half.x);
+            let cz = local.z.clamp(-half.y, half.y);
+            let dx = local.x - cx;
+            let dz = local.z - cz;
+            if dx * dx + dz * dz < r_sq {
+                if blocking_obs.map_or(true, |(best_d, ..)| d < best_d) {
+                    blocking_obs = Some((d, center, half, rot, inv_rot));
+                }
+                break;
+            }
+        }
+    }
+
     let Some((hit_dist, center, half, rot, _inv_rot)) = blocking_obs else {
         return desired_dir;
     };
@@ -19232,7 +19797,7 @@ fn steer_dir_around_obstacles(
         let wc3 = Vec3::new(center.x, 0.0, center.y) + rot * lc;
         let wc = Vec2::new(wc3.x, wc3.z);
         if !is_creep_walkable_xz(
-            config,
+            config, dynamic_walls,
             wc.x,
             cur_pos.y,
             wc.y,
@@ -19280,6 +19845,7 @@ fn steer_dir_around_obstacles(
 /// برطرف‌کردن قطعی هرگونه نفوذ سرباز به داخل OBB موانع پس از حرکت یا هل‌دادن فیزیکی
 fn resolve_creep_obstacle_penetration(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     cur_pos: Vec3,
     hitbox_height: f32,
     river_margin: f32,
@@ -19325,6 +19891,38 @@ fn resolve_creep_obstacle_penetration(
             }
         }
     }
+    for &(center, half, rot, inv_rot, min_y, max_y) in dynamic_walls {
+        if cur_pos.y + hitbox_height < min_y || cur_pos.y > max_y + 0.25 {
+            continue;
+        }
+        let local = inv_rot * Vec3::new(px - center.x, 0.0, pz - center.y);
+        let cx = local.x.clamp(-half.x, half.x);
+        let cz = local.z.clamp(-half.y, half.y);
+        let dx = local.x - cx;
+        let dz = local.z - cz;
+        let d_sq = dx * dx + dz * dz;
+        if d_sq < r_sq {
+            let new_local = if d_sq > 1e-6 {
+                let d = d_sq.sqrt();
+                Vec3::new(cx + (dx / d) * obs_radius, 0.0, cz + (dz / d) * obs_radius)
+            } else {
+                let pen_x = half.x - local.x.abs();
+                let pen_z = half.y - local.z.abs();
+                if pen_x < pen_z {
+                    let s = if local.x >= 0.0 { 1.0 } else { -1.0 };
+                    Vec3::new(s * (half.x + obs_radius), 0.0, local.z)
+                } else {
+                    let s = if local.z >= 0.0 { 1.0 } else { -1.0 };
+                    Vec3::new(local.x, 0.0, s * (half.y + obs_radius))
+                }
+            };
+            let world_out = Vec3::new(center.x, 0.0, center.y) + rot * new_local;
+            if is_creep_safe_ground_xz(config, world_out.x, world_out.z, river_margin) {
+                px = world_out.x;
+                pz = world_out.z;
+            }
+        }
+    }
     (px, pz)
 }
 
@@ -19332,6 +19930,7 @@ fn resolve_creep_obstacle_penetration(
 #[inline]
 fn steer_creep_step_avoiding_river(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     cur_x: f32,
     cur_y: f32,
     cur_z: f32,
@@ -19350,9 +19949,9 @@ fn steer_creep_step_avoiding_river(
     let direct_x = cur_x + dir2.x * step_dist;
     let direct_z = cur_z + dir2.y * step_dist;
     let direct_step_ok =
-        is_creep_walkable_xz(config, direct_x, cur_y, direct_z, hitbox_height, margin, obs_radius);
+        is_creep_walkable_xz(config, dynamic_walls, direct_x, cur_y, direct_z, hitbox_height, margin, obs_radius);
     let direct_look_ok = is_creep_walkable_xz(
-        config,
+        config, dynamic_walls,
         cur_x + dir2.x * lookahead,
         cur_y,
         cur_z + dir2.y * lookahead,
@@ -19382,11 +19981,11 @@ fn steer_creep_step_avoiding_river(
         let cand = Vec2::new(dir2.x * c - dir2.y * s, dir2.x * s + dir2.y * c);
         let nx = cur_x + cand.x * step_dist;
         let nz = cur_z + cand.y * step_dist;
-        if !is_creep_walkable_xz(config, nx, cur_y, nz, hitbox_height, margin, obs_radius) {
+        if !is_creep_walkable_xz(config, dynamic_walls, nx, cur_y, nz, hitbox_height, margin, obs_radius) {
             continue;
         }
         let look_ok = is_creep_walkable_xz(
-            config,
+            config, dynamic_walls,
             cur_x + cand.x * lookahead,
             cur_y,
             cur_z + cand.y * lookahead,
@@ -19395,7 +19994,7 @@ fn steer_creep_step_avoiding_river(
             obs_radius,
         );
         let half_look_ok = is_creep_walkable_xz(
-            config,
+            config, dynamic_walls,
             cur_x + cand.x * (lookahead * 0.5),
             cur_y,
             cur_z + cand.y * (lookahead * 0.5),
@@ -19425,6 +20024,7 @@ fn steer_creep_step_avoiding_river(
 #[inline]
 fn move_creep_xz_with_river_barrier(
     config: &GameConfig,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     cur_x: f32,
     cur_y: f32,
     cur_z: f32,
@@ -19434,7 +20034,7 @@ fn move_creep_xz_with_river_barrier(
     margin: f32,
     obs_radius: f32,
 ) -> (f32, f32, bool) {
-    if is_creep_walkable_xz(config, next_x, cur_y, next_z, hitbox_height, margin, obs_radius) {
+    if is_creep_walkable_xz(config, dynamic_walls, next_x, cur_y, next_z, hitbox_height, margin, obs_radius) {
         return (next_x, next_z, true);
     }
     let delta = Vec2::new(next_x - cur_x, next_z - cur_z);
@@ -19444,6 +20044,7 @@ fn move_creep_xz_with_river_barrier(
     }
     let (sx, sz, _, ok) = steer_creep_step_avoiding_river(
         config,
+        dynamic_walls,
         cur_x,
         cur_y,
         cur_z,
@@ -19694,6 +20295,19 @@ fn step_lane_creeps_system(
             let s = ad.model_transform.scale_vec();
             let half_r = (ad.base_size.0 * s.x).max(ad.base_size.2 * s.z) * 0.5;
             (a.team, a.pos, half_r, a.height, a.is_dead, a.is_invulnerable)
+        })
+        .collect();
+
+    let dynamic_walls: Vec<(Vec2, Vec2, Quat, Quat, f32, f32)> = world
+        .grenade_zones
+        .iter()
+        .filter(|z| z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0)
+        .map(|z| {
+            let center = Vec2::new(z.pos.x, z.pos.z);
+            let half = Vec2::new(z.radius.max(0.5), (z.thickness * 0.5).max(0.25));
+            let rot = Quat::from_rotation_y(z.yaw);
+            let inv_rot = Quat::from_rotation_y(-z.yaw);
+            (center, half, rot, inv_rot, z.pos.y, z.pos.y + z.height)
         })
         .collect();
 
@@ -20074,6 +20688,13 @@ fn step_lane_creeps_system(
                             bounce_damage_bonus_pct: 0.0,
                             water_skip_range_bonus: 0.0,
                             water_skipped: false,
+                            shrapnel_count: 0,
+                            shrapnel_damage_ratio: 0.0,
+                            shrapnel_range: 0.0,
+                            shrapnel_spread_rad: 0.0,
+                            on_hit_self_armor_bonus: 0.0,
+                            on_hit_self_armor_duration_secs: 0.0,
+                            is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_pos),
@@ -20093,6 +20714,7 @@ fn step_lane_creeps_system(
                 let cur_pos = world.creeps[idx].pos;
                 let avoid_dir = steer_dir_around_obstacles(
                     config,
+                    &dynamic_walls,
                     my_id,
                     cur_pos,
                     world.creeps[idx].facing_dir,
@@ -20103,6 +20725,7 @@ fn step_lane_creeps_system(
                 );
                 let (nx, nz, steered_dir, did_move) = steer_creep_step_avoiding_river(
                     config,
+                    &dynamic_walls,
                     cur_pos.x,
                     cur_pos.y,
                     cur_pos.z,
@@ -20130,6 +20753,7 @@ fn step_lane_creeps_system(
                 let cur_pos = world.creeps[idx].pos;
                 let avoid_dir = steer_dir_around_obstacles(
                     config,
+                    &dynamic_walls,
                     my_id,
                     cur_pos,
                     dir,
@@ -20140,6 +20764,7 @@ fn step_lane_creeps_system(
                 );
                 let (nx, nz, steered_dir, did_move) = steer_creep_step_avoiding_river(
                     config,
+                    &dynamic_walls,
                     cur_pos.x,
                     cur_pos.y,
                     cur_pos.z,
@@ -20379,6 +21004,7 @@ fn step_lane_creeps_system(
                         let goal_xz = Vec2::new(my_pos.x + to_wp.x, my_pos.z + to_wp.z);
                         let avoid_dir = steer_dir_around_obstacles(
                             config,
+                    &dynamic_walls,
                             my_id,
                             cur_pos,
                             dir,
@@ -20389,6 +21015,7 @@ fn step_lane_creeps_system(
                         );
                         let (nx, nz, steered_dir, did_move) = steer_creep_step_avoiding_river(
                             config,
+                    &dynamic_walls,
                             cur_pos.x,
                             cur_pos.y,
                             cur_pos.z,
@@ -20461,6 +21088,7 @@ fn step_lane_creeps_system(
                 let push = if dist > 0.0001 { delta / dist } else { Vec2::new(0.0, 1.0) };
                 let (px, pz, _) = move_creep_xz_with_river_barrier(
                     config,
+                    &dynamic_walls,
                     world.creeps[idx].pos.x,
                     world.creeps[idx].pos.y,
                     world.creeps[idx].pos.z,
@@ -20479,6 +21107,7 @@ fn step_lane_creeps_system(
                     let slide = tangent * c_stats.move_speed * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team) * dt * 0.85;
                     let (sx, sz, _) = move_creep_xz_with_river_barrier(
                         config,
+                    &dynamic_walls,
                         world.creeps[idx].pos.x,
                         world.creeps[idx].pos.y,
                         world.creeps[idx].pos.z,
@@ -20511,6 +21140,7 @@ fn step_lane_creeps_system(
                 };
                 let (cx, cz, _) = move_creep_xz_with_river_barrier(
                     config,
+                    &dynamic_walls,
                     world.creeps[idx].pos.x,
                     world.creeps[idx].pos.y,
                     world.creeps[idx].pos.z,
@@ -20528,6 +21158,7 @@ fn step_lane_creeps_system(
         // جلوگیری قطعی از نفوذ سرباز به داخل موانع مسیر (OBB Push-Out)
         let (ox, oz) = resolve_creep_obstacle_penetration(
             config,
+                    &dynamic_walls,
             world.creeps[idx].pos,
             c_stats.hitbox_height,
             safety_margin,
@@ -20579,6 +21210,7 @@ fn step_lane_creeps_system(
                 let half_push = (min_creep_dist - dist) * 0.5;
                 let (nix, niz, _) = move_creep_xz_with_river_barrier(
                     config,
+                    &dynamic_walls,
                     world.creeps[i].pos.x,
                     world.creeps[i].pos.y,
                     world.creeps[i].pos.z,
@@ -20593,6 +21225,7 @@ fn step_lane_creeps_system(
 
                 let (njx, njz, _) = move_creep_xz_with_river_barrier(
                     config,
+                    &dynamic_walls,
                     world.creeps[j].pos.x,
                     world.creeps[j].pos.y,
                     world.creeps[j].pos.z,
@@ -20627,6 +21260,7 @@ fn step_lane_creeps_system(
                 let push = if dist > 0.0001 { delta / dist } else { Vec2::new(1.0, 0.0) };
                 let (cx, cz, _) = move_creep_xz_with_river_barrier(
                     config,
+                    &dynamic_walls,
                     world.creeps[i].pos.x,
                     world.creeps[i].pos.y,
                     world.creeps[i].pos.z,
@@ -20642,6 +21276,7 @@ fn step_lane_creeps_system(
         }
         let (ox, oz) = resolve_creep_obstacle_penetration(
             config,
+                    &dynamic_walls,
             world.creeps[i].pos,
             c_stats.hitbox_height,
             safety_margin,
@@ -20937,6 +21572,13 @@ fn step_turrets_system(
                         bounce_damage_bonus_pct: 0.0,
                         water_skip_range_bonus: 0.0,
                         water_skipped: false,
+                        shrapnel_count: 0,
+                        shrapnel_damage_ratio: 0.0,
+                        shrapnel_range: 0.0,
+                        shrapnel_spread_rad: 0.0,
+                        on_hit_self_armor_bonus: 0.0,
+                        on_hit_self_armor_duration_secs: 0.0,
+                        is_shrapnel: false,
                         hit_entity_keys: Vec::new(),
                     },
                     Transform::from_translation(muzzle_origin + shot_dir * (t_world_radius + 0.55)),
@@ -21009,6 +21651,13 @@ fn step_turrets_system(
                             bounce_damage_bonus_pct: 0.0,
                             water_skip_range_bonus: 0.0,
                             water_skipped: false,
+                            shrapnel_count: 0,
+                            shrapnel_damage_ratio: 0.0,
+                            shrapnel_range: 0.0,
+                            shrapnel_spread_rad: 0.0,
+                            on_hit_self_armor_bonus: 0.0,
+                            on_hit_self_armor_duration_secs: 0.0,
+                            is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_origin + shot_dir * 0.6),

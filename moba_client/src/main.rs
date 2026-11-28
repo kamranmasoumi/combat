@@ -59,7 +59,7 @@ mod updater_client;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -2958,6 +2958,7 @@ enum GrenadeZoneVisualHandle {
     Fire(Handle<FireZoneMaterial>),
     Vision(Handle<VisionZoneMaterial>),
     GravityVortex(Handle<VortexZoneMaterial>),
+    TectonicWall(Handle<TectonicWallMaterial>),
 }
 
 #[derive(Component)]
@@ -2972,6 +2973,7 @@ struct GrenadeZoneMaterials<'w> {
     fire_mats: ResMut<'w, Assets<FireZoneMaterial>>,
     vision_mats: ResMut<'w, Assets<VisionZoneMaterial>>,
     vortex_mats: ResMut<'w, Assets<VortexZoneMaterial>>,
+    wall_mats: ResMut<'w, Assets<TectonicWallMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3033,6 +3035,25 @@ fn sync_grenade_zones_visual_system(
                     if let Some(mut mat) = zone_mats.vortex_mats.get_mut(mat_h) {
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::TectonicWall(mat_h) => {
+                    let age = (snap.total_duration - snap.remaining_secs).max(0.0);
+                    let rise = (age / 0.28).clamp(0.0, 1.0);
+                    let sink = (snap.remaining_secs / 0.30).clamp(0.0, 1.0);
+                    let y_scale = (0.15 + 0.85 * (1.0 - (1.0 - rise).powi(3))) * sink.max(0.08);
+                    tf.translation = snap.pos + Vec3::Y * (snap.height * 0.5 * y_scale);
+                    tf.rotation = Quat::from_rotation_y(snap.yaw);
+                    tf.scale = Vec3::new(1.0, y_scale, 1.0);
+                    let dmg_ratio = if snap.max_hp > 0.0 {
+                        (1.0 - (snap.hp / snap.max_hp)).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    if let Some(mut mat) = zone_mats.wall_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                        mat.uniforms.params.z = dmg_ratio;
                     }
                 }
             }
@@ -3137,6 +3158,29 @@ fn sync_grenade_zones_visual_system(
                         ..default()
                     },
                     NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::TectonicWall => {
+                let ws = ge.wall_stone_rgb;
+                let wc = ge.wall_crack_rgb;
+                let mat_h = zone_mats.wall_mats.add(TectonicWallMaterial {
+                    uniforms: TectonicWallUniforms {
+                        stone_color: Vec4::new(ws.0, ws.1, ws.2, 1.0),
+                        crack_color: Vec4::new(wc.0, wc.1, wc.2, 1.0),
+                        params: Vec4::new(t_secs, 1.0, 0.0, 3.2),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::TectonicWall(mat_h.clone()),
+                    Mesh3d(meshes.add(Cuboid::new(
+                        (snap.radius * 2.0).max(1.0),
+                        snap.height.max(1.0),
+                        snap.thickness.max(0.4),
+                    ))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * (snap.height * 0.5))
+                        .with_rotation(Quat::from_rotation_y(snap.yaw)),
                 ));
             }
         }
@@ -4648,6 +4692,15 @@ fn client_receive_snapshot_and_sync_system(
                     }
                 ) {
                     Quat::from_rotation_y(time.elapsed_secs() * 32.0 + b_snap.id as f32)
+                } else if matches!(
+                    b_snap.vfx_source,
+                    BulletVfxSource::Hero {
+                        weapon_kind: WeaponKind::FractureBoulder,
+                        ..
+                    }
+                ) {
+                    let t_spin = time.elapsed_secs() * 9.5 + b_snap.id as f32;
+                    Quat::from_euler(EulerRot::XYZ, t_spin, t_spin * 0.7, t_spin * 0.4)
                 } else {
                     Quat::from_rotation_arc(Vec3::Y, dir)
                 };
@@ -4667,7 +4720,7 @@ fn client_receive_snapshot_and_sync_system(
                     Transform {
                         translation: b_snap.translation + vis_off * vis_blend,
                         rotation: rot,
-                        scale: Vec3::ONE,
+                        scale: Vec3::splat(b_snap.scale_mult.max(0.25)),
                     },
                     NetworkBulletVisual {
                         server_id: b_snap.id,
@@ -4707,6 +4760,7 @@ fn client_receive_snapshot_and_sync_system(
                     GrenadeKind::Disarm => ge.disarm_color_rgb,
                     GrenadeKind::Vision => ge.vision_color_rgb,
                     GrenadeKind::GravityVortex => ge.vortex_core_rgb,
+                    GrenadeKind::TectonicWall => ge.wall_crack_rgb,
                 };
                 let led_mat = fx_res.materials.add(StandardMaterial {
                     base_color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
@@ -4731,6 +4785,7 @@ fn client_receive_snapshot_and_sync_system(
                             1.5,
                             0.0,
                             1.0,
+                            0.0,
                             0.0,
                             0.0,
                             g_snap.translation,
@@ -9669,6 +9724,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::FlameBeam => ("FLM", Color::srgb(1.0, 0.48, 0.15)),
         WeaponKind::SpinningBlade => ("BLD", Color::srgb(0.95, 0.25, 0.48)),
         WeaponKind::RicochetRail => ("RIC", Color::srgb(0.64, 0.30, 1.0)),
+        WeaponKind::FractureBoulder => ("RCK", Color::srgb(0.96, 0.68, 0.26)),
     }
 }
 
@@ -11214,6 +11270,11 @@ fn match_overlay_ui_system(
                             format!("Black Hole Pull {:.1}m/s ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
                             h.grenade.effect_strength / 9.0,
                             Color::srgb(0.64, 0.30, 1.0),
+                        ),
+                        GrenadeKind::TectonicWall => (
+                            format!("Stone Wall {:.0} HP ({:.1}s) | Width {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius * 2.0, h.grenade.recharge_secs),
+                            h.grenade.effect_strength / 700.0,
+                            Color::srgb(0.96, 0.68, 0.26),
                         ),
                     };
                     spawn_stat_bar_row(sp, h.grenade.kind.short_label(), h.grenade.kind.display_name(), g_desc, g_ratio, g_col);

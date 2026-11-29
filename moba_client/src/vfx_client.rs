@@ -1135,6 +1135,17 @@ fn register_bullet_profile(
         }
     ) {
         meshes.add(build_jagged_boulder_mesh(profile.projectile_radius))
+    } else if matches!(
+        source,
+        BulletVfxSource::Hero {
+            weapon_kind: moba_shared::WeaponKind::DualImpactDart,
+            ..
+        }
+    ) {
+        meshes.add(build_bio_dart_mesh(
+            profile.projectile_radius,
+            profile.projectile_length,
+        ))
     } else {
         meshes.add(Capsule3d::new(
             profile.projectile_radius,
@@ -4831,6 +4842,102 @@ fn update_snow_accumulation_system(
         snow_state.last_pushed_snow = snow_amt;
         snow_state.last_pushed_night = night_b;
     }
+}
+
+
+/// ساخت مش سه‌بعدی اختصاصی دارت بیو-پزشکی (سوزن تیز در +Y، محفظه آمپول در میانه و ۴ باله صلیبی سبز در عقب)
+fn build_bio_dart_mesh(radius: f32, length: f32) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let half_l = (length * 0.5).max(0.15);
+    let r_body = radius.max(0.025);
+    let segs: usize = 10;
+
+    // پروفایل شعاعی در طول محور Y (از عقب -half_l تا نوک سوزن +half_l)
+    // (y_frac in [0..1], radius_scale)
+    let profile: [(f32, f32); 7] = [
+        (0.00, 0.28), // انتهای دم
+        (0.22, 0.42), // پایه آمپول
+        (0.30, 1.00), // شروع بدنه آمپول سرم
+        (0.68, 1.00), // پایان بدنه آمپول سرم
+        (0.76, 0.46), // گلویی سرنگ
+        (0.92, 0.16), // بدنه سوزن
+        (1.00, 0.02), // نوک تیز سوزن
+    ];
+
+    let ring_stride = segs + 1;
+    for &(yf, rs) in &profile {
+        let y = -half_l + yf * (half_l * 2.0);
+        let r = r_body * rs;
+        for s in 0..=segs {
+            let u = s as f32 / segs as f32;
+            let ang = u * std::f32::consts::TAU;
+            let (sa, ca) = ang.sin_cos();
+            positions.push([ca * r, y, sa * r]);
+            normals.push([ca, 0.0, sa]);
+            uvs.push([u, yf]);
+        }
+    }
+    for ring in 0..(profile.len() - 1) {
+        let base_a = (ring * ring_stride) as u32;
+        let base_b = ((ring + 1) * ring_stride) as u32;
+        for s in 0..segs {
+            let s_u = s as u32;
+            indices.extend_from_slice(&[
+                base_a + s_u,
+                base_b + s_u,
+                base_b + s_u + 1,
+                base_a + s_u,
+                base_b + s_u + 1,
+                base_a + s_u + 1,
+            ]);
+        }
+    }
+
+    // ۴ باله صلیبی پایدارکننده در عقب دارت (نمای واضح صلیب/پیکان پزشکی در دوربین ایزومتریک)
+    let fin_y0 = -half_l;
+    let fin_y1 = -half_l + (half_l * 2.0) * 0.28;
+    let fin_outer = r_body * 2.55;
+    let fin_inner = r_body * 0.30;
+    for k in 0..4 {
+        let ang = (k as f32) * std::f32::consts::FRAC_PI_2;
+        let (sa, ca) = ang.sin_cos();
+        let nx = -sa;
+        let nz = ca;
+        let p0 = [ca * fin_inner, fin_y0, sa * fin_inner];
+        let p1 = [ca * fin_outer, fin_y0, sa * fin_outer];
+        let p2 = [ca * fin_outer * 0.72, fin_y1, sa * fin_outer * 0.72];
+        let p3 = [ca * fin_inner, fin_y1, sa * fin_inner];
+        // دو طرف باله تا از هر زاویه دوربین دیده شود
+        for &sign in &[1.0_f32, -1.0_f32] {
+            let base = positions.len() as u32;
+            let n = [nx * sign, 0.0, nz * sign];
+            positions.extend_from_slice(&[p0, p1, p2, p3]);
+            normals.extend_from_slice(&[n, n, n, n]);
+            uvs.extend_from_slice(&[[0.0, 0.02], [1.0, 0.02], [1.0, 0.24], [0.0, 0.24]]);
+            if sign > 0.0 {
+                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            } else {
+                indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }
 
 fn build_jagged_boulder_mesh(radius: f32) -> Mesh {

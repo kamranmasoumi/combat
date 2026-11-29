@@ -145,6 +145,12 @@ pub struct AudioConfig {
     pub grenade_wall_detonate_volume: f32,
     pub grenade_wall_loop_sound: String,
     pub grenade_wall_loop_volume: f32,
+    pub grenade_bionano_detonate_sound: String,
+    pub grenade_bionano_detonate_volume: f32,
+    pub grenade_bionano_loop_sound: String,
+    pub grenade_bionano_loop_volume: f32,
+    pub dart_ally_heal_sound: String,
+    pub dart_ally_heal_volume: f32,
     pub footstep_sounds: Vec<String>,
     pub footstep_volume: f32,
     pub rain_footstep_sounds: Vec<String>,
@@ -708,6 +714,9 @@ impl GameConfig {
             ("grenade_vortex_loop", &a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
             ("grenade_wall_detonate", &a.grenade_wall_detonate_sound, a.grenade_wall_detonate_volume),
             ("grenade_wall_loop", &a.grenade_wall_loop_sound, a.grenade_wall_loop_volume),
+            ("grenade_bionano_detonate", &a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
+            ("grenade_bionano_loop", &a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume),
+            ("dart_ally_heal", &a.dart_ally_heal_sound, a.dart_ally_heal_volume),
         ] {
             assert!(!path.trim().is_empty(), "مسیر صدای '{}' خالی است", lbl);
             assert!(vol >= 0.0 && vol <= 2.0 && vol.is_finite(), "حجم صدای '{}' نامعتبر است", lbl);
@@ -720,6 +729,8 @@ impl GameConfig {
         assert!(self.combat.vortex_center_deadzone >= 0.0, "combat.vortex_center_deadzone نامعتبر است");
         assert!(self.combat.tectonic_wall_height > 0.0, "combat.tectonic_wall_height باید مثبت باشد");
         assert!(self.combat.tectonic_wall_thickness > 0.0, "combat.tectonic_wall_thickness باید مثبت باشد");
+        assert!(self.combat.bio_nano_zone_vertical_tolerance > 0.0 && self.combat.bio_nano_zone_vertical_tolerance.is_finite(), "combat.bio_nano_zone_vertical_tolerance باید مثبت باشد");
+        assert!(self.combat.bio_nano_creep_heal_ratio >= 0.0 && self.combat.bio_nano_creep_heal_ratio <= 1.0 && self.combat.bio_nano_creep_heal_ratio.is_finite(), "combat.bio_nano_creep_heal_ratio باید بین 0 و 1 باشد");
     }
 
     pub fn validate_obstacles(&self) {
@@ -919,6 +930,14 @@ impl GameConfig {
             assert!(hero.weapon.shrapnel_spread_rad >= 0.0 && hero.weapon.shrapnel_spread_rad.is_finite(), "weapon.shrapnel_spread_rad هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.weapon.on_hit_self_armor_bonus >= 0.0 && hero.weapon.on_hit_self_armor_bonus.is_finite(), "weapon.on_hit_self_armor_bonus هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.weapon.on_hit_self_armor_duration_secs >= 0.0 && hero.weapon.on_hit_self_armor_duration_secs.is_finite(), "weapon.on_hit_self_armor_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.ally_heal_amount >= 0.0 && hero.weapon.ally_heal_amount.is_finite(), "weapon.ally_heal_amount هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.ally_heal_creep_ratio >= 0.0 && hero.weapon.ally_heal_creep_ratio <= 1.0 && hero.weapon.ally_heal_creep_ratio.is_finite(), "weapon.ally_heal_creep_ratio هیرو '{}' باید بین 0 و 1 باشد", hero.id);
+            assert!(hero.pistol.ally_heal_amount >= 0.0 && hero.pistol.ally_heal_amount.is_finite(), "pistol.ally_heal_amount هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.pistol.ally_heal_creep_ratio >= 0.0 && hero.pistol.ally_heal_creep_ratio <= 1.0 && hero.pistol.ally_heal_creep_ratio.is_finite(), "pistol.ally_heal_creep_ratio هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.ally_heal_per_level >= 0.0 && hero.level_growth.ally_heal_per_level.is_finite(), "level_growth.ally_heal_per_level هیرو '{}' نامعتبر است", hero.id);
+            if hero.weapon.weapon_kind == WeaponKind::DualImpactDart {
+                assert!(hero.weapon.damage > 0.0 && hero.weapon.ally_heal_amount > 0.0, "سلاح DualImpactDart هیرو '{}' باید damage و ally_heal_amount بزرگ‌تر از صفر داشته باشد", hero.id);
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -946,6 +965,7 @@ impl GameConfig {
             assert!(hero.grenade.recharge_secs > 0.0, "grenade.recharge_secs هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.grenade.effect_duration_secs >= 0.0 && hero.grenade.effect_duration_secs.is_finite(), "grenade.effect_duration_secs هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.grenade.effect_strength >= 0.0 && hero.grenade.effect_strength.is_finite(), "grenade.effect_strength هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.grenade.secondary_effect_strength >= 0.0 && hero.grenade.secondary_effect_strength.is_finite(), "grenade.secondary_effect_strength هیرو '{}' نامعتبر است", hero.id);
             match hero.grenade.kind {
                 GrenadeKind::Explosive => assert!(hero.grenade.damage > 0.0, "نارنجک انفجاری هیرو '{}' باید damage > 0 داشته باشد", hero.id),
                 GrenadeKind::Smoke | GrenadeKind::Disarm | GrenadeKind::Vision => {
@@ -959,6 +979,16 @@ impl GameConfig {
                 }
                 GrenadeKind::TectonicWall => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0, "نارنجک دیوار سنگی هیرو '{}' باید duration و HP مثبت داشته باشد", hero.id);
+                }
+                GrenadeKind::BioNano => {
+                    assert!(
+                        hero.grenade.effect_duration_secs > 0.0
+                            && hero.grenade.effect_strength > 0.0
+                            && hero.grenade.secondary_effect_strength > 0.0
+                            && hero.grenade.secondary_effect_strength < 1.0,
+                        "نارنجک BioNano هیرو '{}' باید duration > 0، effect_strength (درمان/ثانیه) > 0 و secondary_effect_strength (کاهش درمان) بین 0 و 1 داشته باشد",
+                        hero.id
+                    );
                 }
                 GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
@@ -2334,6 +2364,7 @@ pub enum WeaponKind {
     SpinningBlade,
     RicochetRail,
     FractureBoulder,
+    DualImpactDart,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -2390,6 +2421,8 @@ pub struct HeroWeaponDef {
     pub shrapnel_spread_rad: f32,
     pub on_hit_self_armor_bonus: f32,
     pub on_hit_self_armor_duration_secs: f32,
+    pub ally_heal_amount: f32,
+    pub ally_heal_creep_ratio: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2422,6 +2455,7 @@ pub enum GrenadeKind {
     Vision,
     GravityVortex,
     TectonicWall,
+    BioNano,
 }
 
 impl GrenadeKind {
@@ -2437,6 +2471,7 @@ impl GrenadeKind {
             GrenadeKind::Vision => "Recon Vision Grenade",
             GrenadeKind::GravityVortex => "Gravity Vortex Grenade",
             GrenadeKind::TectonicWall => "Tectonic Wall Grenade",
+            GrenadeKind::BioNano => "Bio-Nano Grenade",
         }
     }
 
@@ -2452,6 +2487,7 @@ impl GrenadeKind {
             GrenadeKind::Vision => "VIS",
             GrenadeKind::GravityVortex => "VRTX",
             GrenadeKind::TectonicWall => "WALL",
+            GrenadeKind::BioNano => "BIO",
         }
     }
 }
@@ -2463,6 +2499,7 @@ pub enum GrenadeZoneKind {
     Vision,
     GravityVortex,
     TectonicWall,
+    BioNano,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -2476,6 +2513,7 @@ pub struct HeroGrenadeDef {
     pub recharge_secs: f32,
     pub effect_duration_secs: f32,
     pub effect_strength: f32,
+    pub secondary_effect_strength: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2571,6 +2609,7 @@ pub struct HeroLevelGrowth {
     pub grenade_power_per_level: f32,
     pub grenade_duration_per_level: f32,
     pub grenade_aoe_per_level: f32,
+    pub ally_heal_per_level: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2687,6 +2726,8 @@ pub struct CombatConfig {
     pub vortex_center_deadzone: f32,
     pub tectonic_wall_height: f32,
     pub tectonic_wall_thickness: f32,
+    pub bio_nano_zone_vertical_tolerance: f32,
+    pub bio_nano_creep_heal_ratio: f32,
     pub hero_stand_hitbox_height: f32,
     pub hero_crouch_hitbox_height: f32,
     pub hero_stand_aim_chest_height: f32,
@@ -2928,6 +2969,8 @@ pub struct GrenadeExplosionVfxConfig {
     pub vortex_ring_rgb: (f32, f32, f32),
     pub wall_stone_rgb: (f32, f32, f32),
     pub wall_crack_rgb: (f32, f32, f32),
+    pub bionano_heal_rgb: (f32, f32, f32),
+    pub bionano_antiheal_rgb: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3672,6 +3715,12 @@ pub enum GameplayFxEvent {
     ReflectHitPulse {
         slot_index: usize,
         pos: Vec3,
+    },
+    HealNumber {
+        pos: Vec3,
+        amount: f32,
+        is_zone_tick: bool,
+        color_rgb: (f32, f32, f32),
     },
 }
 
@@ -6664,6 +6713,7 @@ pub struct PhysicsGrenade {
     pub aoe_radius: f32,
     pub effect_duration_secs: f32,
     pub effect_strength: f32,
+    pub secondary_effect_strength: f32,
     pub throw_yaw: f32,
 }
 
@@ -6699,6 +6749,8 @@ pub struct PhysicsBullet {
     pub shrapnel_spread_rad: f32,
     pub on_hit_self_armor_bonus: f32,
     pub on_hit_self_armor_duration_secs: f32,
+    pub ally_heal_amount: f32,
+    pub ally_heal_creep_ratio: f32,
     pub is_shrapnel: bool,
     pub hit_entity_keys: Vec<u64>,
 }
@@ -7396,6 +7448,7 @@ pub fn grenade_physics_bundle(
     aoe_radius: f32,
     effect_duration_secs: f32,
     effect_strength: f32,
+    secondary_effect_strength: f32,
     throw_yaw: f32,
     translation: Vec3,
     rotation: Quat,
@@ -7421,6 +7474,7 @@ pub fn grenade_physics_bundle(
             aoe_radius,
             effect_duration_secs,
             effect_strength,
+            secondary_effect_strength,
             throw_yaw,
         },
         CustomRigidBody::Dynamic,
@@ -8564,6 +8618,9 @@ pub struct PlayerSlotState {
     pub disarm_total: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
+    pub bio_nano_heal_active: bool,
+    pub bio_nano_anti_heal_active: bool,
+    pub bio_nano_anti_heal_ratio: f32,
     pub flame_armor_debuff_amount: f32,
     pub stone_plating_remaining: f32,
     pub stone_plating_total: f32,
@@ -8729,6 +8786,9 @@ pub struct AuthoritativeWorldState {
     pub disarm_total: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
+    pub bio_nano_heal_active: bool,
+    pub bio_nano_anti_heal_active: bool,
+    pub bio_nano_anti_heal_ratio: f32,
     pub flame_armor_debuff_amount: f32,
     pub stone_plating_remaining: f32,
     pub stone_plating_total: f32,
@@ -8862,6 +8922,7 @@ pub struct ActiveGrenadeZone {
     pub remaining_secs: f32,
     pub total_duration: f32,
     pub dps: f32,
+    pub secondary_strength: f32,
     pub owner_slot: Option<usize>,
     pub owner_team: TeamId,
 }
@@ -8989,6 +9050,9 @@ impl AuthoritativeWorldState {
             disarm_total: 0.0,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
+            bio_nano_heal_active: false,
+            bio_nano_anti_heal_active: false,
+            bio_nano_anti_heal_ratio: 0.0,
             flame_armor_debuff_amount: 0.0,
             stone_plating_remaining: 0.0,
             stone_plating_total: 0.0,
@@ -9271,6 +9335,9 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.disarm_total, &mut p.disarm_total);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
+        std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
+        std::mem::swap(&mut self.bio_nano_anti_heal_active, &mut p.bio_nano_anti_heal_active);
+        std::mem::swap(&mut self.bio_nano_anti_heal_ratio, &mut p.bio_nano_anti_heal_ratio);
         std::mem::swap(&mut self.flame_armor_debuff_amount, &mut p.flame_armor_debuff_amount);
         std::mem::swap(&mut self.stone_plating_remaining, &mut p.stone_plating_remaining);
         std::mem::swap(&mut self.stone_plating_total, &mut p.stone_plating_total);
@@ -9781,6 +9848,9 @@ impl AuthoritativeWorldState {
                 disarm_total: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
+                bio_nano_heal_active: false,
+                bio_nano_anti_heal_active: false,
+                bio_nano_anti_heal_ratio: 0.0,
                 flame_armor_debuff_amount: 0.0,
                 stone_plating_remaining: 0.0,
                 stone_plating_total: 0.0,
@@ -9994,6 +10064,9 @@ impl AuthoritativeWorldState {
                 disarm_total: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
+                bio_nano_heal_active: false,
+                bio_nano_anti_heal_active: false,
+                bio_nano_anti_heal_ratio: 0.0,
                 flame_armor_debuff_amount: 0.0,
                 stone_plating_remaining: 0.0,
                 stone_plating_total: 0.0,
@@ -10417,6 +10490,7 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
+            GrenadeZoneKind::BioNano => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
             GrenadeZoneKind::TectonicWall => {
                 let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                 let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
@@ -10568,6 +10642,10 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
                     GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
+                    GrenadeZoneKind::BioNano => {
+                        gz.owner_team == viewer_team
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                    }
                     GrenadeZoneKind::TectonicWall => {
                         let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                         let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
@@ -11049,7 +11127,8 @@ impl AuthoritativeWorldState {
                 | GameplayFxEvent::DamageNumber { pos, .. }
                 | GameplayFxEvent::EvadeMiss { pos }
                 | GameplayFxEvent::LifestealHeal { pos, .. }
-                | GameplayFxEvent::ReflectHitPulse { pos, .. } => {
+                | GameplayFxEvent::ReflectHitPulse { pos, .. }
+                | GameplayFxEvent::HealNumber { pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
             };
@@ -11099,6 +11178,9 @@ impl AuthoritativeWorldState {
         self.disarm_total = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
+        self.bio_nano_heal_active = false;
+        self.bio_nano_anti_heal_active = false;
+        self.bio_nano_anti_heal_ratio = 0.0;
         self.flame_armor_debuff_amount = 0.0;
         self.stone_plating_remaining = 0.0;
         self.stone_plating_total = 0.0;
@@ -11185,12 +11267,17 @@ impl AuthoritativeWorldState {
                     } else {
                         fountain_regen_bonus_for_pos(config, self.hero_team, self.soldier_pos)
                     };
-                    let cryo_heal_mult = if self.cryo_debuff_remaining > 0.0 {
-                        (1.0 - self.cryo_heal_reduction_ratio).clamp(0.0, 1.0)
+                    let total_anti_heal = (if self.cryo_debuff_remaining > 0.0 {
+                        self.cryo_heal_reduction_ratio
                     } else {
-                        1.0
-                    };
-                    (self.hero_hp_regen_per_sec + fountain_bonus) * cryo_heal_mult
+                        0.0
+                    } + if self.bio_nano_anti_heal_active && self.bullet_immunity_remaining <= 0.0 {
+                        self.bio_nano_anti_heal_ratio
+                    } else {
+                        0.0
+                    })
+                    .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                    (self.hero_hp_regen_per_sec + fountain_bonus) * (1.0 - total_anti_heal).clamp(0.0, 1.0)
                 },
                 in_fountain: !self.is_dead
                     && fountain_regen_bonus_for_pos(config, self.hero_team, self.soldier_pos) > 0.0,
@@ -11546,6 +11633,34 @@ impl AuthoritativeWorldState {
                             remaining_secs: 0.0,
                             total_secs: 0.0,
                             color_rgb: items_cfg.stat_limits.vortex_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.bio_nano_heal_active {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_bionano_heal".to_string(),
+                            item_id: String::new(),
+                            label: "BIO-NANO HEAL".to_string(),
+                            short_tag: "HEAL".to_string(),
+                            details: vec!["+Continuous HP Regeneration".to_string()],
+                            is_debuff: false,
+                            is_timed: false,
+                            remaining_secs: 0.0,
+                            total_secs: 0.0,
+                            color_rgb: items_cfg.stat_limits.bio_nano_heal_buff_bar_color_rgb,
+                        });
+                    }
+                    if self.bio_nano_anti_heal_active && self.bio_nano_anti_heal_ratio > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "grenade_bionano_antiheal".to_string(),
+                            item_id: String::new(),
+                            label: "BIO-NANO ANTI-HEAL".to_string(),
+                            short_tag: "ANTI".to_string(),
+                            details: vec![format!("-{:.0}% Healing & Regen", self.bio_nano_anti_heal_ratio * 100.0)],
+                            is_debuff: true,
+                            is_timed: false,
+                            remaining_secs: 0.0,
+                            total_secs: 0.0,
+                            color_rgb: items_cfg.stat_limits.bio_nano_anti_heal_debuff_bar_color_rgb,
                         });
                     }
                     if self.electric_fire_rate_slow_remaining > 0.0 && self.electric_fire_rate_slow_ratio > 0.0 {
@@ -12295,6 +12410,9 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.disarm_total = 0.0;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
+    world.bio_nano_heal_active = false;
+    world.bio_nano_anti_heal_active = false;
+    world.bio_nano_anti_heal_ratio = 0.0;
     world.flame_armor_debuff_amount = 0.0;
     world.stone_plating_remaining = 0.0;
     world.stone_plating_total = 0.0;
@@ -12961,6 +13079,9 @@ fn shared_drive_single_player(
             world.disarm_total = 0.0;
             world.fire_grenade_burn_active = false;
             world.vortex_pull_active = false;
+            world.bio_nano_heal_active = false;
+            world.bio_nano_anti_heal_active = false;
+            world.bio_nano_anti_heal_ratio = 0.0;
             world.flame_armor_debuff_amount = 0.0;
             world.stone_plating_remaining = 0.0;
             world.stone_plating_total = 0.0;
@@ -12997,12 +13118,18 @@ fn shared_drive_single_player(
     } else {
         // ۲. بازسازی سلامتی در ثانیه (HP Regen پایه + بونوس چشمه تیم خودی با اعمال کاهش درمان Cryo)
         let fountain_bonus = fountain_regen_bonus_for_pos(config, world.hero_team, world.soldier_pos);
-        let cryo_heal_mult = if world.cryo_debuff_remaining > 0.0 {
-            (1.0 - world.cryo_heal_reduction_ratio).clamp(0.0, 1.0)
+        let total_anti_heal = (if world.cryo_debuff_remaining > 0.0 {
+            world.cryo_heal_reduction_ratio
         } else {
-            1.0
-        };
-        let effective_hp_regen = (world.hero_hp_regen_per_sec + fountain_bonus) * cryo_heal_mult;
+            0.0
+        } + if world.bio_nano_anti_heal_active && world.bullet_immunity_remaining <= 0.0 {
+            world.bio_nano_anti_heal_ratio
+        } else {
+            0.0
+        })
+        .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+        let effective_hp_regen =
+            (world.hero_hp_regen_per_sec + fountain_bonus) * (1.0 - total_anti_heal).clamp(0.0, 1.0);
         world.hero_hp = (world.hero_hp + effective_hp_regen * dt).min(world.hero_max_hp);
         let mut stamina_drained_this_tick = false;
         let hero_stamina_resume_min = config.active_hero(world.hero_index).stamina_exhausted_resume_min;
@@ -13215,23 +13342,43 @@ fn shared_drive_single_player(
                     }
                 });
 
-            // ب) بررسی برخورد تحلیلی اشعه ماوس با کپسول هیروهای دشمن قابل مشاهده (مستقل از موانع بین دوربین و هدف)
+            // ب) بررسی برخورد تحلیلی اشعه ماوس با کپسول هیروهای دشمن قابل مشاهده (و هم‌تیمی‌های زخمی هنگام استفاده از DualImpactDart)
+            let can_heal_allies_aim = world.active_weapon == ActiveWeaponSlot::Primary
+                && world.hero_weapon.ally_heal_amount > 0.0;
             let mut best_enemy_hit: Option<(f32, Vec3)> = None;
             for &(e_slot, e_team, e_pos, e_scale, e_stance, e_dead, e_water_vis_dawn, e_water_vis_dusk) in hero_aim_targets {
-                let water_visible = match world.hero_team {
-                    TeamId::Dawn => e_water_vis_dawn,
-                    TeamId::Dusk => e_water_vis_dusk,
-                    TeamId::Neutral => false,
-                };
-                if e_slot == world.active_slot || e_team == world.hero_team || e_dead || !water_visible {
+                if e_slot == world.active_slot || e_dead {
                     continue;
                 }
-                let e_vis_h = SharedFogOfWar::hero_visible_height(config, e_stance, e_scale);
-                if !world.demo_reveal_full_map
-                    && !(world.is_slot_los_visible_to_team(world.hero_team, e_slot)
-                        && world.fog_of_war.is_world_entity_visible(config, e_pos, e_vis_h))
-                {
-                    continue;
+                let is_ally = e_team == world.hero_team;
+                if is_ally {
+                    if !can_heal_allies_aim {
+                        continue;
+                    }
+                    let ally_injured = world
+                        .players
+                        .iter()
+                        .find(|p| p.slot_index == e_slot)
+                        .is_some_and(|p| p.hero_hp < p.hero_max_hp - 0.01);
+                    if !ally_injured {
+                        continue;
+                    }
+                } else {
+                    let water_visible = match world.hero_team {
+                        TeamId::Dawn => e_water_vis_dawn,
+                        TeamId::Dusk => e_water_vis_dusk,
+                        TeamId::Neutral => false,
+                    };
+                    if !water_visible {
+                        continue;
+                    }
+                    let e_vis_h = SharedFogOfWar::hero_visible_height(config, e_stance, e_scale);
+                    if !world.demo_reveal_full_map
+                        && !(world.is_slot_los_visible_to_team(world.hero_team, e_slot)
+                            && world.fog_of_war.is_world_entity_visible(config, e_pos, e_vis_h))
+                    {
+                        continue;
+                    }
                 }
                 let e_rad =
                     config.soldier.player_radius * e_scale * config.combat.aim_lock_radius_multiplier;
@@ -13268,9 +13415,14 @@ fn shared_drive_single_player(
                     continue;
                 }
                 let is_enemy = c.team != world.hero_team;
-                let is_deniable =
-                    c.team == world.hero_team && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
-                if !is_enemy && !is_deniable {
+                let is_healable_ally_creep = can_heal_allies_aim
+                    && world.hero_weapon.ally_heal_creep_ratio > 0.0
+                    && c.team == world.hero_team
+                    && c.hp < c.max_hp - 0.01;
+                let is_deniable = !can_heal_allies_aim
+                    && c.team == world.hero_team
+                    && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
+                if !is_enemy && !is_deniable && !is_healable_ally_creep {
                     continue;
                 }
                 let c_stats = resolve_creep_stats(config, c.creep_type_id.as_deref());
@@ -14963,6 +15115,7 @@ fn step_shooting_and_grenade_spawn(
                 world.hero_grenade.aoe_radius,
                 world.hero_grenade.effect_duration_secs,
                 world.hero_grenade.effect_strength,
+                world.hero_grenade.secondary_effect_strength,
                 lin_vel.x.atan2(lin_vel.z),
                 spawn_pos,
                 Quat::IDENTITY,
@@ -15173,6 +15326,8 @@ fn step_shooting_and_grenade_spawn(
                     shrapnel_spread_rad: active_w.shrapnel_spread_rad,
                     on_hit_self_armor_bonus: active_w.on_hit_self_armor_bonus,
                     on_hit_self_armor_duration_secs: active_w.on_hit_self_armor_duration_secs,
+                    ally_heal_amount: active_w.ally_heal_amount / (pellets as f32),
+                    ally_heal_creep_ratio: active_w.ally_heal_creep_ratio,
                     is_shrapnel: false,
                     hit_entity_keys: Vec::new(),
                 },
@@ -15341,11 +15496,19 @@ pub fn apply_combat_damage_to_hero(
             if !world.players[ai].is_dead && ai != victim_idx {
                 let ls = world.players[ai].hero_lifesteal_ratio;
                 if ls > 0.0 {
-                    let heal_mult = if world.players[ai].cryo_debuff_remaining > 0.0 {
-                        (1.0 - world.players[ai].cryo_heal_reduction_ratio).clamp(0.0, 1.0)
+                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                        world.players[ai].cryo_heal_reduction_ratio
                     } else {
-                        1.0
-                    };
+                        0.0
+                    } + if world.players[ai].bio_nano_anti_heal_active
+                        && world.players[ai].bullet_immunity_remaining <= 0.0
+                    {
+                        world.players[ai].bio_nano_anti_heal_ratio
+                    } else {
+                        0.0
+                    })
+                    .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                    let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                     let heal = eff_dmg * ls * heal_mult;
                     if heal > 0.0 {
                         let prev_hp = world.players[ai].hero_hp;
@@ -15596,11 +15759,19 @@ fn apply_creep_combat_effects(
             if !world.players[ai].is_dead {
                 let ls = world.players[ai].hero_lifesteal_ratio * ce.lifesteal_creep_ratio_mult;
                 if ls > 0.0 {
-                    let heal_mult = if world.players[ai].cryo_debuff_remaining > 0.0 {
-                        (1.0 - world.players[ai].cryo_heal_reduction_ratio).clamp(0.0, 1.0)
+                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                        world.players[ai].cryo_heal_reduction_ratio
                     } else {
-                        1.0
-                    };
+                        0.0
+                    } + if world.players[ai].bio_nano_anti_heal_active
+                        && world.players[ai].bullet_immunity_remaining <= 0.0
+                    {
+                        world.players[ai].bio_nano_anti_heal_ratio
+                    } else {
+                        0.0
+                    })
+                    .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                    let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                     let heal = eff_dmg * ls * heal_mult;
                     if heal > 0.0 {
                         let prev_hp = world.players[ai].hero_hp;
@@ -15652,11 +15823,19 @@ fn apply_building_damage_effects(
     if ce.lifesteal_applies_to_buildings {
         if let Some(ai) = owner_slot.and_then(|s| world.players.iter().position(|p| p.slot_index == s)) {
             if !world.players[ai].is_dead && world.players[ai].hero_lifesteal_ratio > 0.0 {
-                let heal_mult = if world.players[ai].cryo_debuff_remaining > 0.0 {
-                    (1.0 - world.players[ai].cryo_heal_reduction_ratio).clamp(0.0, 1.0)
+                let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                    world.players[ai].cryo_heal_reduction_ratio
                 } else {
-                    1.0
-                };
+                    0.0
+                } + if world.players[ai].bio_nano_anti_heal_active
+                    && world.players[ai].bullet_immunity_remaining <= 0.0
+                {
+                    world.players[ai].bio_nano_anti_heal_ratio
+                } else {
+                    0.0
+                })
+                .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                 let heal = eff_dmg * world.players[ai].hero_lifesteal_ratio * heal_mult;
                 if heal > 0.0 {
                     let prev_hp = world.players[ai].hero_hp;
@@ -16403,6 +16582,7 @@ fn shared_authoritative_react_system(
                 grenade.aoe_radius,
                 grenade.effect_duration_secs,
                 grenade.effect_strength,
+                grenade.secondary_effect_strength,
                 grenade.throw_yaw,
             ));
             commands.entity(entity).despawn();
@@ -16418,7 +16598,7 @@ fn shared_authoritative_react_system(
         }
     }
 
-    for (pos, g_kind, owner_slot, owner_team, dmg, aoe_radius, eff_dur, eff_strength, throw_yaw) in exploded_grenades {
+    for (pos, g_kind, owner_slot, owner_team, dmg, aoe_radius, eff_dur, eff_strength, eff_secondary_strength, throw_yaw) in exploded_grenades {
         match g_kind {
             GrenadeKind::Explosive => {
                 apply_aoe_explosion(
@@ -16438,25 +16618,35 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano => {
                 let water_hit = sample_water_surface_at(&config, pos);
                 let ground_y = sample_terrain_top_y(&config, pos.x, pos.z);
                 let zone_y = water_hit.map(|(wy, _)| wy.max(ground_y)).unwrap_or(ground_y.max(pos.y - 0.35));
                 let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
                 let zone_id = world.next_entity_id;
                 world.next_entity_id += 1;
-                let (zone_kind, zone_height, zone_dps, zone_thickness, zone_yaw, zone_hp) = match g_kind {
-                    GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0, 0.0, 0.0, 0.0),
-                    GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength, 0.0, 0.0, 0.0),
-                    GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0, 0.0, 0.0, 0.0),
-                    GrenadeKind::GravityVortex => (GrenadeZoneKind::GravityVortex, config.combat.vortex_zone_height, eff_strength, 0.0, 0.0, 0.0),
+                let (zone_kind, zone_height, zone_dps, zone_secondary, zone_thickness, zone_yaw, zone_hp) = match g_kind {
+                    GrenadeKind::Smoke => (GrenadeZoneKind::Smoke, config.combat.smoke_zone_height, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    GrenadeKind::Fire => (GrenadeZoneKind::Fire, config.combat.fire_zone_vertical_tolerance, eff_strength, 0.0, 0.0, 0.0, 0.0),
+                    GrenadeKind::Vision => (GrenadeZoneKind::Vision, config.map.fow_stand_eye_height, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    GrenadeKind::GravityVortex => (GrenadeZoneKind::GravityVortex, config.combat.vortex_zone_height, eff_strength, 0.0, 0.0, 0.0, 0.0),
                     GrenadeKind::TectonicWall => (
                         GrenadeZoneKind::TectonicWall,
                         config.combat.tectonic_wall_height,
                         0.0,
+                        0.0,
                         config.combat.tectonic_wall_thickness,
                         throw_yaw,
                         eff_strength.max(50.0),
+                    ),
+                    GrenadeKind::BioNano => (
+                        GrenadeZoneKind::BioNano,
+                        config.combat.bio_nano_zone_vertical_tolerance,
+                        eff_strength,
+                        eff_secondary_strength,
+                        0.0,
+                        0.0,
+                        0.0,
                     ),
                     _ => unreachable!(),
                 };
@@ -16508,6 +16698,7 @@ fn shared_authoritative_react_system(
                     remaining_secs: eff_dur,
                     total_duration: eff_dur.max(0.1),
                     dps: zone_dps,
+                    secondary_strength: zone_secondary,
                     owner_slot: Some(owner_slot),
                     owner_team,
                 });
@@ -16670,9 +16861,16 @@ fn shared_authoritative_react_system(
             }
         }
         if step_dist > f32::EPSILON {
+            let can_heal_allies = bullet.ally_heal_amount > 0.0;
             for (p_idx, p) in world.players.iter().enumerate() {
-                if Some(p.slot_index) == bullet.owner_slot || p.hero_team == bullet.owner_team || p.is_dead {
+                if Some(p.slot_index) == bullet.owner_slot || p.is_dead {
                     continue;
+                }
+                if p.hero_team == bullet.owner_team {
+                    // تیر دوگانه فقط به هم‌تیمی‌های زخمی برخورد می‌کند و از هم‌تیمی‌های با HP کامل عبور می‌کند
+                    if !can_heal_allies || p.hero_hp >= p.hero_max_hp - 0.01 {
+                        continue;
+                    }
                 }
                 if !bullet.hit_entity_keys.is_empty()
                     && bullet
@@ -16720,10 +16918,15 @@ fn shared_authoritative_react_system(
                     continue;
                 }
                 let is_enemy = c.team != bullet.owner_team;
-                let is_deniable_by_hero = bullet.owner_slot.is_some()
+                let is_healable_ally_creep = bullet.ally_heal_amount > 0.0
+                    && bullet.ally_heal_creep_ratio > 0.0
+                    && c.team == bullet.owner_team
+                    && c.hp < c.max_hp - 0.01;
+                let is_deniable_by_hero = bullet.ally_heal_amount <= 0.0
+                    && bullet.owner_slot.is_some()
                     && c.team == bullet.owner_team
                     && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
-                if !is_enemy && !is_deniable_by_hero {
+                if !is_enemy && !is_deniable_by_hero && !is_healable_ally_creep {
                     continue;
                 }
                 let c_stats = resolve_creep_stats(&config, c.creep_type_id.as_deref());
@@ -16818,6 +17021,45 @@ fn shared_authoritative_react_system(
                         vertical_tolerance: items_cfg.stat_limits.toxic_pool_vertical_tolerance,
                         owner_slot: bullet.owner_slot,
                         owner_team: bullet.owner_team,
+                    });
+                }
+                commands.entity(entity).despawn();
+                continue;
+            }
+            // حالت درمان هم‌تیمی با تیر دوگانه (Dual-Impact Dart): بدون Evasion، بدون ReflectArmor، بدون Lifesteal و بدون Aggro دشمن
+            if world.players[enemy_idx].hero_team == bullet.owner_team && bullet.ally_heal_amount > 0.0 {
+                let total_anti_heal = (if world.players[enemy_idx].cryo_debuff_remaining > 0.0 {
+                    world.players[enemy_idx].cryo_heal_reduction_ratio
+                } else {
+                    0.0
+                } + if world.players[enemy_idx].bio_nano_anti_heal_active
+                    && world.players[enemy_idx].bullet_immunity_remaining <= 0.0
+                {
+                    world.players[enemy_idx].bio_nano_anti_heal_ratio
+                } else {
+                    0.0
+                })
+                .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
+                let heal_amt = bullet.ally_heal_amount * heal_mult;
+                let prev_hp = world.players[enemy_idx].hero_hp;
+                world.players[enemy_idx].hero_hp =
+                    (prev_hp + heal_amt).min(world.players[enemy_idx].hero_max_hp);
+                let actual_heal = world.players[enemy_idx].hero_hp - prev_hp;
+                if world.players[enemy_idx].slot_index == world.active_slot {
+                    world.hero_hp = world.players[enemy_idx].hero_hp;
+                }
+                world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                    start: old_pos,
+                    end: impact_pos,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                if actual_heal >= 0.5 {
+                    world.pending_fx.push(GameplayFxEvent::HealNumber {
+                        pos: impact_pos + Vec3::Y * 1.45,
+                        amount: actual_heal,
+                        is_zone_tick: false,
+                        color_rgb: items_cfg.stat_limits.heal_popup_color_rgb,
                     });
                 }
                 commands.entity(entity).despawn();
@@ -16944,6 +17186,8 @@ fn shared_authoritative_react_system(
                             shrapnel_spread_rad: 0.0,
                             on_hit_self_armor_bonus: 0.0,
                             on_hit_self_armor_duration_secs: 0.0,
+                            ally_heal_amount: 0.0,
+                            ally_heal_creep_ratio: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![hero_key],
                         },
@@ -17225,6 +17469,27 @@ fn shared_authoritative_react_system(
             };
             let is_enemy_c = bullet.owner_team != world.creeps[c_idx].team;
             let c_hit_pos = world.creeps[c_idx].pos;
+            if !is_enemy_c && bullet.ally_heal_amount > 0.0 && bullet.ally_heal_creep_ratio > 0.0 {
+                let heal_amt = bullet.ally_heal_amount * bullet.ally_heal_creep_ratio;
+                let prev_hp = world.creeps[c_idx].hp;
+                world.creeps[c_idx].hp = (prev_hp + heal_amt).min(world.creeps[c_idx].max_hp);
+                let actual_heal = world.creeps[c_idx].hp - prev_hp;
+                world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                    start: old_pos,
+                    end: impact_pos,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                if actual_heal >= 0.5 {
+                    world.pending_fx.push(GameplayFxEvent::HealNumber {
+                        pos: c_hit_pos + Vec3::Y * 1.25,
+                        amount: actual_heal,
+                        is_zone_tick: false,
+                        color_rgb: items_cfg.stat_limits.heal_popup_color_rgb,
+                    });
+                }
+                commands.entity(entity).despawn();
+                continue;
+            }
             let (effective_dmg, _) = apply_creep_combat_effects(
                 &mut world,
                 bullet.owner_slot,
@@ -17391,6 +17656,8 @@ fn shared_authoritative_react_system(
                             shrapnel_spread_rad: 0.0,
                             on_hit_self_armor_bonus: 0.0,
                             on_hit_self_armor_duration_secs: 0.0,
+                            ally_heal_amount: 0.0,
+                            ally_heal_creep_ratio: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![creep_key],
                         },
@@ -17673,6 +17940,8 @@ fn shared_authoritative_react_system(
                                 shrapnel_spread_rad: 0.0,
                                 on_hit_self_armor_bonus: 0.0,
                                 on_hit_self_armor_duration_secs: 0.0,
+                                ally_heal_amount: 0.0,
+                                ally_heal_creep_ratio: 0.0,
                                 is_shrapnel: true,
                                 hit_entity_keys: Vec::new(),
                             },
@@ -18444,15 +18713,111 @@ fn shared_authoritative_react_system(
     // به‌روزرسانی مناطق فعال نارنجک‌ها (دود، آتش، ویژن) و اعمال دمیج بر ثانیه نارنجک آتشین
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
+    world.bio_nano_heal_active = false;
+    world.bio_nano_anti_heal_active = false;
+    world.bio_nano_anti_heal_ratio = 0.0;
     for p in &mut world.players {
         p.fire_grenade_burn_active = false;
         p.vortex_pull_active = false;
+        p.bio_nano_heal_active = false;
+        p.bio_nano_anti_heal_active = false;
+        p.bio_nano_anti_heal_ratio = 0.0;
     }
     let mut active_gzones = std::mem::take(&mut world.grenade_zones);
+    // گذر اول برای اعمال دیباف Anti-Heal زون‌های Bio-Nano روی دشمنان پیش از محاسبه درمان هم‌تیمی‌ها در همین تیک
+    for zone in &active_gzones {
+        if zone.kind == GrenadeZoneKind::BioNano
+            && zone.remaining_secs > dt
+            && zone.secondary_strength > 0.0
+        {
+            let anti_r = zone
+                .secondary_strength
+                .clamp(0.0, items_cfg.stat_limits.max_bio_nano_anti_heal_ratio);
+            for p_idx in 0..world.players.len() {
+                if world.players[p_idx].is_dead
+                    || world.players[p_idx].hero_team == zone.owner_team
+                    || world.players[p_idx].bullet_immunity_remaining > 0.0
+                {
+                    continue;
+                }
+                let h_pos = world.players[p_idx].soldier_pos;
+                let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    world.players[p_idx].bio_nano_anti_heal_active = true;
+                    world.players[p_idx].bio_nano_anti_heal_ratio =
+                        world.players[p_idx].bio_nano_anti_heal_ratio.max(anti_r);
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.bio_nano_anti_heal_active = true;
+                        world.bio_nano_anti_heal_ratio =
+                            world.bio_nano_anti_heal_ratio.max(anti_r);
+                    }
+                }
+            }
+        }
+    }
+
     for zone in &mut active_gzones {
         zone.remaining_secs -= dt;
         if zone.remaining_secs <= 0.0 {
             continue;
+        }
+        if zone.kind == GrenadeZoneKind::BioNano && zone.dps > 0.0 {
+            let tick_heal = zone.dps * dt;
+            for p_idx in 0..world.players.len() {
+                if world.players[p_idx].is_dead || world.players[p_idx].hero_team != zone.owner_team {
+                    continue;
+                }
+                let h_pos = world.players[p_idx].soldier_pos;
+                let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
+                if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    world.players[p_idx].bio_nano_heal_active = true;
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.bio_nano_heal_active = true;
+                    }
+                    let total_anti_heal = (if world.players[p_idx].cryo_debuff_remaining > 0.0 {
+                        world.players[p_idx].cryo_heal_reduction_ratio
+                    } else {
+                        0.0
+                    } + if world.players[p_idx].bio_nano_anti_heal_active
+                        && world.players[p_idx].bullet_immunity_remaining <= 0.0
+                    {
+                        world.players[p_idx].bio_nano_anti_heal_ratio
+                    } else {
+                        0.0
+                    })
+                    .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
+                    let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
+                    let prev_hp = world.players[p_idx].hero_hp;
+                    world.players[p_idx].hero_hp =
+                        (prev_hp + tick_heal * heal_mult).min(world.players[p_idx].hero_max_hp);
+                    let actual_heal = world.players[p_idx].hero_hp - prev_hp;
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.hero_hp = world.players[p_idx].hero_hp;
+                    }
+                    if actual_heal > 0.01 && world.tick % 18 == 0 {
+                        world.pending_fx.push(GameplayFxEvent::HealNumber {
+                            pos: h_pos + Vec3::Y * 1.55,
+                            amount: (actual_heal * 18.0).max(1.0),
+                            is_zone_tick: true,
+                            color_rgb: items_cfg.stat_limits.heal_popup_color_rgb,
+                        });
+                    }
+                }
+            }
+            if config.combat.bio_nano_creep_heal_ratio > 0.0 {
+                let creep_tick_heal = tick_heal * config.combat.bio_nano_creep_heal_ratio;
+                for c_idx in 0..world.creeps.len() {
+                    if world.creeps[c_idx].is_dead || world.creeps[c_idx].team != zone.owner_team {
+                        continue;
+                    }
+                    let c_pos = world.creeps[c_idx].pos;
+                    let flat_d = Vec2::new(c_pos.x - zone.pos.x, c_pos.z - zone.pos.z).length();
+                    if flat_d <= zone.radius && (c_pos.y - zone.pos.y).abs() <= zone.height {
+                        world.creeps[c_idx].hp =
+                            (world.creeps[c_idx].hp + creep_tick_heal).min(world.creeps[c_idx].max_hp);
+                    }
+                }
+            }
         }
         if zone.kind == GrenadeZoneKind::GravityVortex && zone.dps > 0.0 {
             for p_idx in 0..world.players.len() {
@@ -20694,6 +21059,8 @@ fn step_lane_creeps_system(
                             shrapnel_spread_rad: 0.0,
                             on_hit_self_armor_bonus: 0.0,
                             on_hit_self_armor_duration_secs: 0.0,
+                            ally_heal_amount: 0.0,
+                            ally_heal_creep_ratio: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
@@ -21578,6 +21945,8 @@ fn step_turrets_system(
                         shrapnel_spread_rad: 0.0,
                         on_hit_self_armor_bonus: 0.0,
                         on_hit_self_armor_duration_secs: 0.0,
+                        ally_heal_amount: 0.0,
+                        ally_heal_creep_ratio: 0.0,
                         is_shrapnel: false,
                         hit_entity_keys: Vec::new(),
                     },
@@ -21657,6 +22026,8 @@ fn step_turrets_system(
                             shrapnel_spread_rad: 0.0,
                             on_hit_self_armor_bonus: 0.0,
                             on_hit_self_armor_duration_secs: 0.0,
+                            ally_heal_amount: 0.0,
+                            ally_heal_creep_ratio: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },

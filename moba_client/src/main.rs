@@ -59,7 +59,7 @@ mod updater_client;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -2959,6 +2959,7 @@ enum GrenadeZoneVisualHandle {
     Vision(Handle<VisionZoneMaterial>),
     GravityVortex(Handle<VortexZoneMaterial>),
     TectonicWall(Handle<TectonicWallMaterial>),
+    BioNano(Handle<BioNanoZoneMaterial>),
 }
 
 #[derive(Component)]
@@ -2974,6 +2975,7 @@ struct GrenadeZoneMaterials<'w> {
     vision_mats: ResMut<'w, Assets<VisionZoneMaterial>>,
     vortex_mats: ResMut<'w, Assets<VortexZoneMaterial>>,
     wall_mats: ResMut<'w, Assets<TectonicWallMaterial>>,
+    bionano_mats: ResMut<'w, Assets<BioNanoZoneMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3054,6 +3056,15 @@ fn sync_grenade_zones_visual_system(
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
                         mat.uniforms.params.z = dmg_ratio;
+                    }
+                }
+                GrenadeZoneVisualHandle::BioNano(mat_h) => {
+                    let pulse = 0.98 + 0.02 * (t_secs * 5.0 + snap.id as f32).sin();
+                    tf.translation = snap.pos + Vec3::Y * 0.11;
+                    tf.scale = Vec3::new(snap.radius * pulse, 1.0, snap.radius * pulse);
+                    if let Some(mut mat) = zone_mats.bionano_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
                     }
                 }
             }
@@ -3181,6 +3192,33 @@ fn sync_grenade_zones_visual_system(
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * (snap.height * 0.5))
                         .with_rotation(Quat::from_rotation_y(snap.yaw)),
+                ));
+            }
+            GrenadeZoneKind::BioNano => {
+                let hc = ge.bionano_heal_rgb;
+                let ac = ge.bionano_antiheal_rgb;
+                let mat_h = zone_mats.bionano_mats.add(BioNanoZoneMaterial {
+                    uniforms: BioNanoZoneUniforms {
+                        heal_color: Vec4::new(hc.0, hc.1, hc.2, 1.0),
+                        antiheal_color: Vec4::new(ac.0, ac.1, ac.2, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, 2.8),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::BioNano(mat_h.clone()),
+                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.11)
+                        .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                    PointLight {
+                        color: Color::srgb(hc.0, hc.1, hc.2),
+                        intensity: 175_000.0,
+                        range: (snap.radius * 2.1).clamp(6.0, 18.0),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
                 ));
             }
         }
@@ -4761,6 +4799,7 @@ fn client_receive_snapshot_and_sync_system(
                     GrenadeKind::Vision => ge.vision_color_rgb,
                     GrenadeKind::GravityVortex => ge.vortex_core_rgb,
                     GrenadeKind::TectonicWall => ge.wall_crack_rgb,
+                    GrenadeKind::BioNano => ge.bionano_heal_rgb,
                 };
                 let led_mat = fx_res.materials.add(StandardMaterial {
                     base_color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
@@ -4785,6 +4824,7 @@ fn client_receive_snapshot_and_sync_system(
                             1.5,
                             0.0,
                             1.0,
+                            0.0,
                             0.0,
                             0.0,
                             0.0,
@@ -5421,6 +5461,50 @@ fn spawn_fx_from_server_event(
         }
         GameplayFxEvent::ReflectHitPulse { slot_index, pos: _ } => {
             aura_sync.pending_reflect_pulses.push(slot_index);
+        }
+        GameplayFxEvent::HealNumber {
+            pos,
+            amount,
+            is_zone_tick,
+            color_rgb,
+        } => {
+            let jitter_x = (render_state.next_fx_rand() - 0.5) * 0.42;
+            let jitter_z = (render_state.next_fx_rand() - 0.5) * 0.42;
+            let label = format!("+{:.0}", amount.round().max(1.0));
+            let font_sz = if is_zone_tick { 12.0 } else { 14.5 };
+            if !is_zone_tick {
+                audio_q.0.push(ClientAudioEvent::DartAllyHeal { pos });
+                aura_sync.pending_lifesteal_heals.push(pos - Vec3::Y * 1.1);
+            }
+            commands
+                .spawn((
+                    FloatingWorldPopup {
+                        world_pos: pos + Vec3::new(jitter_x, 0.18, jitter_z),
+                        timer: Timer::from_seconds(
+                            if is_zone_tick { 0.62 } else { 0.78 },
+                            TimerMode::Once,
+                        ),
+                    },
+                    Pickable::IGNORE,
+                    GlobalZIndex(182),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0.0),
+                        top: px(0.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                ))
+                .with_children(|p| {
+                    p.spawn((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(font_sz),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(color_rgb.0, color_rgb.1, color_rgb.2)),
+                    ));
+                });
         }
     }
 }
@@ -9725,6 +9809,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::SpinningBlade => ("BLD", Color::srgb(0.95, 0.25, 0.48)),
         WeaponKind::RicochetRail => ("RIC", Color::srgb(0.64, 0.30, 1.0)),
         WeaponKind::FractureBoulder => ("RCK", Color::srgb(0.96, 0.68, 0.26)),
+        WeaponKind::DualImpactDart => ("BIO", Color::srgb(0.18, 0.96, 0.68)),
     }
 }
 
@@ -11223,7 +11308,28 @@ fn match_overlay_ui_system(
                     spawn_stat_bar_row(sp, "CLM", "Wall Climb (Up/Dn)", format!("{:.1} / {:.1} m/s  (Top {:.2}s)", h.wall_climb.climb_up_speed, h.wall_climb.climb_down_speed, h.wall_climb.climb_to_top_duration), h.wall_climb.climb_up_speed / 8.0, Color::srgb(0.32, 0.88, 0.76));
                     spawn_stat_bar_row(sp, "VIS", "Vision & High Ground", format!("{:.0}m  (+{:.0}m HG)", h.vision_range, h.high_ground_vision_bonus), h.vision_range / 55.0, Color::srgb(0.72, 0.55, 0.98));
 
-                    spawn_stat_bar_row(sp, "DMG", "Primary Weapon", format!("{:.0} dmg x{} | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m", h.weapon.damage, h.weapon.pellets_per_shot, h.weapon.fire_rate_secs, h.weapon.magazine_size, h.weapon.reload_duration_secs, h.weapon.max_range), (h.weapon.damage * h.weapon.pellets_per_shot as f32) / 140.0, Color::srgb(0.98, 0.42, 0.35));
+                    let primary_desc = if h.weapon.weapon_kind == WeaponKind::DualImpactDart {
+                        format!(
+                            "{:.0} dmg / +{:.0} heal | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.weapon.damage,
+                            h.weapon.ally_heal_amount,
+                            h.weapon.fire_rate_secs,
+                            h.weapon.magazine_size,
+                            h.weapon.reload_duration_secs,
+                            h.weapon.max_range
+                        )
+                    } else {
+                        format!(
+                            "{:.0} dmg x{} | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.weapon.damage,
+                            h.weapon.pellets_per_shot,
+                            h.weapon.fire_rate_secs,
+                            h.weapon.magazine_size,
+                            h.weapon.reload_duration_secs,
+                            h.weapon.max_range
+                        )
+                    };
+                    spawn_stat_bar_row(sp, "DMG", "Primary Weapon", primary_desc, (h.weapon.damage * h.weapon.pellets_per_shot as f32) / 140.0, Color::srgb(0.98, 0.42, 0.35));
                     spawn_stat_bar_row(sp, "PST", "Secondary Pistol", format!("{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m", h.pistol.damage, h.pistol.fire_rate_secs, h.pistol.magazine_size, h.pistol.reload_duration_secs, h.pistol.max_range), h.pistol.damage / 40.0, Color::srgb(0.75, 0.80, 0.95));
                     let (g_desc, g_ratio, g_col) = match h.grenade.kind {
                         GrenadeKind::Explosive => (
@@ -11275,6 +11381,11 @@ fn match_overlay_ui_system(
                             format!("Stone Wall {:.0} HP ({:.1}s) | Width {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius * 2.0, h.grenade.recharge_secs),
                             h.grenade.effect_strength / 700.0,
                             Color::srgb(0.96, 0.68, 0.26),
+                        ),
+                        GrenadeKind::BioNano => (
+                            format!("+{:.0} HP/s Ally | -{:.0}% Enemy Heal ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
+                            h.grenade.effect_strength / 60.0,
+                            Color::srgb(0.18, 0.96, 0.68),
                         ),
                     };
                     spawn_stat_bar_row(sp, h.grenade.kind.short_label(), h.grenade.kind.display_name(), g_desc, g_ratio, g_col);

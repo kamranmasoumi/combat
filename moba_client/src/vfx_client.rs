@@ -358,6 +358,34 @@ impl Material for TectonicWallMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct BioNanoZoneUniforms {
+    pub heal_color: Vec4,
+    pub antiheal_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct BioNanoZoneMaterial {
+    #[uniform(0)]
+    pub uniforms: BioNanoZoneUniforms,
+}
+
+impl Material for BioNanoZoneMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_bionano_zone.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -460,6 +488,27 @@ impl Material for BoulderBulletMaterial {
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Opaque
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct DartBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for DartBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_dart_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
     }
 }
 
@@ -718,6 +767,7 @@ pub enum BulletMaterialHandle {
     Blade(Handle<BladeBulletMaterial>),
     Graviton(Handle<GravitonBulletMaterial>),
     Boulder(Handle<BoulderBulletMaterial>),
+    Dart(Handle<DartBulletMaterial>),
     Pistol(Handle<PistolBulletMaterial>),
     Kinetic(Handle<KineticBulletMaterial>),
 }
@@ -783,6 +833,9 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Boulder(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Dart(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Pistol(h) => {
@@ -973,9 +1026,11 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<VisionZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<VortexZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<TectonicWallMaterial>::default())
+            .add_plugins(MaterialPlugin::<BioNanoZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<DartBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<PistolBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<KineticBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
@@ -1041,6 +1096,7 @@ fn register_bullet_profile(
     blade_mats: &mut Assets<BladeBulletMaterial>,
     graviton_mats: &mut Assets<GravitonBulletMaterial>,
     boulder_mats: &mut Assets<BoulderBulletMaterial>,
+    dart_mats: &mut Assets<DartBulletMaterial>,
     pistol_mats: &mut Assets<PistolBulletMaterial>,
     kinetic_mats: &mut Assets<KineticBulletMaterial>,
 ) {
@@ -1117,6 +1173,9 @@ fn register_bullet_profile(
         "shaders/vfx_boulder_bullet.wesl" => {
             BulletMaterialHandle::Boulder(boulder_mats.add(BoulderBulletMaterial { uniforms }))
         }
+        "shaders/vfx_dart_bullet.wesl" => {
+            BulletMaterialHandle::Dart(dart_mats.add(DartBulletMaterial { uniforms }))
+        }
         "shaders/vfx_pistol_bullet.wesl" => {
             BulletMaterialHandle::Pistol(pistol_mats.add(PistolBulletMaterial { uniforms }))
         }
@@ -1149,6 +1208,7 @@ fn init_bullet_vfx_registry_system(
     mut blade_mats: ResMut<Assets<BladeBulletMaterial>>,
     mut graviton_mats: ResMut<Assets<GravitonBulletMaterial>>,
     mut boulder_mats: ResMut<Assets<BoulderBulletMaterial>>,
+    mut dart_mats: ResMut<Assets<DartBulletMaterial>>,
     mut pistol_mats: ResMut<Assets<PistolBulletMaterial>>,
     mut kinetic_mats: ResMut<Assets<KineticBulletMaterial>>,
 ) {
@@ -1171,6 +1231,7 @@ fn init_bullet_vfx_registry_system(
         &mut blade_mats,
             &mut graviton_mats,
             &mut boulder_mats,
+            &mut dart_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1192,6 +1253,7 @@ fn init_bullet_vfx_registry_system(
         &mut blade_mats,
             &mut graviton_mats,
             &mut boulder_mats,
+            &mut dart_mats,
             &mut pistol_mats,
             &mut kinetic_mats,
         );
@@ -1212,6 +1274,7 @@ fn init_bullet_vfx_registry_system(
         &mut blade_mats,
         &mut graviton_mats,
         &mut boulder_mats,
+        &mut dart_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -1231,6 +1294,7 @@ fn init_bullet_vfx_registry_system(
         &mut blade_mats,
         &mut graviton_mats,
         &mut boulder_mats,
+        &mut dart_mats,
         &mut pistol_mats,
         &mut kinetic_mats,
     );
@@ -2252,6 +2316,7 @@ fn process_vfx_events_system(
                         GrenadeKind::Vision => (ge.vision_color_rgb, (0.75, 1.0, 0.88), 1.45, 440_000.0, false, false),
                         GrenadeKind::GravityVortex => (ge.vortex_core_rgb, ge.vortex_ring_rgb, 1.30, 620_000.0, false, true),
                         GrenadeKind::TectonicWall => (ge.wall_crack_rgb, ge.wall_stone_rgb, 1.35, 540_000.0, true, false),
+                        GrenadeKind::BioNano => (ge.bionano_heal_rgb, ge.bionano_antiheal_rgb, 1.30, 520_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -2636,6 +2701,7 @@ struct VfxLifetimeMaterials<'w> {
     pyro_mats: ResMut<'w, Assets<PyroBulletMaterial>>,
     pistol_mats: ResMut<'w, Assets<PistolBulletMaterial>>,
     kinetic_mats: ResMut<'w, Assets<KineticBulletMaterial>>,
+    dart_mats: ResMut<'w, Assets<DartBulletMaterial>>,
     trail_materials: ResMut<'w, Assets<BulletTrailMaterial>>,
     flash_materials: ResMut<'w, Assets<MuzzleFlashMaterial>>,
     shockwave_materials: ResMut<'w, Assets<ShockwaveRingMaterial>>,
@@ -2726,6 +2792,9 @@ fn update_vfx_lifetimes_system(
         mat.uniforms.params.x = t;
     }
     for (_, mat) in mats.kinetic_mats.iter_mut() {
+        mat.uniforms.params.x = t;
+    }
+    for (_, mat) in mats.dart_mats.iter_mut() {
         mat.uniforms.params.x = t;
     }
     for (_, mat) in mats.teleport_portal_materials.iter_mut() {

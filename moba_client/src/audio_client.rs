@@ -124,6 +124,9 @@ pub enum ClientAudioEvent {
         in_water: bool,
         weapon_source: Option<BulletVfxSource>,
     },
+    DartAllyHeal {
+        pos: Vec3,
+    },
     LastHitGold,
     CreepDenied,
     HeroLeveledUp,
@@ -752,6 +755,7 @@ fn process_audio_events_system(
                         GrenadeKind::Vision => (&a.grenade_vision_detonate_sound, a.grenade_vision_detonate_volume),
                         GrenadeKind::GravityVortex => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
                         GrenadeKind::TectonicWall => (&a.grenade_wall_detonate_sound, a.grenade_wall_detonate_volume),
+                        GrenadeKind::BioNano => (&a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
                     };
                     play_spatial_sound(
                         &mut commands,
@@ -767,6 +771,21 @@ fn process_audio_events_system(
                         vol,
                     );
                 }
+            }
+            ClientAudioEvent::DartAllyHeal { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.dart_ally_heal_sound,
+                    a.dart_ally_heal_volume,
+                );
             }
             ClientAudioEvent::LastHitGold => {
                 play_2d_sound(&mut commands, &asset_server, &mut cache, &settings, duck, AudioCategory::Ui, &a.gold_gain_sound, a.gold_gain_volume);
@@ -1728,6 +1747,7 @@ fn update_grenade_zone_loops_system(
                 GrenadeZoneKind::Vision => a.grenade_vision_loop_volume,
                 GrenadeZoneKind::GravityVortex => a.grenade_vortex_loop_volume,
                 GrenadeZoneKind::TectonicWall => a.grenade_wall_loop_volume,
+                GrenadeZoneKind::BioNano => a.grenade_bionano_loop_volume,
             };
             let dist = ctx.listener_pos.distance(z_pos);
             let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
@@ -1747,6 +1767,7 @@ fn update_grenade_zone_loops_system(
             GrenadeZoneKind::Vision => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
             GrenadeZoneKind::GravityVortex => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
             GrenadeZoneKind::TectonicWall => (&a.grenade_wall_loop_sound, a.grenade_wall_loop_volume),
+            GrenadeZoneKind::BioNano => (&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume),
         };
         if let Some(handle) = cache.get_or_load(path, &asset_server) {
             let dist = ctx.listener_pos.distance(z_pos);

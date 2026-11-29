@@ -695,6 +695,13 @@ pub struct StatLimitsConfig {
     pub vortex_debuff_bar_color_rgb: (f32, f32, f32),
     pub max_tectonic_wall_hp: f32,
     pub stone_plating_buff_bar_color_rgb: (f32, f32, f32),
+    pub dart_heal_per_primary_damage: f32,
+    pub max_bio_nano_heal_per_sec: f32,
+    pub max_bio_nano_anti_heal_ratio: f32,
+    pub max_total_heal_reduction_ratio: f32,
+    pub bio_nano_heal_buff_bar_color_rgb: (f32, f32, f32),
+    pub bio_nano_anti_heal_debuff_bar_color_rgb: (f32, f32, f32),
+    pub heal_popup_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -779,6 +786,10 @@ impl ItemsConfig {
         assert!(lim.max_stamina_drain_regen_penalty > 0.0 && lim.max_stamina_drain_regen_penalty <= 1.0, "stat_limits.max_stamina_drain_regen_penalty نامعتبر است");
         assert!(lim.max_vortex_pull_speed > 0.0 && lim.max_vortex_pull_speed.is_finite(), "stat_limits.max_vortex_pull_speed باید مثبت باشد");
         assert!(lim.max_tectonic_wall_hp > 0.0 && lim.max_tectonic_wall_hp.is_finite(), "stat_limits.max_tectonic_wall_hp باید مثبت باشد");
+        assert!(lim.dart_heal_per_primary_damage >= 0.0 && lim.dart_heal_per_primary_damage.is_finite(), "stat_limits.dart_heal_per_primary_damage نامعتبر است");
+        assert!(lim.max_bio_nano_heal_per_sec > 0.0 && lim.max_bio_nano_heal_per_sec.is_finite(), "stat_limits.max_bio_nano_heal_per_sec باید بزرگ‌تر از صفر باشد");
+        assert!(lim.max_bio_nano_anti_heal_ratio > 0.0 && lim.max_bio_nano_anti_heal_ratio < 1.0 && lim.max_bio_nano_anti_heal_ratio.is_finite(), "stat_limits.max_bio_nano_anti_heal_ratio باید بین 0 و 1 باشد");
+        assert!(lim.max_total_heal_reduction_ratio >= lim.max_bio_nano_anti_heal_ratio && lim.max_total_heal_reduction_ratio <= 0.95 && lim.max_total_heal_reduction_ratio.is_finite(), "stat_limits.max_total_heal_reduction_ratio نامعتبر است");
         assert!(lim.beam_dps_per_primary_damage > 0.0, "stat_limits.beam_dps_per_primary_damage باید مثبت باشد");
         assert!(lim.beam_charge_per_magazine_bonus > 0.0, "stat_limits.beam_charge_per_magazine_bonus باید مثبت باشد");
         assert!(lim.toxic_dps_per_primary_damage >= 0.0, "stat_limits.toxic_dps_per_primary_damage نامعتبر است");
@@ -1329,6 +1340,18 @@ pub fn recompute_player_slot_stats(
             ((base.weapon.magazine_size as i32) + total_mod.primary_magazine_bonus).max(1) as u32;
     }
 
+    // سلاح تیر دوگانه (Dual-Impact Dart): اعمال رشد سطح و آیتم‌های دمیج روی مقدار درمان هم‌تیمی
+    if base.weapon.weapon_kind == WeaponKind::DualImpactDart || base.weapon.ally_heal_amount > 0.0 {
+        p.hero_weapon.ally_heal_amount = (base.weapon.ally_heal_amount
+            + growth.ally_heal_per_level * levels_gained
+            + total_mod.primary_damage_bonus * lim.dart_heal_per_primary_damage)
+            .max(lim.min_weapon_damage);
+        p.hero_weapon.ally_heal_creep_ratio = base.weapon.ally_heal_creep_ratio;
+    } else {
+        p.hero_weapon.ally_heal_amount = 0.0;
+        p.hero_weapon.ally_heal_creep_ratio = 0.0;
+    }
+
     // سلاح‌های استخر سم (Venom Alchemist): اعمال کامل دمیج آیتم‌ها و رشد سطح روی toxic_pool_dps
     if base.weapon.toxic_pool_duration_secs > 0.0 {
         p.hero_weapon.toxic_pool_dps = (base.weapon.toxic_pool_dps
@@ -1401,6 +1424,7 @@ pub fn recompute_player_slot_stats(
     } else {
         0.0
     };
+    p.hero_grenade.secondary_effect_strength = 0.0;
     match base_g.kind {
         GrenadeKind::Explosive => {
             p.hero_grenade.damage = ((base_g.damage
@@ -1450,6 +1474,17 @@ pub fn recompute_player_slot_stats(
                 + base.level_growth.grenade_power_per_level * g_lvl_steps)
                 * g_power_mult)
                 .clamp(1.0, lim.max_vortex_pull_speed);
+            p.hero_grenade.secondary_effect_strength = 0.0;
+        }
+        GrenadeKind::BioNano => {
+            p.hero_grenade.damage = 0.0;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(1.0, lim.max_bio_nano_heal_per_sec);
+            p.hero_grenade.secondary_effect_strength = (base_g.secondary_effect_strength
+                * (1.0 + total_mod.grenade_power_pct * 0.35).max(lim.min_grenade_power_mult))
+                .clamp(0.05, lim.max_bio_nano_anti_heal_ratio);
         }
         GrenadeKind::Smoke | GrenadeKind::Disarm | GrenadeKind::Vision => {
             p.hero_grenade.damage = 0.0;
@@ -4104,6 +4139,8 @@ pub fn try_activate_item_ability(
                 p.stamina_drain_regen_penalty = 0.0;
                 p.disarm_remaining = 0.0;
                 p.disarm_total = 0.0;
+                p.bio_nano_anti_heal_active = false;
+                p.bio_nano_anti_heal_ratio = 0.0;
             }
             let pos = p.soldier_pos;
             world.pending_fx.push(GameplayFxEvent::CombatPopup {

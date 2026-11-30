@@ -83,6 +83,13 @@ ItemsConfig(
         blast_mark_debuff_bar_color_rgb: (1.00, 0.48, 0.12),
         min_pistol_slow_multiplier: 0.50,
         pistol_slow_debuff_bar_color_rgb: (0.34, 0.92, 0.24),
+        static_conduit_debuff_bar_color_rgb: (0.24, 0.82, 1.00),
+        cauterize_debuff_bar_color_rgb: (1.00, 0.28, 0.16),
+        momentum_buff_bar_color_rgb: (0.20, 0.96, 0.78),
+        magnetic_lock_debuff_bar_color_rgb: (0.72, 0.36, 1.00),
+        min_tremor_outgoing_dmg_multiplier: 0.60,
+        tremor_debuff_bar_color_rgb: (0.86, 0.62, 0.28),
+        triage_cleanse_bar_color_rgb: (0.30, 1.00, 0.84),
     ),
     shop_ui: (
         shop_panel_width_px: 920.0,

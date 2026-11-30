@@ -1067,6 +1067,7 @@ impl Plugin for MobaVfxPlugin {
             .add_systems(
                 Update,
                 (
+                    prewarm_bullet_vfx_shaders_system,
                     process_vfx_events_system,
                     update_vfx_lifetimes_system,
                     update_rock_debris_chunks_system,
@@ -4990,5 +4991,43 @@ fn update_rock_debris_chunks_system(
         let frac = 1.0 - chunk.timer.fraction();
         let shrink = (frac / 0.30).clamp(0.0, 1.0);
         tf.scale = Vec3::splat(chunk.base_scale * shrink);
+    }
+}
+
+#[derive(Component)]
+struct BulletShaderPrewarmDummy {
+    frames_left: u8,
+}
+
+fn prewarm_bullet_vfx_shaders_system(
+    mut commands: Commands,
+    mut did_spawn: Local<bool>,
+    registry: Res<BulletVfxRegistry>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut dummy_q: Query<(Entity, &mut BulletShaderPrewarmDummy)>,
+) {
+    for (ent, mut d) in &mut dummy_q {
+        if d.frames_left == 0 {
+            commands.entity(ent).despawn();
+        } else {
+            d.frames_left -= 1;
+        }
+    }
+    if *did_spawn || registry.entries.is_empty() {
+        return;
+    }
+    let Ok(cam_gtf) = cam_q.single() else {
+        return;
+    };
+    *did_spawn = true;
+    let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 4.0;
+    let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.0001));
+    for source in registry.entries.keys() {
+        registry.spawn_bullet_entity(
+            &mut commands,
+            source,
+            tf,
+            BulletShaderPrewarmDummy { frames_left: 2 },
+        );
     }
 }

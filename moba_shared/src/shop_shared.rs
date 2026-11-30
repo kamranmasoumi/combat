@@ -707,6 +707,13 @@ pub struct StatLimitsConfig {
     pub blast_mark_debuff_bar_color_rgb: (f32, f32, f32),
     pub min_pistol_slow_multiplier: f32,
     pub pistol_slow_debuff_bar_color_rgb: (f32, f32, f32),
+    pub static_conduit_debuff_bar_color_rgb: (f32, f32, f32),
+    pub cauterize_debuff_bar_color_rgb: (f32, f32, f32),
+    pub momentum_buff_bar_color_rgb: (f32, f32, f32),
+    pub magnetic_lock_debuff_bar_color_rgb: (f32, f32, f32),
+    pub min_tremor_outgoing_dmg_multiplier: f32,
+    pub tremor_debuff_bar_color_rgb: (f32, f32, f32),
+    pub triage_cleanse_bar_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -800,6 +807,12 @@ impl ItemsConfig {
             ("vision_steal_debuff_bar_color_rgb", lim.vision_steal_debuff_bar_color_rgb),
             ("blast_mark_debuff_bar_color_rgb", lim.blast_mark_debuff_bar_color_rgb),
             ("pistol_slow_debuff_bar_color_rgb", lim.pistol_slow_debuff_bar_color_rgb),
+            ("static_conduit_debuff_bar_color_rgb", lim.static_conduit_debuff_bar_color_rgb),
+            ("cauterize_debuff_bar_color_rgb", lim.cauterize_debuff_bar_color_rgb),
+            ("momentum_buff_bar_color_rgb", lim.momentum_buff_bar_color_rgb),
+            ("magnetic_lock_debuff_bar_color_rgb", lim.magnetic_lock_debuff_bar_color_rgb),
+            ("tremor_debuff_bar_color_rgb", lim.tremor_debuff_bar_color_rgb),
+            ("triage_cleanse_bar_color_rgb", lim.triage_cleanse_bar_color_rgb),
         ] {
             assert!((0.0..=1.0).contains(&rgb.0) && (0.0..=1.0).contains(&rgb.1) && (0.0..=1.0).contains(&rgb.2) && rgb.0.is_finite() && rgb.1.is_finite() && rgb.2.is_finite(), "stat_limits.{} نامعتبر است", name);
         }
@@ -813,6 +826,7 @@ impl ItemsConfig {
         assert!((0.05..=1.0).contains(&lim.min_electric_slow_divisor), "stat_limits.min_electric_slow_divisor نامعتبر است");
         assert!((0.05..=1.0).contains(&lim.min_toxic_slow_multiplier), "stat_limits.min_toxic_slow_multiplier نامعتبر است");
         assert!((0.10..=1.0).contains(&lim.min_pistol_slow_multiplier) && lim.min_pistol_slow_multiplier.is_finite(), "stat_limits.min_pistol_slow_multiplier نامعتبر است");
+        assert!((0.20..=1.0).contains(&lim.min_tremor_outgoing_dmg_multiplier) && lim.min_tremor_outgoing_dmg_multiplier.is_finite(), "stat_limits.min_tremor_outgoing_dmg_multiplier نامعتبر است");
         assert!(lim.toxic_pool_vertical_tolerance > 0.0, "stat_limits.toxic_pool_vertical_tolerance باید مثبت باشد");
         assert!((0.0..=2.0).contains(&lim.aoe_building_damage_ratio), "stat_limits.aoe_building_damage_ratio نامعتبر است");
         assert!(lim.ancient_destroy_explosion_radius > 0.0, "stat_limits.ancient_destroy_explosion_radius باید مثبت باشد");
@@ -1455,6 +1469,124 @@ pub fn recompute_player_slot_stats(
     } else {
         0.0
     };
+    p.hero_pistol.on_hit_static_bonus_dps_pct_per_stack = if base.pistol.on_hit_static_bonus_dps_pct_per_stack > 0.0 && base.pistol.on_hit_static_max_stacks > 0 {
+        let max_per_stack = base.pistol.on_hit_static_bonus_dps_pct_max_total / (base.pistol.on_hit_static_max_stacks as f32);
+        (base.pistol.on_hit_static_bonus_dps_pct_per_stack + growth.pistol_static_bonus_dps_pct_per_level * levels_gained)
+            .min(max_per_stack)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_static_bonus_dps_pct_max_total = base.pistol.on_hit_static_bonus_dps_pct_max_total;
+    p.hero_pistol.on_hit_static_chain_ratio_per_stack = if base.pistol.on_hit_static_chain_ratio_per_stack > 0.0 && base.pistol.on_hit_static_max_stacks > 0 {
+        let max_per_stack = base.pistol.on_hit_static_chain_ratio_max_total / (base.pistol.on_hit_static_max_stacks as f32);
+        (base.pistol.on_hit_static_chain_ratio_per_stack + growth.pistol_static_chain_ratio_per_level * levels_gained)
+            .min(max_per_stack)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_static_chain_ratio_max_total = base.pistol.on_hit_static_chain_ratio_max_total;
+    p.hero_pistol.on_hit_static_chain_radius = base.pistol.on_hit_static_chain_radius;
+    p.hero_pistol.on_hit_static_chain_max_targets = base.pistol.on_hit_static_chain_max_targets;
+    p.hero_pistol.on_hit_static_max_stacks = base.pistol.on_hit_static_max_stacks;
+    p.hero_pistol.on_hit_static_duration_secs = if base.pistol.on_hit_static_duration_secs > 0.0 {
+        base.pistol.on_hit_static_duration_secs + growth.pistol_static_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_cauterize_per_stack = if base.pistol.on_hit_cauterize_per_stack > 0.0 && base.pistol.on_hit_cauterize_max_stacks > 0 {
+        let max_per_stack = base.pistol.on_hit_cauterize_max_total_ratio / (base.pistol.on_hit_cauterize_max_stacks as f32);
+        (base.pistol.on_hit_cauterize_per_stack + growth.pistol_cauterize_per_level * levels_gained)
+            .min(max_per_stack)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_cauterize_max_total_ratio = base.pistol.on_hit_cauterize_max_total_ratio;
+    p.hero_pistol.on_hit_cauterize_max_stacks = base.pistol.on_hit_cauterize_max_stacks;
+    p.hero_pistol.on_hit_cauterize_duration_secs = if base.pistol.on_hit_cauterize_duration_secs > 0.0 {
+        base.pistol.on_hit_cauterize_duration_secs + growth.pistol_cauterize_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_burning_fuel_siphon = if base.pistol.on_hit_burning_fuel_siphon > 0.0 {
+        (base.pistol.on_hit_burning_fuel_siphon + growth.pistol_burning_fuel_siphon_per_level * levels_gained)
+            .min(base.pistol.on_hit_burning_fuel_siphon_max)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_burning_fuel_siphon_max = base.pistol.on_hit_burning_fuel_siphon_max;
+    p.hero_pistol.on_hit_momentum_move_speed_pct_per_stack = if base.pistol.on_hit_momentum_move_speed_pct_per_stack > 0.0 && base.pistol.on_hit_momentum_max_stacks > 0 {
+        let max_per = base.pistol.on_hit_momentum_move_speed_pct_max_total / (base.pistol.on_hit_momentum_max_stacks as f32);
+        (base.pistol.on_hit_momentum_move_speed_pct_per_stack + growth.pistol_momentum_move_speed_pct_per_level * levels_gained)
+            .min(max_per)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_momentum_move_speed_pct_max_total = base.pistol.on_hit_momentum_move_speed_pct_max_total;
+    p.hero_pistol.on_hit_momentum_primary_dmg_pct_per_stack = if base.pistol.on_hit_momentum_primary_dmg_pct_per_stack > 0.0 && base.pistol.on_hit_momentum_max_stacks > 0 {
+        let max_per = base.pistol.on_hit_momentum_primary_dmg_pct_max_total / (base.pistol.on_hit_momentum_max_stacks as f32);
+        (base.pistol.on_hit_momentum_primary_dmg_pct_per_stack + growth.pistol_momentum_primary_dmg_pct_per_level * levels_gained)
+            .min(max_per)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_momentum_primary_dmg_pct_max_total = base.pistol.on_hit_momentum_primary_dmg_pct_max_total;
+    p.hero_pistol.on_hit_momentum_max_stacks = base.pistol.on_hit_momentum_max_stacks;
+    p.hero_pistol.on_hit_momentum_duration_secs = if base.pistol.on_hit_momentum_duration_secs > 0.0 {
+        base.pistol.on_hit_momentum_duration_secs + growth.pistol_momentum_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_magnetic_bounce_dmg_pct_per_stack = if base.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 && base.pistol.on_hit_magnetic_max_stacks > 0 {
+        let max_per = base.pistol.on_hit_magnetic_bounce_dmg_pct_max_total / (base.pistol.on_hit_magnetic_max_stacks as f32);
+        (base.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack + growth.pistol_magnetic_bounce_dmg_pct_per_level * levels_gained)
+            .min(max_per)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_magnetic_bounce_dmg_pct_max_total = base.pistol.on_hit_magnetic_bounce_dmg_pct_max_total;
+    p.hero_pistol.on_hit_magnetic_seek_radius = base.pistol.on_hit_magnetic_seek_radius;
+    p.hero_pistol.on_hit_magnetic_max_stacks = base.pistol.on_hit_magnetic_max_stacks;
+    p.hero_pistol.on_hit_magnetic_duration_secs = if base.pistol.on_hit_magnetic_duration_secs > 0.0 {
+        base.pistol.on_hit_magnetic_duration_secs + growth.pistol_magnetic_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_tremor_dmg_reduction_per_stack = if base.pistol.on_hit_tremor_dmg_reduction_per_stack > 0.0 && base.pistol.on_hit_tremor_max_stacks > 0 {
+        let max_per = base.pistol.on_hit_tremor_dmg_reduction_max_total / (base.pistol.on_hit_tremor_max_stacks as f32);
+        (base.pistol.on_hit_tremor_dmg_reduction_per_stack + growth.pistol_tremor_dmg_reduction_per_level * levels_gained)
+            .min(max_per)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_tremor_dmg_reduction_max_total = base.pistol.on_hit_tremor_dmg_reduction_max_total;
+    p.hero_pistol.on_hit_tremor_max_stacks = base.pistol.on_hit_tremor_max_stacks;
+    p.hero_pistol.on_hit_tremor_duration_secs = if base.pistol.on_hit_tremor_duration_secs > 0.0 {
+        base.pistol.on_hit_tremor_duration_secs + growth.pistol_tremor_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_triage_heal = if base.pistol.on_hit_triage_heal > 0.0 {
+        (base.pistol.on_hit_triage_heal + growth.pistol_triage_heal_per_level * levels_gained)
+            .min(base.pistol.on_hit_triage_heal_max)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_triage_heal_max = base.pistol.on_hit_triage_heal_max;
+    p.hero_pistol.on_hit_triage_stamina_restore = if base.pistol.on_hit_triage_stamina_restore > 0.0 {
+        (base.pistol.on_hit_triage_stamina_restore + growth.pistol_triage_stamina_per_level * levels_gained)
+            .min(base.pistol.on_hit_triage_stamina_restore_max)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_triage_stamina_restore_max = base.pistol.on_hit_triage_stamina_restore_max;
+    p.hero_pistol.on_hit_triage_cooldown_secs = if base.pistol.on_hit_triage_cooldown_secs > 0.0 {
+        (base.pistol.on_hit_triage_cooldown_secs - growth.pistol_triage_cooldown_reduction_per_level * levels_gained)
+            .max(base.pistol.on_hit_triage_cooldown_min_secs)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_triage_cooldown_min_secs = base.pistol.on_hit_triage_cooldown_min_secs;
+    p.hero_pistol.on_hit_triage_enemy_cd_refund_secs = base.pistol.on_hit_triage_enemy_cd_refund_secs;
     p.hero_pistol.magazine_size =
         ((base.pistol.magazine_size as i32) + total_mod.pistol_magazine_bonus).max(1) as u32;
     p.hero_pistol.max_range = (base.pistol.max_range + total_mod.pistol_range_bonus)
@@ -4236,6 +4368,37 @@ pub fn try_activate_item_ability(
                 p.pistol_slow_max_total_ratio = 0.0;
                 p.pistol_slow_remaining = 0.0;
                 p.pistol_slow_total = 0.0;
+                p.static_conduit_stacks = 0;
+                p.static_conduit_max_stacks = 0;
+                p.static_conduit_bonus_dps_pct_per_stack = 0.0;
+                p.static_conduit_bonus_dps_pct_max_total = 0.0;
+                p.static_conduit_chain_ratio_per_stack = 0.0;
+                p.static_conduit_chain_ratio_max_total = 0.0;
+                p.static_conduit_chain_radius = 0.0;
+                p.static_conduit_chain_max_targets = 0;
+                p.static_conduit_remaining = 0.0;
+                p.static_conduit_total = 0.0;
+                p.static_conduit_owner_slot = None;
+                p.cauterize_stacks = 0;
+                p.cauterize_max_stacks = 0;
+                p.cauterize_per_stack = 0.0;
+                p.cauterize_max_total_ratio = 0.0;
+                p.cauterize_remaining = 0.0;
+                p.cauterize_total = 0.0;
+                p.magnetic_lock_stacks = 0;
+                p.magnetic_lock_max_stacks = 0;
+                p.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+                p.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+                p.magnetic_lock_seek_radius = 0.0;
+                p.magnetic_lock_remaining = 0.0;
+                p.magnetic_lock_total = 0.0;
+                p.magnetic_lock_owner_slot = None;
+                p.tremor_stacks = 0;
+                p.tremor_max_stacks = 0;
+                p.tremor_dmg_reduction_per_stack = 0.0;
+                p.tremor_dmg_reduction_max_total = 0.0;
+                p.tremor_remaining = 0.0;
+                p.tremor_total = 0.0;
             }
             let pos = p.soldier_pos;
             world.pending_fx.push(GameplayFxEvent::CombatPopup {

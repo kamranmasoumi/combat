@@ -534,7 +534,16 @@ struct MobaCamera;
 struct WeaponRoot;
 
 #[derive(Component)]
-struct AttachedWeaponKind(WeaponKind);
+struct AttachedWeaponKind {
+    hero_id: String,
+    active_kind: WeaponKind,
+}
+
+#[derive(Component)]
+struct PrimaryWeaponVisualSlot;
+
+#[derive(Component)]
+struct PistolWeaponVisualSlot;
 
 #[derive(Component)]
 struct MuzzlePoint;
@@ -3889,7 +3898,9 @@ fn attach_weapon_to_left_hand(
     soldier_marker_query: Query<(), With<SoldierMarker>>,
     parents_query: Query<&ChildOf>,
     hand_query: Query<(Entity, &Name)>,
-    existing_weapon_q: Query<(Entity, &AttachedWeaponKind), With<WeaponRoot>>,
+    mut existing_weapon_q: Query<(Entity, &mut AttachedWeaponKind), With<WeaponRoot>>,
+    mut primary_vis_q: Query<&mut Visibility, (With<PrimaryWeaponVisualSlot>, Without<PistolWeaponVisualSlot>)>,
+    mut pistol_vis_q: Query<&mut Visibility, (With<PistolWeaponVisualSlot>, Without<PrimaryWeaponVisualSlot>)>,
 ) {
     if !match_flow.is_in_game() {
         return;
@@ -3918,103 +3929,144 @@ fn attach_weapon_to_left_hand(
         _ => false,
     };
 
-    for (w_ent, attached_kind) in &existing_weapon_q {
-        if attached_kind.0 != hero_state.0.weapon_kind || status.attached_right_hand != want_right_hand {
+    let find_soldier_hand = |right_side: bool| -> Option<Entity> {
+        for (entity, name) in &hand_query {
+            let n = name.as_str().to_lowercase();
+            let is_target_side = if right_side {
+                n.contains("right") || n.contains("_r") || n.contains(".r") || n.contains("r_")
+            } else {
+                n.contains("left") || n.contains("_l") || n.contains(".l") || n.contains("l_")
+            };
+            let is_hand = n.contains("hand") || n.contains("wrist") || n.contains("palm");
+            let is_finger = n.contains("thumb")
+                || n.contains("index")
+                || n.contains("middle")
+                || n.contains("ring")
+                || n.contains("pinky")
+                || n.contains("finger")
+                || n.contains("twist");
+            if is_hand && is_target_side && !is_finger {
+                let mut cur = entity;
+                let mut belongs_to_soldier = soldier_marker_query.contains(cur);
+                while !belongs_to_soldier {
+                    if let Ok(parent) = parents_query.get(cur) {
+                        cur = parent.parent();
+                        if soldier_marker_query.contains(cur) {
+                            belongs_to_soldier = true;
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if belongs_to_soldier {
+                    return Some(entity);
+                }
+            }
+        }
+        None
+    };
+
+    let is_pistol = hero_state.0.weapon_kind == WeaponKind::Pistol;
+    let mut existing_valid_root: Option<Entity> = None;
+    for (w_ent, mut attached_info) in &mut existing_weapon_q {
+        if attached_info.hero_id != hero_state.0.hero_id {
+            // فقط هنگام تعویض هیرو مدل‌های قبلی پاک و مدل‌های هیروی جدید ساخته می‌شوند
             safe_despawn(&mut commands, w_ent);
             status.attached = false;
+            status.hand_entity = None;
+        } else {
+            existing_valid_root = Some(w_ent);
+            if attached_info.active_kind != hero_state.0.weapon_kind {
+                attached_info.active_kind = hero_state.0.weapon_kind;
+                for mut v in &mut primary_vis_q {
+                    *v = if is_pistol { Visibility::Hidden } else { Visibility::Inherited };
+                }
+                for mut v in &mut pistol_vis_q {
+                    *v = if is_pistol { Visibility::Inherited } else { Visibility::Hidden };
+                }
+            }
         }
     }
-    if status.attached {
+
+    if let Some(w_ent) = existing_valid_root {
+        // جابه‌جایی دست (مثلاً هنگام Reload یا Sprint) بدون حذف و بارگذاری مجدد مدل GLB!
+        if status.attached_right_hand != want_right_hand {
+            if let Some(target_hand) = find_soldier_hand(want_right_hand) {
+                commands.entity(target_hand).add_child(w_ent);
+                status.attached_right_hand = want_right_hand;
+                status.hand_entity = Some(target_hand);
+            }
+        }
+        status.attached = true;
         return;
     }
 
-    for (entity, name) in &hand_query {
-        let n = name.as_str().to_lowercase();
-        let is_target_side = if want_right_hand {
-            n.contains("right") || n.contains("_r") || n.contains(".r") || n.contains("r_")
-        } else {
-            n.contains("left") || n.contains("_l") || n.contains(".l") || n.contains("l_")
-        };
-        let is_hand = n.contains("hand") || n.contains("wrist") || n.contains("palm");
-        let is_finger = n.contains("thumb")
-            || n.contains("index")
-            || n.contains("middle")
-            || n.contains("ring")
-            || n.contains("pinky")
-            || n.contains("finger")
-            || n.contains("twist");
+    let Some(hand_ent) = find_soldier_hand(want_right_hand) else {
+        return;
+    };
 
-        if is_hand && is_target_side && !is_finger {
-            // اطمینان از اینکه دست متعلق به SoldierMarker اصلی است نه مدل پیش‌نمایش
-            let mut cur = entity;
-            let mut belongs_to_soldier = soldier_marker_query.contains(cur);
-            while !belongs_to_soldier {
-                if let Ok(parent) = parents_query.get(cur) {
-                    cur = parent.parent();
-                    if soldier_marker_query.contains(cur) {
-                        belongs_to_soldier = true;
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if !belongs_to_soldier {
-                continue;
-            }
+    let weapon_kind = hero_state.0.weapon_kind;
+    let m_off = config.weapon_tuner.muzzle_local_offset;
+    let primary_def = &hero_cfg.weapon_models.primary;
+    let pistol_def = &hero_cfg.weapon_models.pistol;
+    assert!(
+        custom_glb_exists(&primary_def.model_path),
+        "خطای بحرانی: فایل مدل GLB سلاح اصلی '{}' پیدا نشد!",
+        primary_def.model_path
+    );
+    assert!(
+        custom_glb_exists(&pistol_def.model_path),
+        "خطای بحرانی: فایل مدل GLB پیستول '{}' پیدا نشد!",
+        pistol_def.model_path
+    );
 
-            let weapon_kind = hero_state.0.weapon_kind;
-            let m_off = config.weapon_tuner.muzzle_local_offset;
-            let hero_cfg = config
-                .heroes
-                .iter()
-                .find(|h| h.id == hero_state.0.hero_id)
-                .unwrap_or_else(|| config.active_hero(0));
-            let w_model_def = if weapon_kind == WeaponKind::Pistol {
-                &hero_cfg.weapon_models.pistol
-            } else {
-                &hero_cfg.weapon_models.primary
-            };
+    // هر دو مدل سلاح اصلی و پیستول فقط یک‌بار ساخته و در حافظه نگه داشته می‌شوند و تعویض سلاح صرفاً با تغییر Visibility انجام می‌شود
+    commands.entity(hand_ent).with_children(|parent| {
+        parent
+            .spawn((
+                WeaponRoot,
+                AttachedWeaponKind {
+                    hero_id: hero_state.0.hero_id.clone(),
+                    active_kind: weapon_kind,
+                },
+                Transform {
+                    translation: tuner.offset,
+                    rotation: Quat::IDENTITY,
+                    scale: Vec3::splat(tuner.scale),
+                },
+                Visibility::Inherited,
+            ))
+            .with_children(|weapon| {
+                let mut primary_glb = glb_model_bundle(
+                    &asset_server,
+                    &primary_def.model_path,
+                    &primary_def.model_transform,
+                );
+                primary_glb.1 = model_transform_to_bevy(&primary_def.model_transform);
+                primary_glb.2 = if is_pistol { Visibility::Hidden } else { Visibility::Inherited };
+                weapon.spawn((PrimaryWeaponVisualSlot, primary_glb));
 
-            commands.entity(entity).with_children(|parent| {
-                parent
-                    .spawn((
-                        WeaponRoot,
-                        AttachedWeaponKind(weapon_kind),
-                        Transform {
-                            translation: tuner.offset,
-                            rotation: Quat::IDENTITY,
-                            scale: Vec3::splat(tuner.scale),
-                        },
-                        Visibility::Inherited,
-                    ))
-                    .with_children(|weapon| {
-                        assert!(
-                            custom_glb_exists(&w_model_def.model_path),
-                            "خطای بحرانی: فایل مدل GLB سلاح '{}' پیدا نشد!",
-                            w_model_def.model_path
-                        );
-                        let mut glb = glb_model_bundle(
-                            &asset_server,
-                            &w_model_def.model_path,
-                            &w_model_def.model_transform,
-                        );
-                        glb.1 = model_transform_to_bevy(&w_model_def.model_transform);
-                        weapon.spawn(glb);
-                        weapon.spawn((
-                            MuzzlePoint,
-                            Transform::from_xyz(m_off.0, m_off.1, m_off.2),
-                            Visibility::Inherited,
-                        ));
-                    });
+                let mut pistol_glb = glb_model_bundle(
+                    &asset_server,
+                    &pistol_def.model_path,
+                    &pistol_def.model_transform,
+                );
+                pistol_glb.1 = model_transform_to_bevy(&pistol_def.model_transform);
+                pistol_glb.2 = if is_pistol { Visibility::Inherited } else { Visibility::Hidden };
+                weapon.spawn((PistolWeaponVisualSlot, pistol_glb));
+
+                weapon.spawn((
+                    MuzzlePoint,
+                    Transform::from_xyz(m_off.0, m_off.1, m_off.2),
+                    Visibility::Inherited,
+                ));
             });
+    });
 
-            status.attached = true;
-            status.attached_right_hand = want_right_hand;
-            status.hand_entity = Some(entity);
-            break;
-        }
-    }
+    status.attached = true;
+    status.attached_right_hand = want_right_hand;
+    status.hand_entity = Some(hand_ent);
 }
 
 fn align_weapon_horizontally_system(
@@ -11382,6 +11434,80 @@ fn match_overlay_ui_system(
                             h.pistol.on_hit_slow_per_stack * 100.0,
                             h.pistol.on_hit_slow_max_stacks,
                             h.pistol.on_hit_slow_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_static_bonus_dps_pct_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Static +{:.0}%x{} Arc ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_static_bonus_dps_pct_per_stack * 100.0,
+                            h.pistol.on_hit_static_max_stacks,
+                            h.pistol.on_hit_static_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_cauterize_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + AntiHeal {:.0}%x{} & +{:.0} Fuel | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_cauterize_per_stack * 100.0,
+                            h.pistol.on_hit_cauterize_max_stacks,
+                            h.pistol.on_hit_burning_fuel_siphon,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_momentum_move_speed_pct_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Rush +{:.0}%Spd/+{:.0}%Dmg x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_momentum_move_speed_pct_per_stack * 100.0,
+                            h.pistol.on_hit_momentum_primary_dmg_pct_per_stack * 100.0,
+                            h.pistol.on_hit_momentum_max_stacks,
+                            h.pistol.on_hit_momentum_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + MagLock +{:.0}%x{} ({:.0}m, {:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack * 100.0,
+                            h.pistol.on_hit_magnetic_max_stacks,
+                            h.pistol.on_hit_magnetic_seek_radius,
+                            h.pistol.on_hit_magnetic_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_tremor_dmg_reduction_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Weaken -{:.0}%x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_tremor_dmg_reduction_per_stack * 100.0,
+                            h.pistol.on_hit_tremor_max_stacks,
+                            h.pistol.on_hit_tremor_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_triage_cooldown_secs > 0.0 {
+                        format!(
+                            "{:.0} dmg + Cleanse/+{:.0}HP/+{:.0}Stm ({:.1}s CD) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_triage_heal,
+                            h.pistol.on_hit_triage_stamina_restore,
+                            h.pistol.on_hit_triage_cooldown_secs,
                             h.pistol.fire_rate_secs,
                             h.pistol.magazine_size,
                             h.pistol.reload_duration_secs,

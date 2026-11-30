@@ -984,6 +984,85 @@ impl GameConfig {
             }
             assert!(hero.level_growth.pistol_slow_per_level >= 0.0 && hero.level_growth.pistol_slow_per_level.is_finite(), "level_growth.pistol_slow_per_level هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.level_growth.pistol_slow_duration_per_level >= 0.0 && hero.level_growth.pistol_slow_duration_per_level.is_finite(), "level_growth.pistol_slow_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_static_bonus_dps_pct_per_stack >= 0.0 && w_def.on_hit_static_bonus_dps_pct_per_stack.is_finite(), "{}.on_hit_static_bonus_dps_pct_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_static_bonus_dps_pct_max_total >= 0.0 && w_def.on_hit_static_bonus_dps_pct_max_total.is_finite(), "{}.on_hit_static_bonus_dps_pct_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_static_chain_ratio_per_stack >= 0.0 && w_def.on_hit_static_chain_ratio_per_stack.is_finite(), "{}.on_hit_static_chain_ratio_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_static_chain_ratio_max_total >= 0.0 && w_def.on_hit_static_chain_ratio_max_total.is_finite(), "{}.on_hit_static_chain_ratio_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_static_chain_radius >= 0.0 && w_def.on_hit_static_chain_radius.is_finite(), "{}.on_hit_static_chain_radius هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_static_duration_secs >= 0.0 && w_def.on_hit_static_duration_secs.is_finite(), "{}.on_hit_static_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_static_bonus_dps_pct_per_stack > 0.0 || w_def.on_hit_static_chain_ratio_per_stack > 0.0 {
+                    assert!(w_def.on_hit_static_max_stacks > 0 && w_def.on_hit_static_duration_secs > 0.0 && w_def.on_hit_static_bonus_dps_pct_max_total >= w_def.on_hit_static_bonus_dps_pct_per_stack && w_def.on_hit_static_chain_ratio_max_total >= w_def.on_hit_static_chain_ratio_per_stack, "{}.on_hit_static هیرو '{}' باید مقادیر max/duration معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_static_bonus_dps_pct_per_level >= 0.0 && hero.level_growth.pistol_static_bonus_dps_pct_per_level.is_finite(), "level_growth.pistol_static_bonus_dps_pct_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_static_chain_ratio_per_level >= 0.0 && hero.level_growth.pistol_static_chain_ratio_per_level.is_finite(), "level_growth.pistol_static_chain_ratio_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_static_duration_per_level >= 0.0 && hero.level_growth.pistol_static_duration_per_level.is_finite(), "level_growth.pistol_static_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_cauterize_per_stack >= 0.0 && w_def.on_hit_cauterize_per_stack < 1.0 && w_def.on_hit_cauterize_per_stack.is_finite(), "{}.on_hit_cauterize_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_cauterize_max_total_ratio >= 0.0 && w_def.on_hit_cauterize_max_total_ratio < 1.0 && w_def.on_hit_cauterize_max_total_ratio.is_finite(), "{}.on_hit_cauterize_max_total_ratio هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_cauterize_duration_secs >= 0.0 && w_def.on_hit_cauterize_duration_secs.is_finite(), "{}.on_hit_cauterize_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_burning_fuel_siphon >= 0.0 && w_def.on_hit_burning_fuel_siphon.is_finite(), "{}.on_hit_burning_fuel_siphon هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_burning_fuel_siphon_max >= 0.0 && w_def.on_hit_burning_fuel_siphon_max.is_finite(), "{}.on_hit_burning_fuel_siphon_max هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_cauterize_per_stack > 0.0 {
+                    assert!(w_def.on_hit_cauterize_max_stacks > 0 && w_def.on_hit_cauterize_duration_secs > 0.0 && w_def.on_hit_cauterize_max_total_ratio >= w_def.on_hit_cauterize_per_stack, "{}.on_hit_cauterize هیرو '{}' باید max_stacks، duration_secs و max_total_ratio معتبر داشته باشد", w_label, hero.id);
+                }
+                if w_def.on_hit_burning_fuel_siphon > 0.0 {
+                    assert!(w_def.on_hit_burning_fuel_siphon_max >= w_def.on_hit_burning_fuel_siphon, "{}.on_hit_burning_fuel_siphon_max هیرو '{}' باید بزرگ‌تر یا مساوی مقدار پایه باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_cauterize_per_level >= 0.0 && hero.level_growth.pistol_cauterize_per_level.is_finite(), "level_growth.pistol_cauterize_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_cauterize_duration_per_level >= 0.0 && hero.level_growth.pistol_cauterize_duration_per_level.is_finite(), "level_growth.pistol_cauterize_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_burning_fuel_siphon_per_level >= 0.0 && hero.level_growth.pistol_burning_fuel_siphon_per_level.is_finite(), "level_growth.pistol_burning_fuel_siphon_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_momentum_move_speed_pct_per_stack >= 0.0 && w_def.on_hit_momentum_move_speed_pct_per_stack.is_finite(), "{}.on_hit_momentum_move_speed_pct_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_momentum_move_speed_pct_max_total >= 0.0 && w_def.on_hit_momentum_move_speed_pct_max_total.is_finite(), "{}.on_hit_momentum_move_speed_pct_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_momentum_primary_dmg_pct_per_stack >= 0.0 && w_def.on_hit_momentum_primary_dmg_pct_per_stack.is_finite(), "{}.on_hit_momentum_primary_dmg_pct_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_momentum_primary_dmg_pct_max_total >= 0.0 && w_def.on_hit_momentum_primary_dmg_pct_max_total.is_finite(), "{}.on_hit_momentum_primary_dmg_pct_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_momentum_duration_secs >= 0.0 && w_def.on_hit_momentum_duration_secs.is_finite(), "{}.on_hit_momentum_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_momentum_move_speed_pct_per_stack > 0.0 || w_def.on_hit_momentum_primary_dmg_pct_per_stack > 0.0 {
+                    assert!(w_def.on_hit_momentum_max_stacks > 0 && w_def.on_hit_momentum_duration_secs > 0.0 && w_def.on_hit_momentum_move_speed_pct_max_total >= w_def.on_hit_momentum_move_speed_pct_per_stack && w_def.on_hit_momentum_primary_dmg_pct_max_total >= w_def.on_hit_momentum_primary_dmg_pct_per_stack, "{}.on_hit_momentum هیرو '{}' باید max/duration معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_momentum_move_speed_pct_per_level >= 0.0 && hero.level_growth.pistol_momentum_move_speed_pct_per_level.is_finite(), "level_growth.pistol_momentum_move_speed_pct_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_momentum_primary_dmg_pct_per_level >= 0.0 && hero.level_growth.pistol_momentum_primary_dmg_pct_per_level.is_finite(), "level_growth.pistol_momentum_primary_dmg_pct_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_momentum_duration_per_level >= 0.0 && hero.level_growth.pistol_momentum_duration_per_level.is_finite(), "level_growth.pistol_momentum_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_magnetic_bounce_dmg_pct_per_stack >= 0.0 && w_def.on_hit_magnetic_bounce_dmg_pct_per_stack.is_finite(), "{}.on_hit_magnetic_bounce_dmg_pct_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_magnetic_bounce_dmg_pct_max_total >= 0.0 && w_def.on_hit_magnetic_bounce_dmg_pct_max_total.is_finite(), "{}.on_hit_magnetic_bounce_dmg_pct_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_magnetic_seek_radius >= 0.0 && w_def.on_hit_magnetic_seek_radius.is_finite(), "{}.on_hit_magnetic_seek_radius هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_magnetic_duration_secs >= 0.0 && w_def.on_hit_magnetic_duration_secs.is_finite(), "{}.on_hit_magnetic_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 {
+                    assert!(w_def.on_hit_magnetic_max_stacks > 0 && w_def.on_hit_magnetic_duration_secs > 0.0 && w_def.on_hit_magnetic_seek_radius > 0.0 && w_def.on_hit_magnetic_bounce_dmg_pct_max_total >= w_def.on_hit_magnetic_bounce_dmg_pct_per_stack, "{}.on_hit_magnetic هیرو '{}' باید مقادیر max/radius/duration معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_magnetic_bounce_dmg_pct_per_level >= 0.0 && hero.level_growth.pistol_magnetic_bounce_dmg_pct_per_level.is_finite(), "level_growth.pistol_magnetic_bounce_dmg_pct_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_magnetic_duration_per_level >= 0.0 && hero.level_growth.pistol_magnetic_duration_per_level.is_finite(), "level_growth.pistol_magnetic_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_tremor_dmg_reduction_per_stack >= 0.0 && w_def.on_hit_tremor_dmg_reduction_per_stack < 1.0 && w_def.on_hit_tremor_dmg_reduction_per_stack.is_finite(), "{}.on_hit_tremor_dmg_reduction_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_tremor_dmg_reduction_max_total >= 0.0 && w_def.on_hit_tremor_dmg_reduction_max_total < 1.0 && w_def.on_hit_tremor_dmg_reduction_max_total.is_finite(), "{}.on_hit_tremor_dmg_reduction_max_total هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_tremor_duration_secs >= 0.0 && w_def.on_hit_tremor_duration_secs.is_finite(), "{}.on_hit_tremor_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_tremor_dmg_reduction_per_stack > 0.0 {
+                    assert!(w_def.on_hit_tremor_max_stacks > 0 && w_def.on_hit_tremor_duration_secs > 0.0 && w_def.on_hit_tremor_dmg_reduction_max_total >= w_def.on_hit_tremor_dmg_reduction_per_stack, "{}.on_hit_tremor هیرو '{}' باید مقادیر max/duration معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_tremor_dmg_reduction_per_level >= 0.0 && hero.level_growth.pistol_tremor_dmg_reduction_per_level.is_finite(), "level_growth.pistol_tremor_dmg_reduction_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_tremor_duration_per_level >= 0.0 && hero.level_growth.pistol_tremor_duration_per_level.is_finite(), "level_growth.pistol_tremor_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_triage_heal >= 0.0 && w_def.on_hit_triage_heal.is_finite(), "{}.on_hit_triage_heal هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_heal_max >= 0.0 && w_def.on_hit_triage_heal_max.is_finite(), "{}.on_hit_triage_heal_max هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_stamina_restore >= 0.0 && w_def.on_hit_triage_stamina_restore.is_finite(), "{}.on_hit_triage_stamina_restore هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_stamina_restore_max >= 0.0 && w_def.on_hit_triage_stamina_restore_max.is_finite(), "{}.on_hit_triage_stamina_restore_max هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_cooldown_secs >= 0.0 && w_def.on_hit_triage_cooldown_secs.is_finite(), "{}.on_hit_triage_cooldown_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_cooldown_min_secs >= 0.0 && w_def.on_hit_triage_cooldown_min_secs.is_finite(), "{}.on_hit_triage_cooldown_min_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_triage_enemy_cd_refund_secs >= 0.0 && w_def.on_hit_triage_enemy_cd_refund_secs.is_finite(), "{}.on_hit_triage_enemy_cd_refund_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_triage_cooldown_secs > 0.0 {
+                    assert!(w_def.on_hit_triage_cooldown_min_secs > 0.0 && w_def.on_hit_triage_cooldown_min_secs <= w_def.on_hit_triage_cooldown_secs && w_def.on_hit_triage_heal_max >= w_def.on_hit_triage_heal && w_def.on_hit_triage_stamina_restore_max >= w_def.on_hit_triage_stamina_restore, "{}.on_hit_triage هیرو '{}' مقادیر نامعتبر دارد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_triage_heal_per_level >= 0.0 && hero.level_growth.pistol_triage_heal_per_level.is_finite(), "level_growth.pistol_triage_heal_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_triage_stamina_per_level >= 0.0 && hero.level_growth.pistol_triage_stamina_per_level.is_finite(), "level_growth.pistol_triage_stamina_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_triage_cooldown_reduction_per_level >= 0.0 && hero.level_growth.pistol_triage_cooldown_reduction_per_level.is_finite(), "level_growth.pistol_triage_cooldown_reduction_per_level هیرو '{}' نامعتبر است", hero.id);
             if hero.weapon.weapon_kind == WeaponKind::DualImpactDart {
                 assert!(hero.weapon.damage > 0.0 && hero.weapon.ally_heal_amount > 0.0, "سلاح DualImpactDart هیرو '{}' باید damage و ally_heal_amount بزرگ‌تر از صفر داشته باشد", hero.id);
             }
@@ -2505,6 +2584,42 @@ pub struct HeroWeaponDef {
     pub on_hit_slow_max_total_ratio: f32,
     pub on_hit_slow_max_stacks: u32,
     pub on_hit_slow_duration_secs: f32,
+    pub on_hit_static_bonus_dps_pct_per_stack: f32,
+    pub on_hit_static_bonus_dps_pct_max_total: f32,
+    pub on_hit_static_chain_ratio_per_stack: f32,
+    pub on_hit_static_chain_ratio_max_total: f32,
+    pub on_hit_static_chain_radius: f32,
+    pub on_hit_static_chain_max_targets: u32,
+    pub on_hit_static_max_stacks: u32,
+    pub on_hit_static_duration_secs: f32,
+    pub on_hit_cauterize_per_stack: f32,
+    pub on_hit_cauterize_max_total_ratio: f32,
+    pub on_hit_cauterize_max_stacks: u32,
+    pub on_hit_cauterize_duration_secs: f32,
+    pub on_hit_burning_fuel_siphon: f32,
+    pub on_hit_burning_fuel_siphon_max: f32,
+    pub on_hit_momentum_move_speed_pct_per_stack: f32,
+    pub on_hit_momentum_move_speed_pct_max_total: f32,
+    pub on_hit_momentum_primary_dmg_pct_per_stack: f32,
+    pub on_hit_momentum_primary_dmg_pct_max_total: f32,
+    pub on_hit_momentum_max_stacks: u32,
+    pub on_hit_momentum_duration_secs: f32,
+    pub on_hit_magnetic_bounce_dmg_pct_per_stack: f32,
+    pub on_hit_magnetic_bounce_dmg_pct_max_total: f32,
+    pub on_hit_magnetic_seek_radius: f32,
+    pub on_hit_magnetic_max_stacks: u32,
+    pub on_hit_magnetic_duration_secs: f32,
+    pub on_hit_tremor_dmg_reduction_per_stack: f32,
+    pub on_hit_tremor_dmg_reduction_max_total: f32,
+    pub on_hit_tremor_max_stacks: u32,
+    pub on_hit_tremor_duration_secs: f32,
+    pub on_hit_triage_heal: f32,
+    pub on_hit_triage_heal_max: f32,
+    pub on_hit_triage_stamina_restore: f32,
+    pub on_hit_triage_stamina_restore_max: f32,
+    pub on_hit_triage_cooldown_secs: f32,
+    pub on_hit_triage_cooldown_min_secs: f32,
+    pub on_hit_triage_enemy_cd_refund_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2702,6 +2817,22 @@ pub struct HeroLevelGrowth {
     pub pistol_blast_mark_duration_per_level: f32,
     pub pistol_slow_per_level: f32,
     pub pistol_slow_duration_per_level: f32,
+    pub pistol_static_bonus_dps_pct_per_level: f32,
+    pub pistol_static_chain_ratio_per_level: f32,
+    pub pistol_static_duration_per_level: f32,
+    pub pistol_cauterize_per_level: f32,
+    pub pistol_cauterize_duration_per_level: f32,
+    pub pistol_burning_fuel_siphon_per_level: f32,
+    pub pistol_momentum_move_speed_pct_per_level: f32,
+    pub pistol_momentum_primary_dmg_pct_per_level: f32,
+    pub pistol_momentum_duration_per_level: f32,
+    pub pistol_magnetic_bounce_dmg_pct_per_level: f32,
+    pub pistol_magnetic_duration_per_level: f32,
+    pub pistol_tremor_dmg_reduction_per_level: f32,
+    pub pistol_tremor_duration_per_level: f32,
+    pub pistol_triage_heal_per_level: f32,
+    pub pistol_triage_stamina_per_level: f32,
+    pub pistol_triage_cooldown_reduction_per_level: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6868,6 +6999,39 @@ pub struct PhysicsBullet {
     pub on_hit_slow_max_total_ratio: f32,
     pub on_hit_slow_max_stacks: u32,
     pub on_hit_slow_duration_secs: f32,
+    pub on_hit_static_bonus_dps_pct_per_stack: f32,
+    pub on_hit_static_bonus_dps_pct_max_total: f32,
+    pub on_hit_static_chain_ratio_per_stack: f32,
+    pub on_hit_static_chain_ratio_max_total: f32,
+    pub on_hit_static_chain_radius: f32,
+    pub on_hit_static_chain_max_targets: u32,
+    pub on_hit_static_max_stacks: u32,
+    pub on_hit_static_duration_secs: f32,
+    pub on_hit_cauterize_per_stack: f32,
+    pub on_hit_cauterize_max_total_ratio: f32,
+    pub on_hit_cauterize_max_stacks: u32,
+    pub on_hit_cauterize_duration_secs: f32,
+    pub on_hit_burning_fuel_siphon: f32,
+    pub on_hit_momentum_move_speed_pct_per_stack: f32,
+    pub on_hit_momentum_move_speed_pct_max_total: f32,
+    pub on_hit_momentum_primary_dmg_pct_per_stack: f32,
+    pub on_hit_momentum_primary_dmg_pct_max_total: f32,
+    pub on_hit_momentum_max_stacks: u32,
+    pub on_hit_momentum_duration_secs: f32,
+    pub on_hit_magnetic_bounce_dmg_pct_per_stack: f32,
+    pub on_hit_magnetic_bounce_dmg_pct_max_total: f32,
+    pub on_hit_magnetic_seek_radius: f32,
+    pub on_hit_magnetic_max_stacks: u32,
+    pub on_hit_magnetic_duration_secs: f32,
+    pub on_hit_tremor_dmg_reduction_per_stack: f32,
+    pub on_hit_tremor_dmg_reduction_max_total: f32,
+    pub on_hit_tremor_max_stacks: u32,
+    pub on_hit_tremor_duration_secs: f32,
+    pub on_hit_triage_heal: f32,
+    pub on_hit_triage_stamina_restore: f32,
+    pub on_hit_triage_cooldown_secs: f32,
+    pub on_hit_triage_enemy_cd_refund_secs: f32,
+    pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub hit_entity_keys: Vec<u64>,
 }
@@ -8756,6 +8920,47 @@ pub struct PlayerSlotState {
     pub pistol_slow_max_total_ratio: f32,
     pub pistol_slow_remaining: f32,
     pub pistol_slow_total: f32,
+    pub static_conduit_stacks: u32,
+    pub static_conduit_max_stacks: u32,
+    pub static_conduit_bonus_dps_pct_per_stack: f32,
+    pub static_conduit_bonus_dps_pct_max_total: f32,
+    pub static_conduit_chain_ratio_per_stack: f32,
+    pub static_conduit_chain_ratio_max_total: f32,
+    pub static_conduit_chain_radius: f32,
+    pub static_conduit_chain_max_targets: u32,
+    pub static_conduit_remaining: f32,
+    pub static_conduit_total: f32,
+    pub static_conduit_owner_slot: Option<usize>,
+    pub cauterize_stacks: u32,
+    pub cauterize_max_stacks: u32,
+    pub cauterize_per_stack: f32,
+    pub cauterize_max_total_ratio: f32,
+    pub cauterize_remaining: f32,
+    pub cauterize_total: f32,
+    pub momentum_buff_stacks: u32,
+    pub momentum_buff_max_stacks: u32,
+    pub momentum_buff_move_speed_pct_per_stack: f32,
+    pub momentum_buff_move_speed_pct_max_total: f32,
+    pub momentum_buff_primary_dmg_pct_per_stack: f32,
+    pub momentum_buff_primary_dmg_pct_max_total: f32,
+    pub momentum_buff_remaining: f32,
+    pub momentum_buff_total: f32,
+    pub magnetic_lock_stacks: u32,
+    pub magnetic_lock_max_stacks: u32,
+    pub magnetic_lock_bounce_dmg_pct_per_stack: f32,
+    pub magnetic_lock_bounce_dmg_pct_max_total: f32,
+    pub magnetic_lock_seek_radius: f32,
+    pub magnetic_lock_remaining: f32,
+    pub magnetic_lock_total: f32,
+    pub magnetic_lock_owner_slot: Option<usize>,
+    pub tremor_stacks: u32,
+    pub tremor_max_stacks: u32,
+    pub tremor_dmg_reduction_per_stack: f32,
+    pub tremor_dmg_reduction_max_total: f32,
+    pub tremor_remaining: f32,
+    pub tremor_total: f32,
+    pub triage_cleanse_cooldown_remaining: f32,
+    pub triage_cleanse_cooldown_total: f32,
     pub grenade_slow_remaining: f32,
     pub grenade_slow_total: f32,
     pub grenade_slow_ratio: f32,
@@ -8947,6 +9152,47 @@ pub struct AuthoritativeWorldState {
     pub pistol_slow_max_total_ratio: f32,
     pub pistol_slow_remaining: f32,
     pub pistol_slow_total: f32,
+    pub static_conduit_stacks: u32,
+    pub static_conduit_max_stacks: u32,
+    pub static_conduit_bonus_dps_pct_per_stack: f32,
+    pub static_conduit_bonus_dps_pct_max_total: f32,
+    pub static_conduit_chain_ratio_per_stack: f32,
+    pub static_conduit_chain_ratio_max_total: f32,
+    pub static_conduit_chain_radius: f32,
+    pub static_conduit_chain_max_targets: u32,
+    pub static_conduit_remaining: f32,
+    pub static_conduit_total: f32,
+    pub static_conduit_owner_slot: Option<usize>,
+    pub cauterize_stacks: u32,
+    pub cauterize_max_stacks: u32,
+    pub cauterize_per_stack: f32,
+    pub cauterize_max_total_ratio: f32,
+    pub cauterize_remaining: f32,
+    pub cauterize_total: f32,
+    pub momentum_buff_stacks: u32,
+    pub momentum_buff_max_stacks: u32,
+    pub momentum_buff_move_speed_pct_per_stack: f32,
+    pub momentum_buff_move_speed_pct_max_total: f32,
+    pub momentum_buff_primary_dmg_pct_per_stack: f32,
+    pub momentum_buff_primary_dmg_pct_max_total: f32,
+    pub momentum_buff_remaining: f32,
+    pub momentum_buff_total: f32,
+    pub magnetic_lock_stacks: u32,
+    pub magnetic_lock_max_stacks: u32,
+    pub magnetic_lock_bounce_dmg_pct_per_stack: f32,
+    pub magnetic_lock_bounce_dmg_pct_max_total: f32,
+    pub magnetic_lock_seek_radius: f32,
+    pub magnetic_lock_remaining: f32,
+    pub magnetic_lock_total: f32,
+    pub magnetic_lock_owner_slot: Option<usize>,
+    pub tremor_stacks: u32,
+    pub tremor_max_stacks: u32,
+    pub tremor_dmg_reduction_per_stack: f32,
+    pub tremor_dmg_reduction_max_total: f32,
+    pub tremor_remaining: f32,
+    pub tremor_total: f32,
+    pub triage_cleanse_cooldown_remaining: f32,
+    pub triage_cleanse_cooldown_total: f32,
     pub grenade_slow_remaining: f32,
     pub grenade_slow_total: f32,
     pub grenade_slow_ratio: f32,
@@ -9114,6 +9360,131 @@ pub struct ActiveToxicPool {
 }
 
 impl PlayerSlotState {
+    pub fn has_any_cleanseable_debuff(&self) -> bool {
+        self.cryo_debuff_remaining > 0.0
+            || self.flame_armor_debuff_remaining > 0.0
+            || self.electric_fire_rate_slow_remaining > 0.0
+            || self.sonic_debuff_remaining > 0.0
+            || self.grenade_slow_remaining > 0.0
+            || self.stamina_drain_debuff_remaining > 0.0
+            || self.disarm_remaining > 0.0
+            || self.bio_nano_anti_heal_active
+            || self.vision_steal_debuff_remaining > 0.0
+            || self.blast_mark_remaining > 0.0
+            || self.pistol_slow_remaining > 0.0
+            || self.static_conduit_remaining > 0.0
+            || self.cauterize_remaining > 0.0
+            || self.magnetic_lock_remaining > 0.0
+            || self.tremor_remaining > 0.0
+    }
+
+    pub fn cleanse_all_combat_debuffs(&mut self) -> u32 {
+        let mut count = 0u32;
+        if self.cryo_debuff_remaining > 0.0 { count += 1; }
+        self.cryo_debuff_remaining = 0.0;
+        self.cryo_slow_ratio = 0.0;
+        self.cryo_heal_reduction_ratio = 0.0;
+        if self.flame_armor_debuff_remaining > 0.0 { count += 1; }
+        self.flame_armor_debuff_remaining = 0.0;
+        self.flame_armor_debuff_amount = 0.0;
+        if self.electric_fire_rate_slow_remaining > 0.0 { count += 1; }
+        self.electric_fire_rate_slow_remaining = 0.0;
+        self.electric_fire_rate_slow_ratio = 0.0;
+        if self.sonic_debuff_remaining > 0.0 { count += 1; }
+        self.sonic_debuff_remaining = 0.0;
+        self.sonic_debuff_total = 0.0;
+        self.sonic_vision_reduction_ratio = 0.0;
+        if self.grenade_slow_remaining > 0.0 { count += 1; }
+        self.grenade_slow_remaining = 0.0;
+        self.grenade_slow_total = 0.0;
+        self.grenade_slow_ratio = 0.0;
+        if self.stamina_drain_debuff_remaining > 0.0 { count += 1; }
+        self.stamina_drain_debuff_remaining = 0.0;
+        self.stamina_drain_debuff_total = 0.0;
+        self.stamina_drain_regen_penalty = 0.0;
+        if self.disarm_remaining > 0.0 { count += 1; }
+        self.disarm_remaining = 0.0;
+        self.disarm_total = 0.0;
+        if self.bio_nano_anti_heal_active { count += 1; }
+        self.bio_nano_anti_heal_active = false;
+        self.bio_nano_anti_heal_ratio = 0.0;
+        if self.vision_steal_debuff_remaining > 0.0 { count += 1; }
+        self.vision_steal_debuff_stacks = 0;
+        self.vision_steal_debuff_max_stacks = 0;
+        self.vision_steal_debuff_per_stack = 0.0;
+        self.vision_steal_debuff_remaining = 0.0;
+        self.vision_steal_debuff_total = 0.0;
+        if self.blast_mark_remaining > 0.0 { count += 1; }
+        self.blast_mark_stacks = 0;
+        self.blast_mark_max_stacks = 0;
+        self.blast_mark_damage_per_stack = 0.0;
+        self.blast_mark_detonate_radius = 0.0;
+        self.blast_mark_remaining = 0.0;
+        self.blast_mark_total = 0.0;
+        self.blast_mark_owner_slot = None;
+        if self.pistol_slow_remaining > 0.0 { count += 1; }
+        self.pistol_slow_stacks = 0;
+        self.pistol_slow_max_stacks = 0;
+        self.pistol_slow_per_stack = 0.0;
+        self.pistol_slow_max_total_ratio = 0.0;
+        self.pistol_slow_remaining = 0.0;
+        self.pistol_slow_total = 0.0;
+        if self.static_conduit_remaining > 0.0 { count += 1; }
+        self.static_conduit_stacks = 0;
+        self.static_conduit_max_stacks = 0;
+        self.static_conduit_bonus_dps_pct_per_stack = 0.0;
+        self.static_conduit_bonus_dps_pct_max_total = 0.0;
+        self.static_conduit_chain_ratio_per_stack = 0.0;
+        self.static_conduit_chain_ratio_max_total = 0.0;
+        self.static_conduit_chain_radius = 0.0;
+        self.static_conduit_chain_max_targets = 0;
+        self.static_conduit_remaining = 0.0;
+        self.static_conduit_total = 0.0;
+        self.static_conduit_owner_slot = None;
+        if self.cauterize_remaining > 0.0 { count += 1; }
+        self.cauterize_stacks = 0;
+        self.cauterize_max_stacks = 0;
+        self.cauterize_per_stack = 0.0;
+        self.cauterize_max_total_ratio = 0.0;
+        self.cauterize_remaining = 0.0;
+        self.cauterize_total = 0.0;
+        if self.magnetic_lock_remaining > 0.0 { count += 1; }
+        self.magnetic_lock_stacks = 0;
+        self.magnetic_lock_max_stacks = 0;
+        self.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+        self.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+        self.magnetic_lock_seek_radius = 0.0;
+        self.magnetic_lock_remaining = 0.0;
+        self.magnetic_lock_total = 0.0;
+        self.magnetic_lock_owner_slot = None;
+        if self.tremor_remaining > 0.0 { count += 1; }
+        self.tremor_stacks = 0;
+        self.tremor_max_stacks = 0;
+        self.tremor_dmg_reduction_per_stack = 0.0;
+        self.tremor_dmg_reduction_max_total = 0.0;
+        self.tremor_remaining = 0.0;
+        self.tremor_total = 0.0;
+        count
+    }
+
+    pub fn tremor_outgoing_dmg_multiplier(&self, min_mult: f32) -> f32 {
+        if self.tremor_remaining > 0.0 && self.tremor_stacks > 0 && self.bullet_immunity_remaining <= 0.0 {
+            let red = (self.tremor_stacks as f32 * self.tremor_dmg_reduction_per_stack)
+                .min(self.tremor_dmg_reduction_max_total);
+            (1.0 - red).clamp(min_mult, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    pub fn cauterize_anti_heal_ratio(&self) -> f32 {
+        if self.cauterize_remaining > 0.0 && self.cauterize_stacks > 0 && self.bullet_immunity_remaining <= 0.0 {
+            (self.cauterize_stacks as f32 * self.cauterize_per_stack).min(self.cauterize_max_total_ratio)
+        } else {
+            0.0
+        }
+    }
+
     pub fn vision_steal_flat_delta(&self) -> f32 {
         let gain = if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
             self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack
@@ -9250,6 +9621,47 @@ impl AuthoritativeWorldState {
             pistol_slow_max_total_ratio: 0.0,
             pistol_slow_remaining: 0.0,
             pistol_slow_total: 0.0,
+            static_conduit_stacks: 0,
+            static_conduit_max_stacks: 0,
+            static_conduit_bonus_dps_pct_per_stack: 0.0,
+            static_conduit_bonus_dps_pct_max_total: 0.0,
+            static_conduit_chain_ratio_per_stack: 0.0,
+            static_conduit_chain_ratio_max_total: 0.0,
+            static_conduit_chain_radius: 0.0,
+            static_conduit_chain_max_targets: 0,
+            static_conduit_remaining: 0.0,
+            static_conduit_total: 0.0,
+            static_conduit_owner_slot: None,
+            cauterize_stacks: 0,
+            cauterize_max_stacks: 0,
+            cauterize_per_stack: 0.0,
+            cauterize_max_total_ratio: 0.0,
+            cauterize_remaining: 0.0,
+            cauterize_total: 0.0,
+            momentum_buff_stacks: 0,
+            momentum_buff_max_stacks: 0,
+            momentum_buff_move_speed_pct_per_stack: 0.0,
+            momentum_buff_move_speed_pct_max_total: 0.0,
+            momentum_buff_primary_dmg_pct_per_stack: 0.0,
+            momentum_buff_primary_dmg_pct_max_total: 0.0,
+            momentum_buff_remaining: 0.0,
+            momentum_buff_total: 0.0,
+            magnetic_lock_stacks: 0,
+            magnetic_lock_max_stacks: 0,
+            magnetic_lock_bounce_dmg_pct_per_stack: 0.0,
+            magnetic_lock_bounce_dmg_pct_max_total: 0.0,
+            magnetic_lock_seek_radius: 0.0,
+            magnetic_lock_remaining: 0.0,
+            magnetic_lock_total: 0.0,
+            magnetic_lock_owner_slot: None,
+            tremor_stacks: 0,
+            tremor_max_stacks: 0,
+            tremor_dmg_reduction_per_stack: 0.0,
+            tremor_dmg_reduction_max_total: 0.0,
+            tremor_remaining: 0.0,
+            tremor_total: 0.0,
+            triage_cleanse_cooldown_remaining: 0.0,
+            triage_cleanse_cooldown_total: 0.0,
             grenade_slow_remaining: 0.0,
             grenade_slow_total: 0.0,
             grenade_slow_ratio: 0.0,
@@ -9476,6 +9888,32 @@ impl AuthoritativeWorldState {
         }
     }
 
+    pub fn momentum_move_speed_bonus(&self) -> f32 {
+        if self.momentum_buff_remaining > 0.0 && self.momentum_buff_stacks > 0 {
+            (self.momentum_buff_stacks as f32 * self.momentum_buff_move_speed_pct_per_stack)
+                .min(self.momentum_buff_move_speed_pct_max_total)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn momentum_primary_dmg_bonus(&self) -> f32 {
+        if self.momentum_buff_remaining > 0.0 && self.momentum_buff_stacks > 0 {
+            (self.momentum_buff_stacks as f32 * self.momentum_buff_primary_dmg_pct_per_stack)
+                .min(self.momentum_buff_primary_dmg_pct_max_total)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn cauterize_anti_heal_ratio(&self) -> f32 {
+        if self.cauterize_remaining > 0.0 && self.cauterize_stacks > 0 && self.bullet_immunity_remaining <= 0.0 {
+            (self.cauterize_stacks as f32 * self.cauterize_per_stack).min(self.cauterize_max_total_ratio)
+        } else {
+            0.0
+        }
+    }
+
     pub fn vision_steal_flat_delta(&self) -> f32 {
         let gain = if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
             self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack
@@ -9488,6 +9926,78 @@ impl AuthoritativeWorldState {
             0.0
         };
         gain - loss
+    }
+
+    pub fn cleanse_all_combat_debuffs(&mut self) {
+        self.cryo_debuff_remaining = 0.0;
+        self.cryo_slow_ratio = 0.0;
+        self.cryo_heal_reduction_ratio = 0.0;
+        self.flame_armor_debuff_remaining = 0.0;
+        self.flame_armor_debuff_amount = 0.0;
+        self.electric_fire_rate_slow_remaining = 0.0;
+        self.electric_fire_rate_slow_ratio = 0.0;
+        self.sonic_debuff_remaining = 0.0;
+        self.sonic_debuff_total = 0.0;
+        self.sonic_vision_reduction_ratio = 0.0;
+        self.grenade_slow_remaining = 0.0;
+        self.grenade_slow_total = 0.0;
+        self.grenade_slow_ratio = 0.0;
+        self.stamina_drain_debuff_remaining = 0.0;
+        self.stamina_drain_debuff_total = 0.0;
+        self.stamina_drain_regen_penalty = 0.0;
+        self.disarm_remaining = 0.0;
+        self.disarm_total = 0.0;
+        self.bio_nano_anti_heal_active = false;
+        self.bio_nano_anti_heal_ratio = 0.0;
+        self.vision_steal_debuff_stacks = 0;
+        self.vision_steal_debuff_max_stacks = 0;
+        self.vision_steal_debuff_per_stack = 0.0;
+        self.vision_steal_debuff_remaining = 0.0;
+        self.vision_steal_debuff_total = 0.0;
+        self.blast_mark_stacks = 0;
+        self.blast_mark_max_stacks = 0;
+        self.blast_mark_damage_per_stack = 0.0;
+        self.blast_mark_detonate_radius = 0.0;
+        self.blast_mark_remaining = 0.0;
+        self.blast_mark_total = 0.0;
+        self.blast_mark_owner_slot = None;
+        self.pistol_slow_stacks = 0;
+        self.pistol_slow_max_stacks = 0;
+        self.pistol_slow_per_stack = 0.0;
+        self.pistol_slow_max_total_ratio = 0.0;
+        self.pistol_slow_remaining = 0.0;
+        self.pistol_slow_total = 0.0;
+        self.static_conduit_stacks = 0;
+        self.static_conduit_max_stacks = 0;
+        self.static_conduit_bonus_dps_pct_per_stack = 0.0;
+        self.static_conduit_bonus_dps_pct_max_total = 0.0;
+        self.static_conduit_chain_ratio_per_stack = 0.0;
+        self.static_conduit_chain_ratio_max_total = 0.0;
+        self.static_conduit_chain_radius = 0.0;
+        self.static_conduit_chain_max_targets = 0;
+        self.static_conduit_remaining = 0.0;
+        self.static_conduit_total = 0.0;
+        self.static_conduit_owner_slot = None;
+        self.cauterize_stacks = 0;
+        self.cauterize_max_stacks = 0;
+        self.cauterize_per_stack = 0.0;
+        self.cauterize_max_total_ratio = 0.0;
+        self.cauterize_remaining = 0.0;
+        self.cauterize_total = 0.0;
+        self.magnetic_lock_stacks = 0;
+        self.magnetic_lock_max_stacks = 0;
+        self.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+        self.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+        self.magnetic_lock_seek_radius = 0.0;
+        self.magnetic_lock_remaining = 0.0;
+        self.magnetic_lock_total = 0.0;
+        self.magnetic_lock_owner_slot = None;
+        self.tremor_stacks = 0;
+        self.tremor_max_stacks = 0;
+        self.tremor_dmg_reduction_per_stack = 0.0;
+        self.tremor_dmg_reduction_max_total = 0.0;
+        self.tremor_remaining = 0.0;
+        self.tremor_total = 0.0;
     }
 
     pub fn swap_slot_in(&mut self, idx: usize) {
@@ -9572,6 +10082,47 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.pistol_slow_max_total_ratio, &mut p.pistol_slow_max_total_ratio);
         std::mem::swap(&mut self.pistol_slow_remaining, &mut p.pistol_slow_remaining);
         std::mem::swap(&mut self.pistol_slow_total, &mut p.pistol_slow_total);
+        std::mem::swap(&mut self.static_conduit_stacks, &mut p.static_conduit_stacks);
+        std::mem::swap(&mut self.static_conduit_max_stacks, &mut p.static_conduit_max_stacks);
+        std::mem::swap(&mut self.static_conduit_bonus_dps_pct_per_stack, &mut p.static_conduit_bonus_dps_pct_per_stack);
+        std::mem::swap(&mut self.static_conduit_bonus_dps_pct_max_total, &mut p.static_conduit_bonus_dps_pct_max_total);
+        std::mem::swap(&mut self.static_conduit_chain_ratio_per_stack, &mut p.static_conduit_chain_ratio_per_stack);
+        std::mem::swap(&mut self.static_conduit_chain_ratio_max_total, &mut p.static_conduit_chain_ratio_max_total);
+        std::mem::swap(&mut self.static_conduit_chain_radius, &mut p.static_conduit_chain_radius);
+        std::mem::swap(&mut self.static_conduit_chain_max_targets, &mut p.static_conduit_chain_max_targets);
+        std::mem::swap(&mut self.static_conduit_remaining, &mut p.static_conduit_remaining);
+        std::mem::swap(&mut self.static_conduit_total, &mut p.static_conduit_total);
+        std::mem::swap(&mut self.static_conduit_owner_slot, &mut p.static_conduit_owner_slot);
+        std::mem::swap(&mut self.cauterize_stacks, &mut p.cauterize_stacks);
+        std::mem::swap(&mut self.cauterize_max_stacks, &mut p.cauterize_max_stacks);
+        std::mem::swap(&mut self.cauterize_per_stack, &mut p.cauterize_per_stack);
+        std::mem::swap(&mut self.cauterize_max_total_ratio, &mut p.cauterize_max_total_ratio);
+        std::mem::swap(&mut self.cauterize_remaining, &mut p.cauterize_remaining);
+        std::mem::swap(&mut self.cauterize_total, &mut p.cauterize_total);
+        std::mem::swap(&mut self.momentum_buff_stacks, &mut p.momentum_buff_stacks);
+        std::mem::swap(&mut self.momentum_buff_max_stacks, &mut p.momentum_buff_max_stacks);
+        std::mem::swap(&mut self.momentum_buff_move_speed_pct_per_stack, &mut p.momentum_buff_move_speed_pct_per_stack);
+        std::mem::swap(&mut self.momentum_buff_move_speed_pct_max_total, &mut p.momentum_buff_move_speed_pct_max_total);
+        std::mem::swap(&mut self.momentum_buff_primary_dmg_pct_per_stack, &mut p.momentum_buff_primary_dmg_pct_per_stack);
+        std::mem::swap(&mut self.momentum_buff_primary_dmg_pct_max_total, &mut p.momentum_buff_primary_dmg_pct_max_total);
+        std::mem::swap(&mut self.momentum_buff_remaining, &mut p.momentum_buff_remaining);
+        std::mem::swap(&mut self.momentum_buff_total, &mut p.momentum_buff_total);
+        std::mem::swap(&mut self.magnetic_lock_stacks, &mut p.magnetic_lock_stacks);
+        std::mem::swap(&mut self.magnetic_lock_max_stacks, &mut p.magnetic_lock_max_stacks);
+        std::mem::swap(&mut self.magnetic_lock_bounce_dmg_pct_per_stack, &mut p.magnetic_lock_bounce_dmg_pct_per_stack);
+        std::mem::swap(&mut self.magnetic_lock_bounce_dmg_pct_max_total, &mut p.magnetic_lock_bounce_dmg_pct_max_total);
+        std::mem::swap(&mut self.magnetic_lock_seek_radius, &mut p.magnetic_lock_seek_radius);
+        std::mem::swap(&mut self.magnetic_lock_remaining, &mut p.magnetic_lock_remaining);
+        std::mem::swap(&mut self.magnetic_lock_total, &mut p.magnetic_lock_total);
+        std::mem::swap(&mut self.magnetic_lock_owner_slot, &mut p.magnetic_lock_owner_slot);
+        std::mem::swap(&mut self.tremor_stacks, &mut p.tremor_stacks);
+        std::mem::swap(&mut self.tremor_max_stacks, &mut p.tremor_max_stacks);
+        std::mem::swap(&mut self.tremor_dmg_reduction_per_stack, &mut p.tremor_dmg_reduction_per_stack);
+        std::mem::swap(&mut self.tremor_dmg_reduction_max_total, &mut p.tremor_dmg_reduction_max_total);
+        std::mem::swap(&mut self.tremor_remaining, &mut p.tremor_remaining);
+        std::mem::swap(&mut self.tremor_total, &mut p.tremor_total);
+        std::mem::swap(&mut self.triage_cleanse_cooldown_remaining, &mut p.triage_cleanse_cooldown_remaining);
+        std::mem::swap(&mut self.triage_cleanse_cooldown_total, &mut p.triage_cleanse_cooldown_total);
         std::mem::swap(&mut self.grenade_slow_remaining, &mut p.grenade_slow_remaining);
         std::mem::swap(&mut self.grenade_slow_total, &mut p.grenade_slow_total);
         std::mem::swap(&mut self.grenade_slow_ratio, &mut p.grenade_slow_ratio);
@@ -10108,6 +10659,47 @@ impl AuthoritativeWorldState {
                 pistol_slow_max_total_ratio: 0.0,
                 pistol_slow_remaining: 0.0,
                 pistol_slow_total: 0.0,
+                static_conduit_stacks: 0,
+                static_conduit_max_stacks: 0,
+                static_conduit_bonus_dps_pct_per_stack: 0.0,
+                static_conduit_bonus_dps_pct_max_total: 0.0,
+                static_conduit_chain_ratio_per_stack: 0.0,
+                static_conduit_chain_ratio_max_total: 0.0,
+                static_conduit_chain_radius: 0.0,
+                static_conduit_chain_max_targets: 0,
+                static_conduit_remaining: 0.0,
+                static_conduit_total: 0.0,
+                static_conduit_owner_slot: None,
+                cauterize_stacks: 0,
+                cauterize_max_stacks: 0,
+                cauterize_per_stack: 0.0,
+                cauterize_max_total_ratio: 0.0,
+                cauterize_remaining: 0.0,
+                cauterize_total: 0.0,
+                momentum_buff_stacks: 0,
+                momentum_buff_max_stacks: 0,
+                momentum_buff_move_speed_pct_per_stack: 0.0,
+                momentum_buff_move_speed_pct_max_total: 0.0,
+                momentum_buff_primary_dmg_pct_per_stack: 0.0,
+                momentum_buff_primary_dmg_pct_max_total: 0.0,
+                momentum_buff_remaining: 0.0,
+                momentum_buff_total: 0.0,
+                magnetic_lock_stacks: 0,
+                magnetic_lock_max_stacks: 0,
+                magnetic_lock_bounce_dmg_pct_per_stack: 0.0,
+                magnetic_lock_bounce_dmg_pct_max_total: 0.0,
+                magnetic_lock_seek_radius: 0.0,
+                magnetic_lock_remaining: 0.0,
+                magnetic_lock_total: 0.0,
+                magnetic_lock_owner_slot: None,
+                tremor_stacks: 0,
+                tremor_max_stacks: 0,
+                tremor_dmg_reduction_per_stack: 0.0,
+                tremor_dmg_reduction_max_total: 0.0,
+                tremor_remaining: 0.0,
+                tremor_total: 0.0,
+                triage_cleanse_cooldown_remaining: 0.0,
+                triage_cleanse_cooldown_total: 0.0,
                 grenade_slow_remaining: 0.0,
                 grenade_slow_total: 0.0,
                 grenade_slow_ratio: 0.0,
@@ -10347,6 +10939,47 @@ impl AuthoritativeWorldState {
                 pistol_slow_max_total_ratio: 0.0,
                 pistol_slow_remaining: 0.0,
                 pistol_slow_total: 0.0,
+                static_conduit_stacks: 0,
+                static_conduit_max_stacks: 0,
+                static_conduit_bonus_dps_pct_per_stack: 0.0,
+                static_conduit_bonus_dps_pct_max_total: 0.0,
+                static_conduit_chain_ratio_per_stack: 0.0,
+                static_conduit_chain_ratio_max_total: 0.0,
+                static_conduit_chain_radius: 0.0,
+                static_conduit_chain_max_targets: 0,
+                static_conduit_remaining: 0.0,
+                static_conduit_total: 0.0,
+                static_conduit_owner_slot: None,
+                cauterize_stacks: 0,
+                cauterize_max_stacks: 0,
+                cauterize_per_stack: 0.0,
+                cauterize_max_total_ratio: 0.0,
+                cauterize_remaining: 0.0,
+                cauterize_total: 0.0,
+                momentum_buff_stacks: 0,
+                momentum_buff_max_stacks: 0,
+                momentum_buff_move_speed_pct_per_stack: 0.0,
+                momentum_buff_move_speed_pct_max_total: 0.0,
+                momentum_buff_primary_dmg_pct_per_stack: 0.0,
+                momentum_buff_primary_dmg_pct_max_total: 0.0,
+                momentum_buff_remaining: 0.0,
+                momentum_buff_total: 0.0,
+                magnetic_lock_stacks: 0,
+                magnetic_lock_max_stacks: 0,
+                magnetic_lock_bounce_dmg_pct_per_stack: 0.0,
+                magnetic_lock_bounce_dmg_pct_max_total: 0.0,
+                magnetic_lock_seek_radius: 0.0,
+                magnetic_lock_remaining: 0.0,
+                magnetic_lock_total: 0.0,
+                magnetic_lock_owner_slot: None,
+                tremor_stacks: 0,
+                tremor_max_stacks: 0,
+                tremor_dmg_reduction_per_stack: 0.0,
+                tremor_dmg_reduction_max_total: 0.0,
+                tremor_remaining: 0.0,
+                tremor_total: 0.0,
+                triage_cleanse_cooldown_remaining: 0.0,
+                triage_cleanse_cooldown_total: 0.0,
                 grenade_slow_remaining: 0.0,
                 grenade_slow_total: 0.0,
                 grenade_slow_ratio: 0.0,
@@ -11484,6 +12117,47 @@ impl AuthoritativeWorldState {
         self.pistol_slow_max_total_ratio = 0.0;
         self.pistol_slow_remaining = 0.0;
         self.pistol_slow_total = 0.0;
+        self.static_conduit_stacks = 0;
+        self.static_conduit_max_stacks = 0;
+        self.static_conduit_bonus_dps_pct_per_stack = 0.0;
+        self.static_conduit_bonus_dps_pct_max_total = 0.0;
+        self.static_conduit_chain_ratio_per_stack = 0.0;
+        self.static_conduit_chain_ratio_max_total = 0.0;
+        self.static_conduit_chain_radius = 0.0;
+        self.static_conduit_chain_max_targets = 0;
+        self.static_conduit_remaining = 0.0;
+        self.static_conduit_total = 0.0;
+        self.static_conduit_owner_slot = None;
+        self.cauterize_stacks = 0;
+        self.cauterize_max_stacks = 0;
+        self.cauterize_per_stack = 0.0;
+        self.cauterize_max_total_ratio = 0.0;
+        self.cauterize_remaining = 0.0;
+        self.cauterize_total = 0.0;
+        self.momentum_buff_stacks = 0;
+        self.momentum_buff_max_stacks = 0;
+        self.momentum_buff_move_speed_pct_per_stack = 0.0;
+        self.momentum_buff_move_speed_pct_max_total = 0.0;
+        self.momentum_buff_primary_dmg_pct_per_stack = 0.0;
+        self.momentum_buff_primary_dmg_pct_max_total = 0.0;
+        self.momentum_buff_remaining = 0.0;
+        self.momentum_buff_total = 0.0;
+        self.magnetic_lock_stacks = 0;
+        self.magnetic_lock_max_stacks = 0;
+        self.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+        self.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+        self.magnetic_lock_seek_radius = 0.0;
+        self.magnetic_lock_remaining = 0.0;
+        self.magnetic_lock_total = 0.0;
+        self.magnetic_lock_owner_slot = None;
+        self.tremor_stacks = 0;
+        self.tremor_max_stacks = 0;
+        self.tremor_dmg_reduction_per_stack = 0.0;
+        self.tremor_dmg_reduction_max_total = 0.0;
+        self.tremor_remaining = 0.0;
+        self.tremor_total = 0.0;
+        self.triage_cleanse_cooldown_remaining = 0.0;
+        self.triage_cleanse_cooldown_total = 0.0;
         self.grenade_slow_remaining = 0.0;
         self.grenade_slow_total = 0.0;
         self.grenade_slow_ratio = 0.0;
@@ -11591,7 +12265,7 @@ impl AuthoritativeWorldState {
                         self.bio_nano_anti_heal_ratio
                     } else {
                         0.0
-                    })
+                    } + self.cauterize_anti_heal_ratio())
                     .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                     (self.hero_hp_regen_per_sec + fountain_bonus) * (1.0 - total_anti_heal).clamp(0.0, 1.0)
                 },
@@ -11952,6 +12626,122 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.pistol_slow_remaining.max(0.0),
                             total_secs: self.pistol_slow_total.max(0.1),
                             color_rgb: items_cfg.stat_limits.pistol_slow_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.static_conduit_remaining > 0.0 && self.static_conduit_stacks > 0 {
+                        let bonus_pct = (self.static_conduit_stacks as f32 * self.static_conduit_bonus_dps_pct_per_stack)
+                            .min(self.static_conduit_bonus_dps_pct_max_total) * 100.0;
+                        let chain_pct = (self.static_conduit_stacks as f32 * self.static_conduit_chain_ratio_per_stack)
+                            .min(self.static_conduit_chain_ratio_max_total) * 100.0;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_static_conduit_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("STATIC CONDUIT (x{})", self.static_conduit_stacks),
+                            short_tag: format!("ST{}", self.static_conduit_stacks),
+                            details: vec![
+                                format!("+{:.0}% Electric Beam Dmg", bonus_pct),
+                                format!("Chain Arc: {:.0}% DPS ({:.1}m)", chain_pct, self.static_conduit_chain_radius),
+                                format!("Stacks: {}/{}", self.static_conduit_stacks, self.static_conduit_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.static_conduit_remaining.max(0.0),
+                            total_secs: self.static_conduit_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.static_conduit_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.cauterize_remaining > 0.0 && self.cauterize_stacks > 0 {
+                        let caut_pct = (self.cauterize_stacks as f32 * self.cauterize_per_stack)
+                            .min(self.cauterize_max_total_ratio) * 100.0;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_cauterize_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("CAUTERIZE (x{})", self.cauterize_stacks),
+                            short_tag: format!("CT{}", self.cauterize_stacks),
+                            details: vec![
+                                format!("-{:.0}% Healing & Regen", caut_pct),
+                                format!("Stacks: {}/{}", self.cauterize_stacks, self.cauterize_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.cauterize_remaining.max(0.0),
+                            total_secs: self.cauterize_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.cauterize_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.momentum_buff_remaining > 0.0 && self.momentum_buff_stacks > 0 {
+                        let spd_pct = self.momentum_move_speed_bonus() * 100.0;
+                        let dmg_pct = self.momentum_primary_dmg_bonus() * 100.0;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_razor_momentum_buff".to_string(),
+                            item_id: String::new(),
+                            label: format!("RAZOR MOMENTUM (x{})", self.momentum_buff_stacks),
+                            short_tag: format!("RM{}", self.momentum_buff_stacks),
+                            details: vec![
+                                format!("+{:.0}% Move Speed", spd_pct),
+                                format!("+{:.0}% Primary Weapon Dmg", dmg_pct),
+                                format!("Stacks: {}/{}", self.momentum_buff_stacks, self.momentum_buff_max_stacks),
+                            ],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.momentum_buff_remaining.max(0.0),
+                            total_secs: self.momentum_buff_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.momentum_buff_bar_color_rgb,
+                        });
+                    }
+                    if self.magnetic_lock_remaining > 0.0 && self.magnetic_lock_stacks > 0 {
+                        let dmg_pct = (self.magnetic_lock_stacks as f32 * self.magnetic_lock_bounce_dmg_pct_per_stack)
+                            .min(self.magnetic_lock_bounce_dmg_pct_max_total) * 100.0;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_magnetic_lock_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("MAGNETIC LOCK (x{})", self.magnetic_lock_stacks),
+                            short_tag: format!("MG{}", self.magnetic_lock_stacks),
+                            details: vec![
+                                format!("Attracts Ricochet Shots (+{:.0}% Dmg)", dmg_pct),
+                                format!("Stacks: {}/{}", self.magnetic_lock_stacks, self.magnetic_lock_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.magnetic_lock_remaining.max(0.0),
+                            total_secs: self.magnetic_lock_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.magnetic_lock_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.tremor_remaining > 0.0 && self.tremor_stacks > 0 {
+                        let red_pct = (self.tremor_stacks as f32 * self.tremor_dmg_reduction_per_stack)
+                            .min(self.tremor_dmg_reduction_max_total) * 100.0;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_tremor_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("CONCUSSIVE TREMOR (x{})", self.tremor_stacks),
+                            short_tag: format!("TR{}", self.tremor_stacks),
+                            details: vec![
+                                format!("-{:.0}% Outgoing Damage", red_pct),
+                                format!("Stacks: {}/{}", self.tremor_stacks, self.tremor_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.tremor_remaining.max(0.0),
+                            total_secs: self.tremor_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.tremor_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.triage_cleanse_cooldown_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_triage_cooldown".to_string(),
+                            item_id: String::new(),
+                            label: "TRIAGE RECHARGING".to_string(),
+                            short_tag: "TRG".to_string(),
+                            details: vec![
+                                "Hit enemy heroes to reduce cooldown".to_string(),
+                                format!("Ready in {:.1}s", self.triage_cleanse_cooldown_remaining),
+                            ],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.triage_cleanse_cooldown_remaining.max(0.0),
+                            total_secs: self.triage_cleanse_cooldown_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.triage_cleanse_bar_color_rgb,
                         });
                     }
                     if self.grenade_slow_remaining > 0.0 {
@@ -12812,6 +13602,47 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.pistol_slow_max_total_ratio = 0.0;
     world.pistol_slow_remaining = 0.0;
     world.pistol_slow_total = 0.0;
+    world.static_conduit_stacks = 0;
+    world.static_conduit_max_stacks = 0;
+    world.static_conduit_bonus_dps_pct_per_stack = 0.0;
+    world.static_conduit_bonus_dps_pct_max_total = 0.0;
+    world.static_conduit_chain_ratio_per_stack = 0.0;
+    world.static_conduit_chain_ratio_max_total = 0.0;
+    world.static_conduit_chain_radius = 0.0;
+    world.static_conduit_chain_max_targets = 0;
+    world.static_conduit_remaining = 0.0;
+    world.static_conduit_total = 0.0;
+    world.static_conduit_owner_slot = None;
+    world.cauterize_stacks = 0;
+    world.cauterize_max_stacks = 0;
+    world.cauterize_per_stack = 0.0;
+    world.cauterize_max_total_ratio = 0.0;
+    world.cauterize_remaining = 0.0;
+    world.cauterize_total = 0.0;
+    world.momentum_buff_stacks = 0;
+    world.momentum_buff_max_stacks = 0;
+    world.momentum_buff_move_speed_pct_per_stack = 0.0;
+    world.momentum_buff_move_speed_pct_max_total = 0.0;
+    world.momentum_buff_primary_dmg_pct_per_stack = 0.0;
+    world.momentum_buff_primary_dmg_pct_max_total = 0.0;
+    world.momentum_buff_remaining = 0.0;
+    world.momentum_buff_total = 0.0;
+    world.magnetic_lock_stacks = 0;
+    world.magnetic_lock_max_stacks = 0;
+    world.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+    world.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+    world.magnetic_lock_seek_radius = 0.0;
+    world.magnetic_lock_remaining = 0.0;
+    world.magnetic_lock_total = 0.0;
+    world.magnetic_lock_owner_slot = None;
+    world.tremor_stacks = 0;
+    world.tremor_max_stacks = 0;
+    world.tremor_dmg_reduction_per_stack = 0.0;
+    world.tremor_dmg_reduction_max_total = 0.0;
+    world.tremor_remaining = 0.0;
+    world.tremor_total = 0.0;
+    world.triage_cleanse_cooldown_remaining = 0.0;
+    world.triage_cleanse_cooldown_total = 0.0;
     world.grenade_slow_remaining = 0.0;
     world.grenade_slow_total = 0.0;
     world.grenade_slow_ratio = 0.0;
@@ -13504,6 +14335,47 @@ fn shared_drive_single_player(
             world.pistol_slow_max_total_ratio = 0.0;
             world.pistol_slow_remaining = 0.0;
             world.pistol_slow_total = 0.0;
+            world.static_conduit_stacks = 0;
+            world.static_conduit_max_stacks = 0;
+            world.static_conduit_bonus_dps_pct_per_stack = 0.0;
+            world.static_conduit_bonus_dps_pct_max_total = 0.0;
+            world.static_conduit_chain_ratio_per_stack = 0.0;
+            world.static_conduit_chain_ratio_max_total = 0.0;
+            world.static_conduit_chain_radius = 0.0;
+            world.static_conduit_chain_max_targets = 0;
+            world.static_conduit_remaining = 0.0;
+            world.static_conduit_total = 0.0;
+            world.static_conduit_owner_slot = None;
+            world.cauterize_stacks = 0;
+            world.cauterize_max_stacks = 0;
+            world.cauterize_per_stack = 0.0;
+            world.cauterize_max_total_ratio = 0.0;
+            world.cauterize_remaining = 0.0;
+            world.cauterize_total = 0.0;
+            world.momentum_buff_stacks = 0;
+            world.momentum_buff_max_stacks = 0;
+            world.momentum_buff_move_speed_pct_per_stack = 0.0;
+            world.momentum_buff_move_speed_pct_max_total = 0.0;
+            world.momentum_buff_primary_dmg_pct_per_stack = 0.0;
+            world.momentum_buff_primary_dmg_pct_max_total = 0.0;
+            world.momentum_buff_remaining = 0.0;
+            world.momentum_buff_total = 0.0;
+            world.magnetic_lock_stacks = 0;
+            world.magnetic_lock_max_stacks = 0;
+            world.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+            world.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+            world.magnetic_lock_seek_radius = 0.0;
+            world.magnetic_lock_remaining = 0.0;
+            world.magnetic_lock_total = 0.0;
+            world.magnetic_lock_owner_slot = None;
+            world.tremor_stacks = 0;
+            world.tremor_max_stacks = 0;
+            world.tremor_dmg_reduction_per_stack = 0.0;
+            world.tremor_dmg_reduction_max_total = 0.0;
+            world.tremor_remaining = 0.0;
+            world.tremor_total = 0.0;
+            world.triage_cleanse_cooldown_remaining = 0.0;
+            world.triage_cleanse_cooldown_total = 0.0;
             world.grenade_slow_remaining = 0.0;
             world.grenade_slow_total = 0.0;
             world.grenade_slow_ratio = 0.0;
@@ -13561,7 +14433,7 @@ fn shared_drive_single_player(
             world.bio_nano_anti_heal_ratio
         } else {
             0.0
-        })
+        } + world.cauterize_anti_heal_ratio())
         .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
         let effective_hp_regen =
             (world.hero_hp_regen_per_sec + fountain_bonus) * (1.0 - total_anti_heal).clamp(0.0, 1.0);
@@ -14131,7 +15003,8 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
-            let hero_move_mult = (world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * pistol_slow_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 }).max(items_cfg.stat_limits.min_move_speed_multiplier);
+            let momentum_speed_mult = 1.0 + world.momentum_move_speed_bonus();
+            let hero_move_mult = (world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * pistol_slow_mult * momentum_speed_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 }).clamp(items_cfg.stat_limits.min_move_speed_multiplier, items_cfg.stat_limits.max_move_speed_multiplier);
             let shallow_mult = hero_cfg.shallow_water_speed_multiplier;
             let deep_mult = hero_cfg.deep_water_speed_multiplier;
 
@@ -14281,17 +15154,22 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
+            let momentum_speed_mult = 1.0 + world.momentum_move_speed_bonus();
             let hero_move_mult = (world.hero_move_speed_multiplier
                 * world.toxic_slow_multiplier
                 * cryo_slow_mult
                 * gren_slow_mult
                 * pistol_slow_mult
+                * momentum_speed_mult
                 * if world.invisibility_remaining > 0.0 {
                     1.0 + world.invis_move_speed_bonus_pct
                 } else {
                     1.0
                 })
-                .max(items_cfg.stat_limits.min_move_speed_multiplier);
+                .clamp(
+                    items_cfg.stat_limits.min_move_speed_multiplier,
+                    items_cfg.stat_limits.max_move_speed_multiplier,
+                );
             let hero_cfg_land = config.active_hero(world.hero_index);
             if world.is_moving && world.effective_stance == Stance::Run {
                 let run_drain = hero_cfg_land.run_stamina_drain_per_sec * dt;
@@ -15550,6 +16428,71 @@ fn step_shooting_and_grenade_spawn(
             world.pistol_slow_total = 0.0;
         }
     }
+    if world.static_conduit_remaining > 0.0 {
+        world.static_conduit_remaining = (world.static_conduit_remaining - dt).max(0.0);
+        if world.static_conduit_remaining <= 0.0 {
+            world.static_conduit_stacks = 0;
+            world.static_conduit_max_stacks = 0;
+            world.static_conduit_bonus_dps_pct_per_stack = 0.0;
+            world.static_conduit_bonus_dps_pct_max_total = 0.0;
+            world.static_conduit_chain_ratio_per_stack = 0.0;
+            world.static_conduit_chain_ratio_max_total = 0.0;
+            world.static_conduit_chain_radius = 0.0;
+            world.static_conduit_chain_max_targets = 0;
+            world.static_conduit_total = 0.0;
+            world.static_conduit_owner_slot = None;
+        }
+    }
+    if world.cauterize_remaining > 0.0 {
+        world.cauterize_remaining = (world.cauterize_remaining - dt).max(0.0);
+        if world.cauterize_remaining <= 0.0 {
+            world.cauterize_stacks = 0;
+            world.cauterize_max_stacks = 0;
+            world.cauterize_per_stack = 0.0;
+            world.cauterize_max_total_ratio = 0.0;
+            world.cauterize_total = 0.0;
+        }
+    }
+    if world.momentum_buff_remaining > 0.0 {
+        world.momentum_buff_remaining = (world.momentum_buff_remaining - dt).max(0.0);
+        if world.momentum_buff_remaining <= 0.0 {
+            world.momentum_buff_stacks = 0;
+            world.momentum_buff_max_stacks = 0;
+            world.momentum_buff_move_speed_pct_per_stack = 0.0;
+            world.momentum_buff_move_speed_pct_max_total = 0.0;
+            world.momentum_buff_primary_dmg_pct_per_stack = 0.0;
+            world.momentum_buff_primary_dmg_pct_max_total = 0.0;
+            world.momentum_buff_total = 0.0;
+        }
+    }
+    if world.magnetic_lock_remaining > 0.0 {
+        world.magnetic_lock_remaining = (world.magnetic_lock_remaining - dt).max(0.0);
+        if world.magnetic_lock_remaining <= 0.0 {
+            world.magnetic_lock_stacks = 0;
+            world.magnetic_lock_max_stacks = 0;
+            world.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+            world.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+            world.magnetic_lock_seek_radius = 0.0;
+            world.magnetic_lock_total = 0.0;
+            world.magnetic_lock_owner_slot = None;
+        }
+    }
+    if world.tremor_remaining > 0.0 {
+        world.tremor_remaining = (world.tremor_remaining - dt).max(0.0);
+        if world.tremor_remaining <= 0.0 {
+            world.tremor_stacks = 0;
+            world.tremor_max_stacks = 0;
+            world.tremor_dmg_reduction_per_stack = 0.0;
+            world.tremor_dmg_reduction_max_total = 0.0;
+            world.tremor_total = 0.0;
+        }
+    }
+    if world.triage_cleanse_cooldown_remaining > 0.0 {
+        world.triage_cleanse_cooldown_remaining = (world.triage_cleanse_cooldown_remaining - dt).max(0.0);
+        if world.triage_cleanse_cooldown_remaining <= 0.0 {
+            world.triage_cleanse_cooldown_total = 0.0;
+        }
+    }
     if world.grenade_slow_remaining > 0.0 {
         world.grenade_slow_remaining = (world.grenade_slow_remaining - dt).max(0.0);
         if world.grenade_slow_remaining <= 0.0 {
@@ -15804,7 +16747,11 @@ fn step_shooting_and_grenade_spawn(
                         weapon_kind: active_w.weapon_kind,
                     },
                     velocity: init_vel,
-                    damage: dmg,
+                    damage: if active_w.weapon_kind != WeaponKind::Pistol {
+                        dmg * (1.0 + world.momentum_primary_dmg_bonus())
+                    } else {
+                        dmg
+                    },
                     remaining_range: bullet_range,
                     gravity: active_w.gravity,
                     aoe_radius: active_w.aoe_radius,
@@ -15837,6 +16784,39 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_slow_max_total_ratio: active_w.on_hit_slow_max_total_ratio,
                     on_hit_slow_max_stacks: active_w.on_hit_slow_max_stacks,
                     on_hit_slow_duration_secs: active_w.on_hit_slow_duration_secs,
+                    on_hit_static_bonus_dps_pct_per_stack: active_w.on_hit_static_bonus_dps_pct_per_stack,
+                    on_hit_static_bonus_dps_pct_max_total: active_w.on_hit_static_bonus_dps_pct_max_total,
+                    on_hit_static_chain_ratio_per_stack: active_w.on_hit_static_chain_ratio_per_stack,
+                    on_hit_static_chain_ratio_max_total: active_w.on_hit_static_chain_ratio_max_total,
+                    on_hit_static_chain_radius: active_w.on_hit_static_chain_radius,
+                    on_hit_static_chain_max_targets: active_w.on_hit_static_chain_max_targets,
+                    on_hit_static_max_stacks: active_w.on_hit_static_max_stacks,
+                    on_hit_static_duration_secs: active_w.on_hit_static_duration_secs,
+                    on_hit_cauterize_per_stack: active_w.on_hit_cauterize_per_stack,
+                    on_hit_cauterize_max_total_ratio: active_w.on_hit_cauterize_max_total_ratio,
+                    on_hit_cauterize_max_stacks: active_w.on_hit_cauterize_max_stacks,
+                    on_hit_cauterize_duration_secs: active_w.on_hit_cauterize_duration_secs,
+                    on_hit_burning_fuel_siphon: active_w.on_hit_burning_fuel_siphon,
+                    on_hit_momentum_move_speed_pct_per_stack: active_w.on_hit_momentum_move_speed_pct_per_stack,
+                    on_hit_momentum_move_speed_pct_max_total: active_w.on_hit_momentum_move_speed_pct_max_total,
+                    on_hit_momentum_primary_dmg_pct_per_stack: active_w.on_hit_momentum_primary_dmg_pct_per_stack,
+                    on_hit_momentum_primary_dmg_pct_max_total: active_w.on_hit_momentum_primary_dmg_pct_max_total,
+                    on_hit_momentum_max_stacks: active_w.on_hit_momentum_max_stacks,
+                    on_hit_momentum_duration_secs: active_w.on_hit_momentum_duration_secs,
+                    on_hit_magnetic_bounce_dmg_pct_per_stack: active_w.on_hit_magnetic_bounce_dmg_pct_per_stack,
+                    on_hit_magnetic_bounce_dmg_pct_max_total: active_w.on_hit_magnetic_bounce_dmg_pct_max_total,
+                    on_hit_magnetic_seek_radius: active_w.on_hit_magnetic_seek_radius,
+                    on_hit_magnetic_max_stacks: active_w.on_hit_magnetic_max_stacks,
+                    on_hit_magnetic_duration_secs: active_w.on_hit_magnetic_duration_secs,
+                    on_hit_tremor_dmg_reduction_per_stack: active_w.on_hit_tremor_dmg_reduction_per_stack,
+                    on_hit_tremor_dmg_reduction_max_total: active_w.on_hit_tremor_dmg_reduction_max_total,
+                    on_hit_tremor_max_stacks: active_w.on_hit_tremor_max_stacks,
+                    on_hit_tremor_duration_secs: active_w.on_hit_tremor_duration_secs,
+                    on_hit_triage_heal: active_w.on_hit_triage_heal,
+                    on_hit_triage_stamina_restore: active_w.on_hit_triage_stamina_restore,
+                    on_hit_triage_cooldown_secs: active_w.on_hit_triage_cooldown_secs,
+                    on_hit_triage_enemy_cd_refund_secs: active_w.on_hit_triage_enemy_cd_refund_secs,
+                    bounces_done: 0,
                     is_shrapnel: false,
                     hit_entity_keys: Vec::new(),
                 },
@@ -15901,6 +16881,9 @@ pub fn apply_combat_damage_to_hero(
 
     let attacker_idx =
         attacker_slot.and_then(|s| world.players.iter().position(|p| p.slot_index == s));
+    if let Some(ai) = attacker_idx {
+        raw_pre_armor_dmg *= world.players[ai].tremor_outgoing_dmg_multiplier(items_cfg.stat_limits.min_tremor_outgoing_dmg_multiplier);
+    }
 
     // 2. بررسی Evasion در برابر True Strike -> نمایش نوشته مینیمال سفید `miss`
     if is_evadable {
@@ -16015,7 +16998,7 @@ pub fn apply_combat_damage_to_hero(
                         world.players[ai].bio_nano_anti_heal_ratio
                     } else {
                         0.0
-                    })
+                    } + world.players[ai].cauterize_anti_heal_ratio())
                     .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                     let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                     let heal = eff_dmg * ls * heal_mult;
@@ -16227,6 +17210,9 @@ fn apply_creep_combat_effects(
     let ce = &items_cfg.combat_effects;
     let attacker_idx =
         attacker_slot.and_then(|s| world.players.iter().position(|p| p.slot_index == s));
+    if let Some(ai) = attacker_idx {
+        raw_pre_armor_dmg *= world.players[ai].tremor_outgoing_dmg_multiplier(items_cfg.stat_limits.min_tremor_outgoing_dmg_multiplier);
+    }
 
     let mut is_crit = false;
     if is_enemy_creep {
@@ -16278,7 +17264,7 @@ fn apply_creep_combat_effects(
                         world.players[ai].bio_nano_anti_heal_ratio
                     } else {
                         0.0
-                    })
+                    } + world.players[ai].cauterize_anti_heal_ratio())
                     .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                     let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                     let heal = eff_dmg * ls * heal_mult;
@@ -16342,7 +17328,7 @@ fn apply_building_damage_effects(
                     world.players[ai].bio_nano_anti_heal_ratio
                 } else {
                     0.0
-                })
+                } + world.players[ai].cauterize_anti_heal_ratio())
                 .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                 let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                 let heal = eff_dmg * world.players[ai].hero_lifesteal_ratio * heal_mult;
@@ -16987,6 +17973,51 @@ fn apply_aoe_explosion(
 }
 
 
+fn find_magnetic_ricochet_dir(
+    world: &AuthoritativeWorldState,
+    impact_pos: Vec3,
+    surface_normal: Option<Vec3>,
+    owner_slot: Option<usize>,
+    owner_team: TeamId,
+    remaining_range: f32,
+    hit_entity_keys: &[u64],
+) -> Option<Vec3> {
+    let o_slot = owner_slot?;
+    let mut best: Option<(f32, Vec3)> = None;
+    for p in &world.players {
+        if p.is_dead
+            || p.hero_team == owner_team
+            || p.magnetic_lock_remaining <= 0.0
+            || p.magnetic_lock_stacks == 0
+            || p.magnetic_lock_owner_slot != Some(o_slot)
+            || p.magnetic_lock_seek_radius <= 0.0
+        {
+            continue;
+        }
+        let h_key = 1_000_000_u64 + p.slot_index as u64;
+        if hit_entity_keys.contains(&h_key) {
+            continue;
+        }
+        let tgt = p.soldier_pos + Vec3::Y * 1.05;
+        let to_tgt = tgt - impact_pos;
+        let dist = to_tgt.length();
+        let max_d = p.magnetic_lock_seek_radius.min(remaining_range.max(1.0));
+        if !dist.is_finite() || dist < 0.2 || dist > max_d {
+            continue;
+        }
+        let dir = to_tgt / dist;
+        if let Some(n) = surface_normal {
+            if dir.dot(n) <= 0.15 {
+                continue;
+            }
+        }
+        if best.map(|(bd, _)| dist < bd).unwrap_or(true) {
+            best = Some((dist, dir));
+        }
+    }
+    best.map(|(_, d)| d)
+}
+
 fn compute_entity_ricochet_dir(
     world: &AuthoritativeWorldState,
     impact_pos: Vec3,
@@ -17472,13 +18503,23 @@ fn shared_authoritative_react_system(
         }
         if step_dist > f32::EPSILON {
             let can_heal_allies = bullet.ally_heal_amount > 0.0;
+            let owner_triage_ready = bullet.on_hit_triage_cooldown_secs > 0.0
+                && bullet
+                    .owner_slot
+                    .and_then(|s| world.players.iter().find(|op| op.slot_index == s))
+                    .map(|op| op.triage_cleanse_cooldown_remaining <= 0.0)
+                    .unwrap_or(false);
             for (p_idx, p) in world.players.iter().enumerate() {
                 if Some(p.slot_index) == bullet.owner_slot || p.is_dead {
                     continue;
                 }
                 if p.hero_team == bullet.owner_team {
-                    // تیر دوگانه فقط به هم‌تیمی‌های زخمی برخورد می‌کند و از هم‌تیمی‌های با HP کامل عبور می‌کند
-                    if !can_heal_allies || p.hero_hp >= p.hero_max_hp - 0.01 {
+                    let needs_triage = owner_triage_ready
+                        && (p.has_any_cleanseable_debuff()
+                            || p.hero_hp < p.hero_max_hp - 0.01
+                            || p.hero_stamina < p.hero_max_stamina - 0.5);
+                    let needs_dart_heal = can_heal_allies && p.hero_hp < p.hero_max_hp - 0.01;
+                    if !needs_triage && !needs_dart_heal {
                         continue;
                     }
                 }
@@ -17636,6 +18677,78 @@ fn shared_authoritative_react_system(
                 commands.entity(entity).despawn();
                 continue;
             }
+            // حالت پاکسازی و احیای اضطراری هم‌تیمی (Triage Cleanse Pistol)
+            if world.players[enemy_idx].hero_team == bullet.owner_team && bullet.on_hit_triage_cooldown_secs > 0.0 {
+                let ally_hero_resume_min = config
+                    .active_hero(world.players[enemy_idx].hero_index)
+                    .stamina_exhausted_resume_min;
+                let (v_slot, cleansed_cnt, actual_heal, new_hp, new_stm, new_exh) = {
+                    let ally = &mut world.players[enemy_idx];
+                    let cnt = ally.cleanse_all_combat_debuffs();
+                    let prev_hp = ally.hero_hp;
+                    ally.hero_hp = (prev_hp + bullet.on_hit_triage_heal).min(ally.hero_max_hp);
+                    let healed = ally.hero_hp - prev_hp;
+                    ally.hero_stamina = (ally.hero_stamina + bullet.on_hit_triage_stamina_restore).min(ally.hero_max_stamina);
+                    if ally.stamina_exhausted && ally.hero_stamina >= ally_hero_resume_min {
+                        ally.stamina_exhausted = false;
+                    }
+                    (
+                        ally.slot_index,
+                        cnt,
+                        healed,
+                        ally.hero_hp,
+                        ally.hero_stamina,
+                        ally.stamina_exhausted,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.cleanse_all_combat_debuffs();
+                    world.hero_hp = new_hp;
+                    world.hero_stamina = new_stm;
+                    world.stamina_exhausted = new_exh;
+                }
+                if let Some(a_slot) = bullet.owner_slot {
+                    let cd_secs = bullet.on_hit_triage_cooldown_secs;
+                    let synced_owner = world
+                        .players
+                        .iter_mut()
+                        .find(|p| p.slot_index == a_slot)
+                        .map(|owner| {
+                            owner.triage_cleanse_cooldown_remaining = cd_secs;
+                            owner.triage_cleanse_cooldown_total = cd_secs;
+                            owner.slot_index
+                        });
+                    if synced_owner == Some(world.active_slot) {
+                        world.triage_cleanse_cooldown_remaining = cd_secs;
+                        world.triage_cleanse_cooldown_total = cd_secs;
+                    }
+                }
+                world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                    start: old_pos,
+                    end: impact_pos,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                let popup_txt = if cleansed_cnt > 0 {
+                    format!("CLEANSED ({})!", cleansed_cnt)
+                } else {
+                    "TRIAGE!".to_string()
+                };
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.95,
+                    text: popup_txt,
+                    color_rgb: items_cfg.stat_limits.triage_cleanse_bar_color_rgb,
+                });
+                if actual_heal >= 0.5 {
+                    world.pending_fx.push(GameplayFxEvent::HealNumber {
+                        pos: impact_pos + Vec3::Y * 1.45,
+                        amount: actual_heal,
+                        is_zone_tick: false,
+                        color_rgb: items_cfg.stat_limits.heal_popup_color_rgb,
+                    });
+                }
+                commands.entity(entity).despawn();
+                continue;
+            }
             // حالت درمان هم‌تیمی با تیر دوگانه (Dual-Impact Dart): بدون Evasion، بدون ReflectArmor، بدون Lifesteal و بدون Aggro دشمن
             if world.players[enemy_idx].hero_team == bullet.owner_team && bullet.ally_heal_amount > 0.0 {
                 let total_anti_heal = (if world.players[enemy_idx].cryo_debuff_remaining > 0.0 {
@@ -17648,7 +18761,7 @@ fn shared_authoritative_react_system(
                     world.players[enemy_idx].bio_nano_anti_heal_ratio
                 } else {
                     0.0
-                })
+                } + world.players[enemy_idx].cauterize_anti_heal_ratio())
                 .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                 let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                 let heal_amt = bullet.ally_heal_amount * heal_mult;
@@ -17685,13 +18798,51 @@ fn shared_authoritative_react_system(
                 &bullet.vfx_source,
                 BulletVfxSource::Hero { weapon_kind: WeaponKind::Shotgun, .. }
             );
+            let mag_bonus_pct = if bullet.bounces_done > 0 && bullet.owner_slot.is_some() {
+                let (v_slot, bonus) = {
+                    let victim = &mut world.players[enemy_idx];
+                    if victim.bullet_immunity_remaining <= 0.0
+                        && victim.magnetic_lock_remaining > 0.0
+                        && victim.magnetic_lock_stacks > 0
+                        && victim.magnetic_lock_owner_slot == bullet.owner_slot
+                    {
+                        let pct = (victim.magnetic_lock_stacks as f32 * victim.magnetic_lock_bounce_dmg_pct_per_stack)
+                            .min(victim.magnetic_lock_bounce_dmg_pct_max_total);
+                        victim.magnetic_lock_stacks = 0;
+                        victim.magnetic_lock_max_stacks = 0;
+                        victim.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+                        victim.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+                        victim.magnetic_lock_seek_radius = 0.0;
+                        victim.magnetic_lock_remaining = 0.0;
+                        victim.magnetic_lock_total = 0.0;
+                        victim.magnetic_lock_owner_slot = None;
+                        (victim.slot_index, pct)
+                    } else {
+                        (usize::MAX, 0.0)
+                    }
+                };
+                if bonus > 0.0 && v_slot == world.active_slot {
+                    world.magnetic_lock_stacks = 0;
+                    world.magnetic_lock_max_stacks = 0;
+                    world.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
+                    world.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
+                    world.magnetic_lock_seek_radius = 0.0;
+                    world.magnetic_lock_remaining = 0.0;
+                    world.magnetic_lock_total = 0.0;
+                    world.magnetic_lock_owner_slot = None;
+                }
+                bonus
+            } else {
+                0.0
+            };
+            let effective_bullet_dmg = bullet.damage * (1.0 + mag_bonus_pct);
             let (dealt_dmg, enemy_killed, was_crit) = apply_combat_damage_to_hero(
                 &mut world,
                 enemy_idx,
                 bullet.owner_slot,
                 bullet.owner_creep_id,
                 bullet.owner_turret_index,
-                bullet.damage,
+                effective_bullet_dmg,
                 min_hit_dmg,
                 true,
                 false,
@@ -17930,6 +19081,347 @@ fn shared_authoritative_react_system(
                     color_rgb: items_cfg.stat_limits.pistol_slow_debuff_bar_color_rgb,
                 });
             }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && (bullet.on_hit_static_bonus_dps_pct_per_stack > 0.0 || bullet.on_hit_static_chain_ratio_per_stack > 0.0)
+                && bullet.on_hit_static_max_stacks > 0
+                && bullet.on_hit_static_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_static_max_stacks;
+                let bonus_per = bullet.on_hit_static_bonus_dps_pct_per_stack;
+                let bonus_max = bullet.on_hit_static_bonus_dps_pct_max_total;
+                let chain_per = bullet.on_hit_static_chain_ratio_per_stack;
+                let chain_max = bullet.on_hit_static_chain_ratio_max_total;
+                let chain_rad = bullet.on_hit_static_chain_radius;
+                let chain_tgt = bullet.on_hit_static_chain_max_targets;
+                let dur = bullet.on_hit_static_duration_secs;
+                let owner_s = bullet.owner_slot;
+                let (v_slot, v_stacks, v_max, v_bp, v_bm, v_cp, v_cm, v_cr, v_ct, v_rem, v_tot, v_own) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let new_stacks = if victim.static_conduit_remaining > 0.0 && victim.static_conduit_owner_slot == owner_s {
+                        (victim.static_conduit_stacks + 1).min(cap)
+                    } else {
+                        1
+                    };
+                    victim.static_conduit_stacks = new_stacks;
+                    victim.static_conduit_max_stacks = cap;
+                    victim.static_conduit_bonus_dps_pct_per_stack = bonus_per;
+                    victim.static_conduit_bonus_dps_pct_max_total = bonus_max;
+                    victim.static_conduit_chain_ratio_per_stack = chain_per;
+                    victim.static_conduit_chain_ratio_max_total = chain_max;
+                    victim.static_conduit_chain_radius = chain_rad;
+                    victim.static_conduit_chain_max_targets = chain_tgt;
+                    victim.static_conduit_remaining = dur;
+                    victim.static_conduit_total = dur;
+                    victim.static_conduit_owner_slot = owner_s;
+                    (
+                        victim.slot_index,
+                        victim.static_conduit_stacks,
+                        victim.static_conduit_max_stacks,
+                        victim.static_conduit_bonus_dps_pct_per_stack,
+                        victim.static_conduit_bonus_dps_pct_max_total,
+                        victim.static_conduit_chain_ratio_per_stack,
+                        victim.static_conduit_chain_ratio_max_total,
+                        victim.static_conduit_chain_radius,
+                        victim.static_conduit_chain_max_targets,
+                        victim.static_conduit_remaining,
+                        victim.static_conduit_total,
+                        victim.static_conduit_owner_slot,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.static_conduit_stacks = v_stacks;
+                    world.static_conduit_max_stacks = v_max;
+                    world.static_conduit_bonus_dps_pct_per_stack = v_bp;
+                    world.static_conduit_bonus_dps_pct_max_total = v_bm;
+                    world.static_conduit_chain_ratio_per_stack = v_cp;
+                    world.static_conduit_chain_ratio_max_total = v_cm;
+                    world.static_conduit_chain_radius = v_cr;
+                    world.static_conduit_chain_max_targets = v_ct;
+                    world.static_conduit_remaining = v_rem;
+                    world.static_conduit_total = v_tot;
+                    world.static_conduit_owner_slot = v_own;
+                }
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.9,
+                    text: format!("STATIC ({}/{})", v_stacks, cap),
+                    color_rgb: items_cfg.stat_limits.static_conduit_debuff_bar_color_rgb,
+                });
+            }
+            if dealt_dmg > 0.0
+                && (bullet.on_hit_cauterize_per_stack > 0.0 || bullet.on_hit_burning_fuel_siphon > 0.0)
+            {
+                let victim_is_burning = {
+                    let v = &world.players[enemy_idx];
+                    v.flame_armor_debuff_remaining > 0.0 || v.fire_grenade_burn_active
+                };
+                if !enemy_killed
+                    && bullet.on_hit_cauterize_per_stack > 0.0
+                    && bullet.on_hit_cauterize_max_stacks > 0
+                    && bullet.on_hit_cauterize_duration_secs > 0.0
+                {
+                    let cap = bullet.on_hit_cauterize_max_stacks;
+                    let per_stack = bullet.on_hit_cauterize_per_stack;
+                    let max_ratio = bullet.on_hit_cauterize_max_total_ratio;
+                    let dur = bullet.on_hit_cauterize_duration_secs;
+                    let (v_slot, v_stacks, v_max, v_per, v_max_r, v_rem, v_tot) = {
+                        let victim = &mut world.players[enemy_idx];
+                        let new_stacks = (victim.cauterize_stacks + 1).min(cap);
+                        victim.cauterize_stacks = new_stacks;
+                        victim.cauterize_max_stacks = victim.cauterize_max_stacks.max(cap);
+                        victim.cauterize_per_stack = victim.cauterize_per_stack.max(per_stack);
+                        victim.cauterize_max_total_ratio = victim.cauterize_max_total_ratio.max(max_ratio);
+                        victim.cauterize_remaining = victim.cauterize_remaining.max(dur);
+                        victim.cauterize_total = victim.cauterize_total.max(dur);
+                        (
+                            victim.slot_index,
+                            victim.cauterize_stacks,
+                            victim.cauterize_max_stacks,
+                            victim.cauterize_per_stack,
+                            victim.cauterize_max_total_ratio,
+                            victim.cauterize_remaining,
+                            victim.cauterize_total,
+                        )
+                    };
+                    if v_slot == world.active_slot {
+                        world.cauterize_stacks = v_stacks;
+                        world.cauterize_max_stacks = v_max;
+                        world.cauterize_per_stack = v_per;
+                        world.cauterize_max_total_ratio = v_max_r;
+                        world.cauterize_remaining = v_rem;
+                        world.cauterize_total = v_tot;
+                    }
+                    let caut_pct = (v_stacks as f32 * v_per).min(v_max_r) * 100.0;
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: impact_pos + Vec3::Y * 1.9,
+                        text: format!("ANTI-HEAL -{:.0}% ({}/{})", caut_pct, v_stacks, cap),
+                        color_rgb: items_cfg.stat_limits.cauterize_debuff_bar_color_rgb,
+                    });
+                }
+                if victim_is_burning && bullet.on_hit_burning_fuel_siphon > 0.0 {
+                    if let Some(a_slot) = bullet.owner_slot {
+                        let fuel_sync = world
+                            .players
+                            .iter_mut()
+                            .find(|p| p.slot_index == a_slot && !p.is_dead && p.hero_weapon.beam_max_charge > 0.0)
+                            .map(|attacker| {
+                                let old_charge = attacker.beam_charge;
+                                let max_charge = attacker.hero_weapon.beam_max_charge;
+                                let new_charge = (old_charge + bullet.on_hit_burning_fuel_siphon).min(max_charge);
+                                let gained = new_charge - old_charge;
+                                attacker.beam_charge = new_charge;
+                                (attacker.slot_index, attacker.soldier_pos, new_charge, gained)
+                            });
+                        if let Some((slot_i, a_pos, new_charge, gained)) = fuel_sync {
+                            if slot_i == world.active_slot {
+                                world.beam_charge = new_charge;
+                            }
+                            if gained > 0.1 {
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: a_pos + Vec3::Y * 2.15,
+                                    text: format!("+{:.0} FUEL", gained),
+                                    color_rgb: items_cfg.stat_limits.cauterize_debuff_bar_color_rgb,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if dealt_dmg > 0.0
+                && (bullet.on_hit_momentum_move_speed_pct_per_stack > 0.0 || bullet.on_hit_momentum_primary_dmg_pct_per_stack > 0.0)
+                && bullet.on_hit_momentum_max_stacks > 0
+                && bullet.on_hit_momentum_duration_secs > 0.0
+            {
+                if let Some(a_slot) = bullet.owner_slot {
+                    let cap = bullet.on_hit_momentum_max_stacks;
+                    let spd_per = bullet.on_hit_momentum_move_speed_pct_per_stack;
+                    let spd_max = bullet.on_hit_momentum_move_speed_pct_max_total;
+                    let dmg_per = bullet.on_hit_momentum_primary_dmg_pct_per_stack;
+                    let dmg_max = bullet.on_hit_momentum_primary_dmg_pct_max_total;
+                    let dur = bullet.on_hit_momentum_duration_secs;
+                    let mom_sync = world
+                        .players
+                        .iter_mut()
+                        .find(|p| p.slot_index == a_slot && !p.is_dead)
+                        .map(|attacker| {
+                            let new_stacks = (attacker.momentum_buff_stacks + 1).min(cap);
+                            attacker.momentum_buff_stacks = new_stacks;
+                            attacker.momentum_buff_max_stacks = attacker.momentum_buff_max_stacks.max(cap);
+                            attacker.momentum_buff_move_speed_pct_per_stack = attacker.momentum_buff_move_speed_pct_per_stack.max(spd_per);
+                            attacker.momentum_buff_move_speed_pct_max_total = attacker.momentum_buff_move_speed_pct_max_total.max(spd_max);
+                            attacker.momentum_buff_primary_dmg_pct_per_stack = attacker.momentum_buff_primary_dmg_pct_per_stack.max(dmg_per);
+                            attacker.momentum_buff_primary_dmg_pct_max_total = attacker.momentum_buff_primary_dmg_pct_max_total.max(dmg_max);
+                            attacker.momentum_buff_remaining = attacker.momentum_buff_remaining.max(dur);
+                            attacker.momentum_buff_total = attacker.momentum_buff_total.max(dur);
+                            (
+                                attacker.slot_index,
+                                attacker.soldier_pos,
+                                attacker.momentum_buff_stacks,
+                                attacker.momentum_buff_max_stacks,
+                                attacker.momentum_buff_move_speed_pct_per_stack,
+                                attacker.momentum_buff_move_speed_pct_max_total,
+                                attacker.momentum_buff_primary_dmg_pct_per_stack,
+                                attacker.momentum_buff_primary_dmg_pct_max_total,
+                                attacker.momentum_buff_remaining,
+                                attacker.momentum_buff_total,
+                            )
+                        });
+                    if let Some((slot_i, a_pos, a_st, a_max, a_sp, a_sm, a_dp, a_dm, a_rem, a_tot)) = mom_sync {
+                        if slot_i == world.active_slot {
+                            world.momentum_buff_stacks = a_st;
+                            world.momentum_buff_max_stacks = a_max;
+                            world.momentum_buff_move_speed_pct_per_stack = a_sp;
+                            world.momentum_buff_move_speed_pct_max_total = a_sm;
+                            world.momentum_buff_primary_dmg_pct_per_stack = a_dp;
+                            world.momentum_buff_primary_dmg_pct_max_total = a_dm;
+                            world.momentum_buff_remaining = a_rem;
+                            world.momentum_buff_total = a_tot;
+                        }
+                        let spd_pct = (a_st as f32 * a_sp).min(a_sm) * 100.0;
+                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                            pos: a_pos + Vec3::Y * 2.15,
+                            text: format!("RUSH +{:.0}% ({}/{})", spd_pct, a_st, cap),
+                            color_rgb: items_cfg.stat_limits.momentum_buff_bar_color_rgb,
+                        });
+                    }
+                }
+            }
+            if dealt_dmg > 0.0 && mag_bonus_pct > 0.0 {
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 2.15,
+                    text: format!("MAG-HIT +{:.0}%!", mag_bonus_pct * 100.0),
+                    color_rgb: items_cfg.stat_limits.magnetic_lock_debuff_bar_color_rgb,
+                });
+            }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0
+                && bullet.on_hit_magnetic_max_stacks > 0
+                && bullet.on_hit_magnetic_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_magnetic_max_stacks;
+                let per_stack = bullet.on_hit_magnetic_bounce_dmg_pct_per_stack;
+                let max_total = bullet.on_hit_magnetic_bounce_dmg_pct_max_total;
+                let seek_r = bullet.on_hit_magnetic_seek_radius;
+                let dur = bullet.on_hit_magnetic_duration_secs;
+                let owner_s = bullet.owner_slot;
+                let (v_slot, v_st, v_max, v_per, v_mt, v_sr, v_rem, v_tot, v_own) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let new_stacks = if victim.magnetic_lock_remaining > 0.0 && victim.magnetic_lock_owner_slot == owner_s {
+                        (victim.magnetic_lock_stacks + 1).min(cap)
+                    } else {
+                        1
+                    };
+                    victim.magnetic_lock_stacks = new_stacks;
+                    victim.magnetic_lock_max_stacks = cap;
+                    victim.magnetic_lock_bounce_dmg_pct_per_stack = per_stack;
+                    victim.magnetic_lock_bounce_dmg_pct_max_total = max_total;
+                    victim.magnetic_lock_seek_radius = seek_r;
+                    victim.magnetic_lock_remaining = dur;
+                    victim.magnetic_lock_total = dur;
+                    victim.magnetic_lock_owner_slot = owner_s;
+                    (
+                        victim.slot_index,
+                        victim.magnetic_lock_stacks,
+                        victim.magnetic_lock_max_stacks,
+                        victim.magnetic_lock_bounce_dmg_pct_per_stack,
+                        victim.magnetic_lock_bounce_dmg_pct_max_total,
+                        victim.magnetic_lock_seek_radius,
+                        victim.magnetic_lock_remaining,
+                        victim.magnetic_lock_total,
+                        victim.magnetic_lock_owner_slot,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.magnetic_lock_stacks = v_st;
+                    world.magnetic_lock_max_stacks = v_max;
+                    world.magnetic_lock_bounce_dmg_pct_per_stack = v_per;
+                    world.magnetic_lock_bounce_dmg_pct_max_total = v_mt;
+                    world.magnetic_lock_seek_radius = v_sr;
+                    world.magnetic_lock_remaining = v_rem;
+                    world.magnetic_lock_total = v_tot;
+                    world.magnetic_lock_owner_slot = v_own;
+                }
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.9,
+                    text: format!("MAGNETIC ({}/{})", v_st, cap),
+                    color_rgb: items_cfg.stat_limits.magnetic_lock_debuff_bar_color_rgb,
+                });
+            }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_tremor_dmg_reduction_per_stack > 0.0
+                && bullet.on_hit_tremor_max_stacks > 0
+                && bullet.on_hit_tremor_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_tremor_max_stacks;
+                let per_stack = bullet.on_hit_tremor_dmg_reduction_per_stack;
+                let max_total = bullet.on_hit_tremor_dmg_reduction_max_total;
+                let dur = bullet.on_hit_tremor_duration_secs;
+                let (v_slot, v_st, v_max, v_per, v_mt, v_rem, v_tot) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let new_stacks = (victim.tremor_stacks + 1).min(cap);
+                    victim.tremor_stacks = new_stacks;
+                    victim.tremor_max_stacks = victim.tremor_max_stacks.max(cap);
+                    victim.tremor_dmg_reduction_per_stack = victim.tremor_dmg_reduction_per_stack.max(per_stack);
+                    victim.tremor_dmg_reduction_max_total = victim.tremor_dmg_reduction_max_total.max(max_total);
+                    victim.tremor_remaining = victim.tremor_remaining.max(dur);
+                    victim.tremor_total = victim.tremor_total.max(dur);
+                    (
+                        victim.slot_index,
+                        victim.tremor_stacks,
+                        victim.tremor_max_stacks,
+                        victim.tremor_dmg_reduction_per_stack,
+                        victim.tremor_dmg_reduction_max_total,
+                        victim.tremor_remaining,
+                        victim.tremor_total,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.tremor_stacks = v_st;
+                    world.tremor_max_stacks = v_max;
+                    world.tremor_dmg_reduction_per_stack = v_per;
+                    world.tremor_dmg_reduction_max_total = v_mt;
+                    world.tremor_remaining = v_rem;
+                    world.tremor_total = v_tot;
+                }
+                let red_pct = (v_st as f32 * v_per).min(v_mt) * 100.0;
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.9,
+                    text: format!("WEAKEN -{:.0}% ({}/{})", red_pct, v_st, cap),
+                    color_rgb: items_cfg.stat_limits.tremor_debuff_bar_color_rgb,
+                });
+            }
+            if dealt_dmg > 0.0 && bullet.on_hit_triage_enemy_cd_refund_secs > 0.0 {
+                if let Some(a_slot) = bullet.owner_slot {
+                    let refund = bullet.on_hit_triage_enemy_cd_refund_secs;
+                    let refund_sync = world
+                        .players
+                        .iter_mut()
+                        .find(|p| p.slot_index == a_slot && !p.is_dead && p.triage_cleanse_cooldown_remaining > 0.0)
+                        .map(|attacker| {
+                            let new_cd = (attacker.triage_cleanse_cooldown_remaining - refund).max(0.0);
+                            attacker.triage_cleanse_cooldown_remaining = new_cd;
+                            if new_cd <= 0.0 {
+                                attacker.triage_cleanse_cooldown_total = 0.0;
+                            }
+                            (attacker.slot_index, attacker.soldier_pos, new_cd, attacker.triage_cleanse_cooldown_total)
+                        });
+                    if let Some((slot_i, a_pos, new_cd, new_tot)) = refund_sync {
+                        if slot_i == world.active_slot {
+                            world.triage_cleanse_cooldown_remaining = new_cd;
+                            world.triage_cleanse_cooldown_total = new_tot;
+                        }
+                        if new_cd <= 0.0 {
+                            world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                pos: a_pos + Vec3::Y * 2.15,
+                                text: "TRIAGE READY!".to_string(),
+                                color_rgb: items_cfg.stat_limits.triage_cleanse_bar_color_rgb,
+                            });
+                        }
+                    }
+                }
+            }
             if was_crit && dealt_dmg > 0.0 {
                 let extra = items_cfg.combat_effects.crit_blood_extra_bursts;
                 for _ in 0..extra {
@@ -18040,6 +19532,39 @@ fn shared_authoritative_react_system(
                             on_hit_slow_max_total_ratio: 0.0,
                             on_hit_slow_max_stacks: 0,
                             on_hit_slow_duration_secs: 0.0,
+                            on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                            on_hit_static_bonus_dps_pct_max_total: 0.0,
+                            on_hit_static_chain_ratio_per_stack: 0.0,
+                            on_hit_static_chain_ratio_max_total: 0.0,
+                            on_hit_static_chain_radius: 0.0,
+                            on_hit_static_chain_max_targets: 0,
+                            on_hit_static_max_stacks: 0,
+                            on_hit_static_duration_secs: 0.0,
+                            on_hit_cauterize_per_stack: 0.0,
+                            on_hit_cauterize_max_total_ratio: 0.0,
+                            on_hit_cauterize_max_stacks: 0,
+                            on_hit_cauterize_duration_secs: 0.0,
+                            on_hit_burning_fuel_siphon: 0.0,
+                            on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                            on_hit_momentum_move_speed_pct_max_total: 0.0,
+                            on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                            on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                            on_hit_momentum_max_stacks: 0,
+                            on_hit_momentum_duration_secs: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                            on_hit_magnetic_seek_radius: 0.0,
+                            on_hit_magnetic_max_stacks: 0,
+                            on_hit_magnetic_duration_secs: 0.0,
+                            on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                            on_hit_tremor_dmg_reduction_max_total: 0.0,
+                            on_hit_tremor_max_stacks: 0,
+                            on_hit_tremor_duration_secs: 0.0,
+                            on_hit_triage_heal: 0.0,
+                            on_hit_triage_stamina_restore: 0.0,
+                            on_hit_triage_cooldown_secs: 0.0,
+                            on_hit_triage_enemy_cd_refund_secs: 0.0,
+                            bounces_done: 0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![hero_key],
                         },
@@ -18064,19 +19589,33 @@ fn shared_authoritative_react_system(
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
                 bullet.hit_entity_keys.push(hero_key);
                 let fallback_n = (impact_pos - world.players[enemy_idx].soldier_pos).normalize_or_zero();
-                let next_dir = compute_entity_ricochet_dir(
+                let mag_dir = find_magnetic_ricochet_dir(
                     &world,
                     impact_pos,
-                    bullet.velocity,
-                    fallback_n,
+                    None,
+                    bullet.owner_slot,
                     bullet.owner_team,
                     bullet.remaining_range,
                     &bullet.hit_entity_keys,
                 );
+                let next_dir = mag_dir.unwrap_or_else(|| {
+                    compute_entity_ricochet_dir(
+                        &world,
+                        impact_pos,
+                        bullet.velocity,
+                        fallback_n,
+                        bullet.owner_team,
+                        bullet.remaining_range,
+                        &bullet.hit_entity_keys,
+                    )
+                });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
                 bullet.remaining_bounces -= 1;
-                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                bullet.bounces_done += 1;
+                if mag_dir.is_none() {
+                    bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                }
                 tf.translation = impact_pos + next_dir * 0.35;
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
@@ -18208,19 +19747,33 @@ fn shared_authoritative_react_system(
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
                 bullet.hit_entity_keys.push(cour_key);
                 let fallback_n = (impact_pos - world.players[cour_p_idx].courier_pos).normalize_or_zero();
-                let next_dir = compute_entity_ricochet_dir(
+                let mag_dir = find_magnetic_ricochet_dir(
                     &world,
                     impact_pos,
-                    bullet.velocity,
-                    fallback_n,
+                    None,
+                    bullet.owner_slot,
                     bullet.owner_team,
                     bullet.remaining_range,
                     &bullet.hit_entity_keys,
                 );
+                let next_dir = mag_dir.unwrap_or_else(|| {
+                    compute_entity_ricochet_dir(
+                        &world,
+                        impact_pos,
+                        bullet.velocity,
+                        fallback_n,
+                        bullet.owner_team,
+                        bullet.remaining_range,
+                        &bullet.hit_entity_keys,
+                    )
+                });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
                 bullet.remaining_bounces -= 1;
-                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                bullet.bounces_done += 1;
+                if mag_dir.is_none() {
+                    bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                }
                 tf.translation = impact_pos + next_dir * 0.35;
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
@@ -18523,6 +20076,39 @@ fn shared_authoritative_react_system(
                             on_hit_slow_max_total_ratio: 0.0,
                             on_hit_slow_max_stacks: 0,
                             on_hit_slow_duration_secs: 0.0,
+                            on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                            on_hit_static_bonus_dps_pct_max_total: 0.0,
+                            on_hit_static_chain_ratio_per_stack: 0.0,
+                            on_hit_static_chain_ratio_max_total: 0.0,
+                            on_hit_static_chain_radius: 0.0,
+                            on_hit_static_chain_max_targets: 0,
+                            on_hit_static_max_stacks: 0,
+                            on_hit_static_duration_secs: 0.0,
+                            on_hit_cauterize_per_stack: 0.0,
+                            on_hit_cauterize_max_total_ratio: 0.0,
+                            on_hit_cauterize_max_stacks: 0,
+                            on_hit_cauterize_duration_secs: 0.0,
+                            on_hit_burning_fuel_siphon: 0.0,
+                            on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                            on_hit_momentum_move_speed_pct_max_total: 0.0,
+                            on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                            on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                            on_hit_momentum_max_stacks: 0,
+                            on_hit_momentum_duration_secs: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                            on_hit_magnetic_seek_radius: 0.0,
+                            on_hit_magnetic_max_stacks: 0,
+                            on_hit_magnetic_duration_secs: 0.0,
+                            on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                            on_hit_tremor_dmg_reduction_max_total: 0.0,
+                            on_hit_tremor_max_stacks: 0,
+                            on_hit_tremor_duration_secs: 0.0,
+                            on_hit_triage_heal: 0.0,
+                            on_hit_triage_stamina_restore: 0.0,
+                            on_hit_triage_cooldown_secs: 0.0,
+                            on_hit_triage_enemy_cd_refund_secs: 0.0,
+                            bounces_done: 0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![creep_key],
                         },
@@ -18547,19 +20133,33 @@ fn shared_authoritative_react_system(
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
                 bullet.hit_entity_keys.push(creep_key);
                 let fallback_n = (impact_pos - world.creeps[c_idx].pos).normalize_or_zero();
-                let next_dir = compute_entity_ricochet_dir(
+                let mag_dir = find_magnetic_ricochet_dir(
                     &world,
                     impact_pos,
-                    bullet.velocity,
-                    fallback_n,
+                    None,
+                    bullet.owner_slot,
                     bullet.owner_team,
                     bullet.remaining_range,
                     &bullet.hit_entity_keys,
                 );
+                let next_dir = mag_dir.unwrap_or_else(|| {
+                    compute_entity_ricochet_dir(
+                        &world,
+                        impact_pos,
+                        bullet.velocity,
+                        fallback_n,
+                        bullet.owner_team,
+                        bullet.remaining_range,
+                        &bullet.hit_entity_keys,
+                    )
+                });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
                 bullet.remaining_bounces -= 1;
-                bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                bullet.bounces_done += 1;
+                if mag_dir.is_none() {
+                    bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                }
                 tf.translation = impact_pos + next_dir * 0.35;
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
@@ -18820,6 +20420,39 @@ fn shared_authoritative_react_system(
                                 on_hit_slow_max_total_ratio: 0.0,
                                 on_hit_slow_max_stacks: 0,
                                 on_hit_slow_duration_secs: 0.0,
+                                on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                                on_hit_static_bonus_dps_pct_max_total: 0.0,
+                                on_hit_static_chain_ratio_per_stack: 0.0,
+                                on_hit_static_chain_ratio_max_total: 0.0,
+                                on_hit_static_chain_radius: 0.0,
+                                on_hit_static_chain_max_targets: 0,
+                                on_hit_static_max_stacks: 0,
+                                on_hit_static_duration_secs: 0.0,
+                                on_hit_cauterize_per_stack: 0.0,
+                                on_hit_cauterize_max_total_ratio: 0.0,
+                                on_hit_cauterize_max_stacks: 0,
+                                on_hit_cauterize_duration_secs: 0.0,
+                                on_hit_burning_fuel_siphon: 0.0,
+                                on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                                on_hit_momentum_move_speed_pct_max_total: 0.0,
+                                on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                                on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                                on_hit_momentum_max_stacks: 0,
+                                on_hit_momentum_duration_secs: 0.0,
+                                on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                                on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                                on_hit_magnetic_seek_radius: 0.0,
+                                on_hit_magnetic_max_stacks: 0,
+                                on_hit_magnetic_duration_secs: 0.0,
+                                on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                                on_hit_tremor_dmg_reduction_max_total: 0.0,
+                                on_hit_tremor_max_stacks: 0,
+                                on_hit_tremor_duration_secs: 0.0,
+                                on_hit_triage_heal: 0.0,
+                                on_hit_triage_stamina_restore: 0.0,
+                                on_hit_triage_cooldown_secs: 0.0,
+                                on_hit_triage_enemy_cd_refund_secs: 0.0,
+                                bounces_done: 0,
                                 is_shrapnel: true,
                                 hit_entity_keys: Vec::new(),
                             },
@@ -18853,12 +20486,24 @@ fn shared_authoritative_react_system(
                 if n.y.abs() > 0.65 {
                     refl.y = refl.y.clamp(-0.22 * speed, 0.25 * speed);
                 }
-                let refl_dir = refl.normalize_or_zero();
+                let mag_dir = find_magnetic_ricochet_dir(
+                    &world,
+                    impact_pos,
+                    Some(n),
+                    bullet.owner_slot,
+                    bullet.owner_team,
+                    bullet.remaining_range,
+                    &bullet.hit_entity_keys,
+                );
+                let refl_dir = mag_dir.unwrap_or_else(|| refl.normalize_or_zero());
                 if refl_dir.length_squared() > 0.01 {
                     bullet.velocity = refl_dir * speed;
                     bullet.remaining_bounces -= 1;
-                    bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
-                    tf.translation = impact_pos + n * 0.09;
+                    bullet.bounces_done += 1;
+                    if mag_dir.is_none() {
+                        bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                    }
+                    tf.translation = impact_pos + n * 0.16 + refl_dir * 0.12;
                     world.bullets_snapshot.push(BulletSnapshot {
                         id: bullet.id,
                         translation: tf.translation,
@@ -18935,11 +20580,25 @@ fn shared_authoritative_react_system(
                         });
                         bullet.water_skipped = true;
                         bullet.remaining_bounces -= 1;
-                        bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                        bullet.bounces_done += 1;
                         bullet.remaining_range += bullet.water_skip_range_bonus;
                         let speed = bullet.velocity.length().max(1.0);
-                        let skip_v = Vec3::new(bullet.velocity.x, bullet.velocity.y.abs().clamp(0.6, 2.8), bullet.velocity.z);
-                        bullet.velocity = skip_v.normalize_or_zero() * speed;
+                        let mag_dir = find_magnetic_ricochet_dir(
+                            &world,
+                            wp + Vec3::Y * 0.22,
+                            Some(Vec3::Y),
+                            bullet.owner_slot,
+                            bullet.owner_team,
+                            bullet.remaining_range,
+                            &bullet.hit_entity_keys,
+                        );
+                        if let Some(m_dir) = mag_dir {
+                            bullet.velocity = m_dir * speed;
+                        } else {
+                            bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
+                            let skip_v = Vec3::new(bullet.velocity.x, bullet.velocity.y.abs().clamp(0.6, 2.8), bullet.velocity.z);
+                            bullet.velocity = skip_v.normalize_or_zero() * speed;
+                        }
                         tf.translation = wp + Vec3::Y * 0.22;
                         world.bullets_snapshot.push(BulletSnapshot {
                             id: bullet.id,
@@ -19211,13 +20870,40 @@ fn shared_authoritative_react_system(
                     world.electric_fire_rate_slow_ratio = slow_ratio;
                 }
             }
-            apply_combat_damage_to_hero(
+            let static_arc_info = if !is_flame {
+                let target_p = &world.players[enemy_idx];
+                if target_p.static_conduit_remaining > 0.0
+                    && target_p.static_conduit_stacks > 0
+                    && target_p.static_conduit_owner_slot == Some(owner_slot)
+                {
+                    let stacks_f = target_p.static_conduit_stacks as f32;
+                    let bonus_pct = (stacks_f * target_p.static_conduit_bonus_dps_pct_per_stack)
+                        .min(target_p.static_conduit_bonus_dps_pct_max_total);
+                    let chain_ratio = (stacks_f * target_p.static_conduit_chain_ratio_per_stack)
+                        .min(target_p.static_conduit_chain_ratio_max_total);
+                    Some((
+                        bonus_pct,
+                        chain_ratio,
+                        target_p.static_conduit_chain_radius,
+                        target_p.static_conduit_chain_max_targets,
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let effective_beam_tick_dmg = match static_arc_info {
+                Some((bonus_pct, _, _, _)) => tick_dmg * (1.0 + bonus_pct),
+                None => tick_dmg,
+            };
+            let (beam_dealt, _, _) = apply_combat_damage_to_hero(
                 &mut world,
                 enemy_idx,
                 Some(owner_slot),
                 None,
                 None,
-                tick_dmg,
+                effective_beam_tick_dmg,
                 0.0,
                 false,
                 true,
@@ -19227,6 +20913,56 @@ fn shared_authoritative_react_system(
                 &config,
                 &items_cfg,
             );
+            if beam_dealt > 0.0 {
+                if let Some((_, chain_ratio, chain_rad, chain_max_targets)) = static_arc_info {
+                    if chain_ratio > 0.0 && chain_rad > 0.0 && chain_max_targets > 0 {
+                        let mut candidates: Vec<(usize, f32, Vec3)> = world
+                            .players
+                            .iter()
+                            .enumerate()
+                            .filter(|&(idx, p)| {
+                                idx != enemy_idx
+                                    && !p.is_dead
+                                    && p.hero_team != owner_team
+                                    && (p.soldier_pos + Vec3::Y * 1.1).distance(end_pos) <= chain_rad
+                            })
+                            .map(|(idx, p)| {
+                                let a_pos = p.soldier_pos + Vec3::Y * 1.1;
+                                (idx, a_pos.distance(end_pos), a_pos)
+                            })
+                            .collect();
+                        candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                        let chain_tick_dmg = tick_dmg * chain_ratio;
+                        for (arc_i, (arc_p_idx, _, arc_pos)) in candidates.into_iter().take(chain_max_targets as usize).enumerate() {
+                            apply_combat_damage_to_hero(
+                                &mut world,
+                                arc_p_idx,
+                                Some(owner_slot),
+                                None,
+                                None,
+                                chain_tick_dmg,
+                                0.0,
+                                false,
+                                true,
+                                false,
+                                false,
+                                arc_pos,
+                                &config,
+                                &items_cfg,
+                            );
+                            world.electric_beams_snapshot.push(ElectricBeamSnapshot {
+                                id: 100_000 + (owner_slot as u64) * 100 + (arc_i as u64),
+                                hero_id: hero_id.clone(),
+                                start_pos: end_pos,
+                                end_pos: arc_pos,
+                                hit_target: true,
+                                hit_any: true,
+                                is_flame: false,
+                            });
+                        }
+                    }
+                }
+            }
         } else if let Some(cour_idx) = hit_courier {
             hit_any_target = true;
             let h_cfg = config.active_hero(world.players[cour_idx].hero_index).clone();
@@ -19662,7 +21398,7 @@ fn shared_authoritative_react_system(
                         world.players[p_idx].bio_nano_anti_heal_ratio
                     } else {
                         0.0
-                    })
+                    } + world.players[p_idx].cauterize_anti_heal_ratio())
                     .clamp(0.0, items_cfg.stat_limits.max_total_heal_reduction_ratio);
                     let heal_mult = (1.0 - total_anti_heal).clamp(0.0, 1.0);
                     let prev_hp = world.players[p_idx].hero_hp;
@@ -21959,6 +23695,39 @@ fn step_lane_creeps_system(
                             on_hit_slow_max_total_ratio: 0.0,
                             on_hit_slow_max_stacks: 0,
                             on_hit_slow_duration_secs: 0.0,
+                            on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                            on_hit_static_bonus_dps_pct_max_total: 0.0,
+                            on_hit_static_chain_ratio_per_stack: 0.0,
+                            on_hit_static_chain_ratio_max_total: 0.0,
+                            on_hit_static_chain_radius: 0.0,
+                            on_hit_static_chain_max_targets: 0,
+                            on_hit_static_max_stacks: 0,
+                            on_hit_static_duration_secs: 0.0,
+                            on_hit_cauterize_per_stack: 0.0,
+                            on_hit_cauterize_max_total_ratio: 0.0,
+                            on_hit_cauterize_max_stacks: 0,
+                            on_hit_cauterize_duration_secs: 0.0,
+                            on_hit_burning_fuel_siphon: 0.0,
+                            on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                            on_hit_momentum_move_speed_pct_max_total: 0.0,
+                            on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                            on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                            on_hit_momentum_max_stacks: 0,
+                            on_hit_momentum_duration_secs: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                            on_hit_magnetic_seek_radius: 0.0,
+                            on_hit_magnetic_max_stacks: 0,
+                            on_hit_magnetic_duration_secs: 0.0,
+                            on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                            on_hit_tremor_dmg_reduction_max_total: 0.0,
+                            on_hit_tremor_max_stacks: 0,
+                            on_hit_tremor_duration_secs: 0.0,
+                            on_hit_triage_heal: 0.0,
+                            on_hit_triage_stamina_restore: 0.0,
+                            on_hit_triage_cooldown_secs: 0.0,
+                            on_hit_triage_enemy_cd_refund_secs: 0.0,
+                            bounces_done: 0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
@@ -22858,6 +24627,39 @@ fn step_turrets_system(
                         on_hit_slow_max_total_ratio: 0.0,
                         on_hit_slow_max_stacks: 0,
                         on_hit_slow_duration_secs: 0.0,
+                        on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                        on_hit_static_bonus_dps_pct_max_total: 0.0,
+                        on_hit_static_chain_ratio_per_stack: 0.0,
+                        on_hit_static_chain_ratio_max_total: 0.0,
+                        on_hit_static_chain_radius: 0.0,
+                        on_hit_static_chain_max_targets: 0,
+                        on_hit_static_max_stacks: 0,
+                        on_hit_static_duration_secs: 0.0,
+                        on_hit_cauterize_per_stack: 0.0,
+                        on_hit_cauterize_max_total_ratio: 0.0,
+                        on_hit_cauterize_max_stacks: 0,
+                        on_hit_cauterize_duration_secs: 0.0,
+                        on_hit_burning_fuel_siphon: 0.0,
+                        on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                        on_hit_momentum_move_speed_pct_max_total: 0.0,
+                        on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                        on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                        on_hit_momentum_max_stacks: 0,
+                        on_hit_momentum_duration_secs: 0.0,
+                        on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                        on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                        on_hit_magnetic_seek_radius: 0.0,
+                        on_hit_magnetic_max_stacks: 0,
+                        on_hit_magnetic_duration_secs: 0.0,
+                        on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                        on_hit_tremor_dmg_reduction_max_total: 0.0,
+                        on_hit_tremor_max_stacks: 0,
+                        on_hit_tremor_duration_secs: 0.0,
+                        on_hit_triage_heal: 0.0,
+                        on_hit_triage_stamina_restore: 0.0,
+                        on_hit_triage_cooldown_secs: 0.0,
+                        on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        bounces_done: 0,
                         is_shrapnel: false,
                         hit_entity_keys: Vec::new(),
                     },
@@ -22952,6 +24754,39 @@ fn step_turrets_system(
                             on_hit_slow_max_total_ratio: 0.0,
                             on_hit_slow_max_stacks: 0,
                             on_hit_slow_duration_secs: 0.0,
+                            on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                            on_hit_static_bonus_dps_pct_max_total: 0.0,
+                            on_hit_static_chain_ratio_per_stack: 0.0,
+                            on_hit_static_chain_ratio_max_total: 0.0,
+                            on_hit_static_chain_radius: 0.0,
+                            on_hit_static_chain_max_targets: 0,
+                            on_hit_static_max_stacks: 0,
+                            on_hit_static_duration_secs: 0.0,
+                            on_hit_cauterize_per_stack: 0.0,
+                            on_hit_cauterize_max_total_ratio: 0.0,
+                            on_hit_cauterize_max_stacks: 0,
+                            on_hit_cauterize_duration_secs: 0.0,
+                            on_hit_burning_fuel_siphon: 0.0,
+                            on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                            on_hit_momentum_move_speed_pct_max_total: 0.0,
+                            on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                            on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                            on_hit_momentum_max_stacks: 0,
+                            on_hit_momentum_duration_secs: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                            on_hit_magnetic_seek_radius: 0.0,
+                            on_hit_magnetic_max_stacks: 0,
+                            on_hit_magnetic_duration_secs: 0.0,
+                            on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                            on_hit_tremor_dmg_reduction_max_total: 0.0,
+                            on_hit_tremor_max_stacks: 0,
+                            on_hit_tremor_duration_secs: 0.0,
+                            on_hit_triage_heal: 0.0,
+                            on_hit_triage_stamina_restore: 0.0,
+                            on_hit_triage_cooldown_secs: 0.0,
+                            on_hit_triage_enemy_cd_refund_secs: 0.0,
+                            bounces_done: 0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },

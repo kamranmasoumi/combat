@@ -78,6 +78,11 @@ ItemsConfig(
         bio_nano_heal_buff_bar_color_rgb: (0.16, 0.96, 0.66),
         bio_nano_anti_heal_debuff_bar_color_rgb: (0.84, 0.22, 0.92),
         heal_popup_color_rgb: (0.24, 1.00, 0.56),
+        vision_steal_buff_bar_color_rgb: (0.28, 0.88, 1.00),
+        vision_steal_debuff_bar_color_rgb: (0.58, 0.34, 0.96),
+        blast_mark_debuff_bar_color_rgb: (1.00, 0.48, 0.12),
+        min_pistol_slow_multiplier: 0.50,
+        pistol_slow_debuff_bar_color_rgb: (0.34, 0.92, 0.24),
     ),
     shop_ui: (
         shop_panel_width_px: 920.0,

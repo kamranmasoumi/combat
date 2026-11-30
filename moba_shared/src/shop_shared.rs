@@ -702,6 +702,11 @@ pub struct StatLimitsConfig {
     pub bio_nano_heal_buff_bar_color_rgb: (f32, f32, f32),
     pub bio_nano_anti_heal_debuff_bar_color_rgb: (f32, f32, f32),
     pub heal_popup_color_rgb: (f32, f32, f32),
+    pub vision_steal_buff_bar_color_rgb: (f32, f32, f32),
+    pub vision_steal_debuff_bar_color_rgb: (f32, f32, f32),
+    pub blast_mark_debuff_bar_color_rgb: (f32, f32, f32),
+    pub min_pistol_slow_multiplier: f32,
+    pub pistol_slow_debuff_bar_color_rgb: (f32, f32, f32),
 }
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -790,6 +795,14 @@ impl ItemsConfig {
         assert!(lim.max_bio_nano_heal_per_sec > 0.0 && lim.max_bio_nano_heal_per_sec.is_finite(), "stat_limits.max_bio_nano_heal_per_sec باید بزرگ‌تر از صفر باشد");
         assert!(lim.max_bio_nano_anti_heal_ratio > 0.0 && lim.max_bio_nano_anti_heal_ratio < 1.0 && lim.max_bio_nano_anti_heal_ratio.is_finite(), "stat_limits.max_bio_nano_anti_heal_ratio باید بین 0 و 1 باشد");
         assert!(lim.max_total_heal_reduction_ratio >= lim.max_bio_nano_anti_heal_ratio && lim.max_total_heal_reduction_ratio <= 0.95 && lim.max_total_heal_reduction_ratio.is_finite(), "stat_limits.max_total_heal_reduction_ratio نامعتبر است");
+        for (name, rgb) in [
+            ("vision_steal_buff_bar_color_rgb", lim.vision_steal_buff_bar_color_rgb),
+            ("vision_steal_debuff_bar_color_rgb", lim.vision_steal_debuff_bar_color_rgb),
+            ("blast_mark_debuff_bar_color_rgb", lim.blast_mark_debuff_bar_color_rgb),
+            ("pistol_slow_debuff_bar_color_rgb", lim.pistol_slow_debuff_bar_color_rgb),
+        ] {
+            assert!((0.0..=1.0).contains(&rgb.0) && (0.0..=1.0).contains(&rgb.1) && (0.0..=1.0).contains(&rgb.2) && rgb.0.is_finite() && rgb.1.is_finite() && rgb.2.is_finite(), "stat_limits.{} نامعتبر است", name);
+        }
         assert!(lim.beam_dps_per_primary_damage > 0.0, "stat_limits.beam_dps_per_primary_damage باید مثبت باشد");
         assert!(lim.beam_charge_per_magazine_bonus > 0.0, "stat_limits.beam_charge_per_magazine_bonus باید مثبت باشد");
         assert!(lim.toxic_dps_per_primary_damage >= 0.0, "stat_limits.toxic_dps_per_primary_damage نامعتبر است");
@@ -799,6 +812,7 @@ impl ItemsConfig {
         assert!((0.0..1.0).contains(&lim.max_beam_attack_speed_slow), "stat_limits.max_beam_attack_speed_slow نامعتبر است");
         assert!((0.05..=1.0).contains(&lim.min_electric_slow_divisor), "stat_limits.min_electric_slow_divisor نامعتبر است");
         assert!((0.05..=1.0).contains(&lim.min_toxic_slow_multiplier), "stat_limits.min_toxic_slow_multiplier نامعتبر است");
+        assert!((0.10..=1.0).contains(&lim.min_pistol_slow_multiplier) && lim.min_pistol_slow_multiplier.is_finite(), "stat_limits.min_pistol_slow_multiplier نامعتبر است");
         assert!(lim.toxic_pool_vertical_tolerance > 0.0, "stat_limits.toxic_pool_vertical_tolerance باید مثبت باشد");
         assert!((0.0..=2.0).contains(&lim.aoe_building_damage_ratio), "stat_limits.aoe_building_damage_ratio نامعتبر است");
         assert!(lim.ancient_destroy_explosion_radius > 0.0, "stat_limits.ancient_destroy_explosion_radius باید مثبت باشد");
@@ -1387,6 +1401,57 @@ pub fn recompute_player_slot_stats(
         (base.pistol.on_hit_reveal_duration_secs
             + growth.pistol_reveal_duration_per_level * levels_gained)
             .max(0.25)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_vision_steal_per_stack = if base.pistol.on_hit_vision_steal_per_stack > 0.0 {
+        base.pistol.on_hit_vision_steal_per_stack
+            + growth.pistol_vision_steal_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_vision_steal_max_stacks = base.pistol.on_hit_vision_steal_max_stacks;
+    p.hero_pistol.on_hit_vision_steal_duration_secs = if base.pistol.on_hit_vision_steal_duration_secs > 0.0 {
+        base.pistol.on_hit_vision_steal_duration_secs
+            + growth.pistol_vision_steal_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_stamina_drain = if base.pistol.on_hit_stamina_drain > 0.0 {
+        (base.pistol.on_hit_stamina_drain
+            + growth.pistol_stamina_drain_per_level * levels_gained)
+            .min(base.pistol.on_hit_stamina_drain_max)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_stamina_drain_max = base.pistol.on_hit_stamina_drain_max;
+    p.hero_pistol.on_hit_blast_mark_damage_per_stack = if base.pistol.on_hit_blast_mark_damage_per_stack > 0.0 {
+        (base.pistol.on_hit_blast_mark_damage_per_stack
+            + growth.pistol_blast_mark_damage_per_level * levels_gained)
+            .min(base.pistol.on_hit_blast_mark_damage_max_per_stack)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_blast_mark_damage_max_per_stack = base.pistol.on_hit_blast_mark_damage_max_per_stack;
+    p.hero_pistol.on_hit_blast_mark_max_stacks = base.pistol.on_hit_blast_mark_max_stacks;
+    p.hero_pistol.on_hit_blast_mark_duration_secs = if base.pistol.on_hit_blast_mark_duration_secs > 0.0 {
+        base.pistol.on_hit_blast_mark_duration_secs
+            + growth.pistol_blast_mark_duration_per_level * levels_gained
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_blast_mark_detonate_radius = base.pistol.on_hit_blast_mark_detonate_radius;
+    p.hero_pistol.on_hit_slow_per_stack = if base.pistol.on_hit_slow_per_stack > 0.0 && base.pistol.on_hit_slow_max_stacks > 0 {
+        let max_per_stack = base.pistol.on_hit_slow_max_total_ratio / (base.pistol.on_hit_slow_max_stacks as f32);
+        (base.pistol.on_hit_slow_per_stack + growth.pistol_slow_per_level * levels_gained)
+            .min(max_per_stack)
+    } else {
+        0.0
+    };
+    p.hero_pistol.on_hit_slow_max_total_ratio = base.pistol.on_hit_slow_max_total_ratio;
+    p.hero_pistol.on_hit_slow_max_stacks = base.pistol.on_hit_slow_max_stacks;
+    p.hero_pistol.on_hit_slow_duration_secs = if base.pistol.on_hit_slow_duration_secs > 0.0 {
+        base.pistol.on_hit_slow_duration_secs + growth.pistol_slow_duration_per_level * levels_gained
     } else {
         0.0
     };
@@ -4153,6 +4218,24 @@ pub fn try_activate_item_ability(
                 p.disarm_total = 0.0;
                 p.bio_nano_anti_heal_active = false;
                 p.bio_nano_anti_heal_ratio = 0.0;
+                p.vision_steal_debuff_stacks = 0;
+                p.vision_steal_debuff_max_stacks = 0;
+                p.vision_steal_debuff_per_stack = 0.0;
+                p.vision_steal_debuff_remaining = 0.0;
+                p.vision_steal_debuff_total = 0.0;
+                p.blast_mark_stacks = 0;
+                p.blast_mark_max_stacks = 0;
+                p.blast_mark_damage_per_stack = 0.0;
+                p.blast_mark_detonate_radius = 0.0;
+                p.blast_mark_remaining = 0.0;
+                p.blast_mark_total = 0.0;
+                p.blast_mark_owner_slot = None;
+                p.pistol_slow_stacks = 0;
+                p.pistol_slow_max_stacks = 0;
+                p.pistol_slow_per_stack = 0.0;
+                p.pistol_slow_max_total_ratio = 0.0;
+                p.pistol_slow_remaining = 0.0;
+                p.pistol_slow_total = 0.0;
             }
             let pos = p.soldier_pos;
             world.pending_fx.push(GameplayFxEvent::CombatPopup {

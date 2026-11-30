@@ -11340,6 +11340,53 @@ fn match_overlay_ui_system(
                             h.pistol.reload_duration_secs,
                             h.pistol.max_range
                         )
+                    } else if h.pistol.on_hit_vision_steal_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Steal {:.1}m x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_vision_steal_per_stack,
+                            h.pistol.on_hit_vision_steal_max_stacks,
+                            h.pistol.on_hit_vision_steal_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_stamina_drain > 0.0 {
+                        format!(
+                            "{:.0} dmg + -{:.0} Stm (Max {:.0}) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_stamina_drain,
+                            h.pistol.on_hit_stamina_drain_max,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_blast_mark_damage_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Blast Mark {:.0}x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_blast_mark_damage_per_stack,
+                            h.pistol.on_hit_blast_mark_max_stacks,
+                            h.pistol.on_hit_blast_mark_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else if h.pistol.on_hit_slow_per_stack > 0.0 {
+                        format!(
+                            "{:.0} dmg + Slow {:.0}%x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_slow_per_stack * 100.0,
+                            h.pistol.on_hit_slow_max_stacks,
+                            h.pistol.on_hit_slow_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
                     } else {
                         format!(
                             "{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",

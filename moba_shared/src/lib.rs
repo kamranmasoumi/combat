@@ -940,6 +940,50 @@ impl GameConfig {
             assert!(hero.level_growth.pistol_damage_per_level >= 0.0 && hero.level_growth.pistol_damage_per_level.is_finite(), "level_growth.pistol_damage_per_level هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.level_growth.pistol_fire_rate_reduction_per_level >= 0.0 && hero.level_growth.pistol_fire_rate_reduction_per_level.is_finite(), "level_growth.pistol_fire_rate_reduction_per_level هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.level_growth.pistol_reveal_duration_per_level >= 0.0 && hero.level_growth.pistol_reveal_duration_per_level.is_finite(), "level_growth.pistol_reveal_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_vision_steal_per_stack >= 0.0 && hero.weapon.on_hit_vision_steal_per_stack.is_finite(), "weapon.on_hit_vision_steal_per_stack هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_vision_steal_duration_secs >= 0.0 && hero.weapon.on_hit_vision_steal_duration_secs.is_finite(), "weapon.on_hit_vision_steal_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            if hero.weapon.on_hit_vision_steal_per_stack > 0.0 {
+                assert!(hero.weapon.on_hit_vision_steal_max_stacks > 0 && hero.weapon.on_hit_vision_steal_duration_secs > 0.0, "weapon.on_hit_vision_steal هیرو '{}' باید max_stacks و duration_secs مثبت داشته باشد", hero.id);
+            }
+            assert!(hero.pistol.on_hit_vision_steal_per_stack >= 0.0 && hero.pistol.on_hit_vision_steal_per_stack.is_finite(), "pistol.on_hit_vision_steal_per_stack هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.pistol.on_hit_vision_steal_duration_secs >= 0.0 && hero.pistol.on_hit_vision_steal_duration_secs.is_finite(), "pistol.on_hit_vision_steal_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            if hero.pistol.on_hit_vision_steal_per_stack > 0.0 {
+                assert!(hero.pistol.on_hit_vision_steal_max_stacks > 0 && hero.pistol.on_hit_vision_steal_duration_secs > 0.0, "pistol.on_hit_vision_steal هیرو '{}' باید max_stacks و duration_secs مثبت داشته باشد", hero.id);
+            }
+            assert!(hero.level_growth.pistol_vision_steal_per_level >= 0.0 && hero.level_growth.pistol_vision_steal_per_level.is_finite(), "level_growth.pistol_vision_steal_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_vision_steal_duration_per_level >= 0.0 && hero.level_growth.pistol_vision_steal_duration_per_level.is_finite(), "level_growth.pistol_vision_steal_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_stamina_drain >= 0.0 && hero.weapon.on_hit_stamina_drain.is_finite(), "weapon.on_hit_stamina_drain هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_stamina_drain_max >= 0.0 && hero.weapon.on_hit_stamina_drain_max.is_finite(), "weapon.on_hit_stamina_drain_max هیرو '{}' نامعتبر است", hero.id);
+            if hero.weapon.on_hit_stamina_drain > 0.0 {
+                assert!(hero.weapon.on_hit_stamina_drain_max >= hero.weapon.on_hit_stamina_drain, "weapon.on_hit_stamina_drain_max هیرو '{}' باید بزرگ‌تر یا مساوی on_hit_stamina_drain باشد", hero.id);
+            }
+            assert!(hero.pistol.on_hit_stamina_drain >= 0.0 && hero.pistol.on_hit_stamina_drain.is_finite(), "pistol.on_hit_stamina_drain هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.pistol.on_hit_stamina_drain_max >= 0.0 && hero.pistol.on_hit_stamina_drain_max.is_finite(), "pistol.on_hit_stamina_drain_max هیرو '{}' نامعتبر است", hero.id);
+            if hero.pistol.on_hit_stamina_drain > 0.0 {
+                assert!(hero.pistol.on_hit_stamina_drain_max >= hero.pistol.on_hit_stamina_drain, "pistol.on_hit_stamina_drain_max هیرو '{}' باید بزرگ‌تر یا مساوی on_hit_stamina_drain باشد", hero.id);
+            }
+            assert!(hero.level_growth.pistol_stamina_drain_per_level >= 0.0 && hero.level_growth.pistol_stamina_drain_per_level.is_finite(), "level_growth.pistol_stamina_drain_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_blast_mark_damage_per_stack >= 0.0 && w_def.on_hit_blast_mark_damage_per_stack.is_finite(), "{}.on_hit_blast_mark_damage_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_blast_mark_damage_max_per_stack >= 0.0 && w_def.on_hit_blast_mark_damage_max_per_stack.is_finite(), "{}.on_hit_blast_mark_damage_max_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_blast_mark_duration_secs >= 0.0 && w_def.on_hit_blast_mark_duration_secs.is_finite(), "{}.on_hit_blast_mark_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_blast_mark_detonate_radius >= 0.0 && w_def.on_hit_blast_mark_detonate_radius.is_finite(), "{}.on_hit_blast_mark_detonate_radius هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_blast_mark_damage_per_stack > 0.0 {
+                    assert!(w_def.on_hit_blast_mark_damage_max_per_stack >= w_def.on_hit_blast_mark_damage_per_stack && w_def.on_hit_blast_mark_max_stacks > 0 && w_def.on_hit_blast_mark_duration_secs > 0.0, "{}.on_hit_blast_mark هیرو '{}' باید max_per_stack، max_stacks و duration_secs معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_blast_mark_damage_per_level >= 0.0 && hero.level_growth.pistol_blast_mark_damage_per_level.is_finite(), "level_growth.pistol_blast_mark_damage_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_blast_mark_duration_per_level >= 0.0 && hero.level_growth.pistol_blast_mark_duration_per_level.is_finite(), "level_growth.pistol_blast_mark_duration_per_level هیرو '{}' نامعتبر است", hero.id);
+            for (w_label, w_def) in [("weapon", &hero.weapon), ("pistol", &hero.pistol)] {
+                assert!(w_def.on_hit_slow_per_stack >= 0.0 && w_def.on_hit_slow_per_stack < 1.0 && w_def.on_hit_slow_per_stack.is_finite(), "{}.on_hit_slow_per_stack هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_slow_max_total_ratio >= 0.0 && w_def.on_hit_slow_max_total_ratio < 1.0 && w_def.on_hit_slow_max_total_ratio.is_finite(), "{}.on_hit_slow_max_total_ratio هیرو '{}' نامعتبر است", w_label, hero.id);
+                assert!(w_def.on_hit_slow_duration_secs >= 0.0 && w_def.on_hit_slow_duration_secs.is_finite(), "{}.on_hit_slow_duration_secs هیرو '{}' نامعتبر است", w_label, hero.id);
+                if w_def.on_hit_slow_per_stack > 0.0 {
+                    assert!(w_def.on_hit_slow_max_stacks > 0 && w_def.on_hit_slow_duration_secs > 0.0 && w_def.on_hit_slow_max_total_ratio >= w_def.on_hit_slow_per_stack, "{}.on_hit_slow هیرو '{}' باید max_stacks، duration_secs و max_total_ratio معتبر داشته باشد", w_label, hero.id);
+                }
+            }
+            assert!(hero.level_growth.pistol_slow_per_level >= 0.0 && hero.level_growth.pistol_slow_per_level.is_finite(), "level_growth.pistol_slow_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_slow_duration_per_level >= 0.0 && hero.level_growth.pistol_slow_duration_per_level.is_finite(), "level_growth.pistol_slow_duration_per_level هیرو '{}' نامعتبر است", hero.id);
             if hero.weapon.weapon_kind == WeaponKind::DualImpactDart {
                 assert!(hero.weapon.damage > 0.0 && hero.weapon.ally_heal_amount > 0.0, "سلاح DualImpactDart هیرو '{}' باید damage و ally_heal_amount بزرگ‌تر از صفر داشته باشد", hero.id);
             }
@@ -1228,7 +1272,19 @@ impl GameConfig {
             hero.vision_range
         };
         let env_bonus = hero.environment.combined(is_night, weather).vision_range_bonus;
-        (base + env_bonus).max(4.0)
+        (base + env_bonus).max(self.map.min_vision_range)
+    }
+
+    pub fn hero_final_vision_range(
+        &self,
+        hero: &HeroDef,
+        match_elapsed_secs: f32,
+        weather: WeatherKind,
+        sonic_vision_mult: f32,
+        vision_flat_delta: f32,
+    ) -> f32 {
+        let base = self.hero_effective_vision(hero, match_elapsed_secs, weather);
+        (base * sonic_vision_mult + vision_flat_delta).max(self.map.min_vision_range)
     }
 
     pub fn weather_duration_bounds(&self, weather: WeatherKind) -> (f32, f32) {
@@ -1359,6 +1415,12 @@ impl GameConfig {
             (0.0..=1.0).contains(&self.map.fog_explored_alpha)
                 && (0.0..=1.0).contains(&self.map.fog_unexplored_alpha),
             "map.fog_explored_alpha و fog_unexplored_alpha باید بین 0 و 1 باشند"
+        );
+        assert!(
+            self.map.min_vision_range > 0.0
+                && self.map.min_vision_range < self.map.base_vision_range
+                && self.map.min_vision_range.is_finite(),
+            "map.min_vision_range باید بزرگ‌تر از صفر و کوچک‌تر از base_vision_range باشد"
         );
         assert!(
             self.map.high_ground_occlusion_min_diff > 0.0
@@ -2429,6 +2491,20 @@ pub struct HeroWeaponDef {
     pub ally_heal_amount: f32,
     pub ally_heal_creep_ratio: f32,
     pub on_hit_reveal_duration_secs: f32,
+    pub on_hit_vision_steal_per_stack: f32,
+    pub on_hit_vision_steal_max_stacks: u32,
+    pub on_hit_vision_steal_duration_secs: f32,
+    pub on_hit_stamina_drain: f32,
+    pub on_hit_stamina_drain_max: f32,
+    pub on_hit_blast_mark_damage_per_stack: f32,
+    pub on_hit_blast_mark_damage_max_per_stack: f32,
+    pub on_hit_blast_mark_max_stacks: u32,
+    pub on_hit_blast_mark_duration_secs: f32,
+    pub on_hit_blast_mark_detonate_radius: f32,
+    pub on_hit_slow_per_stack: f32,
+    pub on_hit_slow_max_total_ratio: f32,
+    pub on_hit_slow_max_stacks: u32,
+    pub on_hit_slow_duration_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2619,6 +2695,13 @@ pub struct HeroLevelGrowth {
     pub pistol_damage_per_level: f32,
     pub pistol_fire_rate_reduction_per_level: f32,
     pub pistol_reveal_duration_per_level: f32,
+    pub pistol_vision_steal_per_level: f32,
+    pub pistol_vision_steal_duration_per_level: f32,
+    pub pistol_stamina_drain_per_level: f32,
+    pub pistol_blast_mark_damage_per_level: f32,
+    pub pistol_blast_mark_duration_per_level: f32,
+    pub pistol_slow_per_level: f32,
+    pub pistol_slow_duration_per_level: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3211,6 +3294,7 @@ pub struct MapConfig {
     pub map_dimensions: (f32, f32),
     pub show_object_labels: bool,
     pub base_vision_range: f32,
+    pub min_vision_range: f32,
     pub high_ground_vision_bonus: f32,
     pub high_ground_occlusion_min_diff: f32,
     pub fog_fade_speed: f32,
@@ -5144,7 +5228,13 @@ pub fn is_swimming_hero_revealed_to_team(
         return true;
     }
     let target_hero = config.active_hero(target.hero_index);
-    let target_vis = config.hero_effective_vision(target_hero, match_elapsed_secs, current_weather);
+    let target_vis = config.hero_final_vision_range(
+        target_hero,
+        match_elapsed_secs,
+        current_weather,
+        1.0,
+        target.vision_steal_flat_delta(),
+    );
 
     players.iter().any(|obs| {
         obs.hero_team == viewer_team
@@ -5152,8 +5242,13 @@ pub fn is_swimming_hero_revealed_to_team(
             && is_pos_in_deep_water(config, obs.soldier_pos)
             && {
                 let obs_hero = config.active_hero(obs.hero_index);
-                let obs_vis =
-                    config.hero_effective_vision(obs_hero, match_elapsed_secs, current_weather);
+                let obs_vis = config.hero_final_vision_range(
+                    obs_hero,
+                    match_elapsed_secs,
+                    current_weather,
+                    1.0,
+                    obs.vision_steal_flat_delta(),
+                );
                 let mutual_range = obs_vis.min(target_vis);
                 obs.soldier_pos.distance(target.soldier_pos) <= mutual_range
             }
@@ -6761,6 +6856,18 @@ pub struct PhysicsBullet {
     pub ally_heal_amount: f32,
     pub ally_heal_creep_ratio: f32,
     pub on_hit_reveal_duration_secs: f32,
+    pub on_hit_vision_steal_per_stack: f32,
+    pub on_hit_vision_steal_max_stacks: u32,
+    pub on_hit_vision_steal_duration_secs: f32,
+    pub on_hit_stamina_drain: f32,
+    pub on_hit_blast_mark_damage_per_stack: f32,
+    pub on_hit_blast_mark_max_stacks: u32,
+    pub on_hit_blast_mark_duration_secs: f32,
+    pub on_hit_blast_mark_detonate_radius: f32,
+    pub on_hit_slow_per_stack: f32,
+    pub on_hit_slow_max_total_ratio: f32,
+    pub on_hit_slow_max_stacks: u32,
+    pub on_hit_slow_duration_secs: f32,
     pub is_shrapnel: bool,
     pub hit_entity_keys: Vec<u64>,
 }
@@ -7761,6 +7868,7 @@ pub struct SharedFogOfWar {
     pub smoke_zones: Vec<(Vec3, f32, f32)>,
     pub wall_zones: Vec<(Vec3, f32, f32, f32, f32)>,
     pub hero_vision_mult: f32,
+    pub hero_vision_flat_delta: f32,
 }
 
 impl SharedFogOfWar {
@@ -8042,6 +8150,7 @@ impl SharedFogOfWar {
             smoke_zones: Vec::new(),
             wall_zones: Vec::new(),
             hero_vision_mult: 1.0,
+            hero_vision_flat_delta: 0.0,
         }
     }
 
@@ -8359,7 +8468,13 @@ impl SharedFogOfWar {
 
         let (hero_ground_y, hero_under_bridge) = self.effective_observer_y(config, hero_pos);
 
-        let base_hero_vision = config.hero_effective_vision(hero, match_elapsed_secs, weather) * self.hero_vision_mult.clamp(0.05, 1.0);
+        let base_hero_vision = config.hero_final_vision_range(
+            hero,
+            match_elapsed_secs,
+            weather,
+            self.hero_vision_mult.clamp(0.05, 1.0),
+            self.hero_vision_flat_delta,
+        );
         let hero_range = base_hero_vision
             + if !hero_under_bridge && hero_ground_y >= config.map.high_ground_occlusion_min_diff {
                 hero.high_ground_vision_bonus
@@ -8618,6 +8733,29 @@ pub struct PlayerSlotState {
     pub sonic_debuff_remaining: f32,
     pub sonic_debuff_total: f32,
     pub sonic_vision_reduction_ratio: f32,
+    pub vision_steal_buff_stacks: u32,
+    pub vision_steal_buff_max_stacks: u32,
+    pub vision_steal_buff_per_stack: f32,
+    pub vision_steal_buff_remaining: f32,
+    pub vision_steal_buff_total: f32,
+    pub vision_steal_debuff_stacks: u32,
+    pub vision_steal_debuff_max_stacks: u32,
+    pub vision_steal_debuff_per_stack: f32,
+    pub vision_steal_debuff_remaining: f32,
+    pub vision_steal_debuff_total: f32,
+    pub blast_mark_stacks: u32,
+    pub blast_mark_max_stacks: u32,
+    pub blast_mark_damage_per_stack: f32,
+    pub blast_mark_detonate_radius: f32,
+    pub blast_mark_remaining: f32,
+    pub blast_mark_total: f32,
+    pub blast_mark_owner_slot: Option<usize>,
+    pub pistol_slow_stacks: u32,
+    pub pistol_slow_max_stacks: u32,
+    pub pistol_slow_per_stack: f32,
+    pub pistol_slow_max_total_ratio: f32,
+    pub pistol_slow_remaining: f32,
+    pub pistol_slow_total: f32,
     pub grenade_slow_remaining: f32,
     pub grenade_slow_total: f32,
     pub grenade_slow_ratio: f32,
@@ -8786,6 +8924,29 @@ pub struct AuthoritativeWorldState {
     pub sonic_debuff_remaining: f32,
     pub sonic_debuff_total: f32,
     pub sonic_vision_reduction_ratio: f32,
+    pub vision_steal_buff_stacks: u32,
+    pub vision_steal_buff_max_stacks: u32,
+    pub vision_steal_buff_per_stack: f32,
+    pub vision_steal_buff_remaining: f32,
+    pub vision_steal_buff_total: f32,
+    pub vision_steal_debuff_stacks: u32,
+    pub vision_steal_debuff_max_stacks: u32,
+    pub vision_steal_debuff_per_stack: f32,
+    pub vision_steal_debuff_remaining: f32,
+    pub vision_steal_debuff_total: f32,
+    pub blast_mark_stacks: u32,
+    pub blast_mark_max_stacks: u32,
+    pub blast_mark_damage_per_stack: f32,
+    pub blast_mark_detonate_radius: f32,
+    pub blast_mark_remaining: f32,
+    pub blast_mark_total: f32,
+    pub blast_mark_owner_slot: Option<usize>,
+    pub pistol_slow_stacks: u32,
+    pub pistol_slow_max_stacks: u32,
+    pub pistol_slow_per_stack: f32,
+    pub pistol_slow_max_total_ratio: f32,
+    pub pistol_slow_remaining: f32,
+    pub pistol_slow_total: f32,
     pub grenade_slow_remaining: f32,
     pub grenade_slow_total: f32,
     pub grenade_slow_ratio: f32,
@@ -8952,6 +9113,22 @@ pub struct ActiveToxicPool {
     pub owner_team: TeamId,
 }
 
+impl PlayerSlotState {
+    pub fn vision_steal_flat_delta(&self) -> f32 {
+        let gain = if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
+            self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack
+        } else {
+            0.0
+        };
+        let loss = if self.vision_steal_debuff_remaining > 0.0 && self.vision_steal_debuff_stacks > 0 {
+            self.vision_steal_debuff_stacks as f32 * self.vision_steal_debuff_per_stack
+        } else {
+            0.0
+        };
+        gain - loss
+    }
+}
+
 impl AuthoritativeWorldState {
     pub fn new_from_config(config: &GameConfig) -> Self {
         let mut targets = Vec::new();
@@ -9050,6 +9227,29 @@ impl AuthoritativeWorldState {
             sonic_debuff_remaining: 0.0,
             sonic_debuff_total: 0.0,
             sonic_vision_reduction_ratio: 0.0,
+            vision_steal_buff_stacks: 0,
+            vision_steal_buff_max_stacks: 0,
+            vision_steal_buff_per_stack: 0.0,
+            vision_steal_buff_remaining: 0.0,
+            vision_steal_buff_total: 0.0,
+            vision_steal_debuff_stacks: 0,
+            vision_steal_debuff_max_stacks: 0,
+            vision_steal_debuff_per_stack: 0.0,
+            vision_steal_debuff_remaining: 0.0,
+            vision_steal_debuff_total: 0.0,
+            blast_mark_stacks: 0,
+            blast_mark_max_stacks: 0,
+            blast_mark_damage_per_stack: 0.0,
+            blast_mark_detonate_radius: 0.0,
+            blast_mark_remaining: 0.0,
+            blast_mark_total: 0.0,
+            blast_mark_owner_slot: None,
+            pistol_slow_stacks: 0,
+            pistol_slow_max_stacks: 0,
+            pistol_slow_per_stack: 0.0,
+            pistol_slow_max_total_ratio: 0.0,
+            pistol_slow_remaining: 0.0,
+            pistol_slow_total: 0.0,
             grenade_slow_remaining: 0.0,
             grenade_slow_total: 0.0,
             grenade_slow_ratio: 0.0,
@@ -9276,6 +9476,20 @@ impl AuthoritativeWorldState {
         }
     }
 
+    pub fn vision_steal_flat_delta(&self) -> f32 {
+        let gain = if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
+            self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack
+        } else {
+            0.0
+        };
+        let loss = if self.vision_steal_debuff_remaining > 0.0 && self.vision_steal_debuff_stacks > 0 {
+            self.vision_steal_debuff_stacks as f32 * self.vision_steal_debuff_per_stack
+        } else {
+            0.0
+        };
+        gain - loss
+    }
+
     pub fn swap_slot_in(&mut self, idx: usize) {
         let p = &mut self.players[idx];
         std::mem::swap(&mut self.active_input, &mut p.active_input);
@@ -9335,6 +9549,29 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.sonic_debuff_remaining, &mut p.sonic_debuff_remaining);
         std::mem::swap(&mut self.sonic_debuff_total, &mut p.sonic_debuff_total);
         std::mem::swap(&mut self.sonic_vision_reduction_ratio, &mut p.sonic_vision_reduction_ratio);
+        std::mem::swap(&mut self.vision_steal_buff_stacks, &mut p.vision_steal_buff_stacks);
+        std::mem::swap(&mut self.vision_steal_buff_max_stacks, &mut p.vision_steal_buff_max_stacks);
+        std::mem::swap(&mut self.vision_steal_buff_per_stack, &mut p.vision_steal_buff_per_stack);
+        std::mem::swap(&mut self.vision_steal_buff_remaining, &mut p.vision_steal_buff_remaining);
+        std::mem::swap(&mut self.vision_steal_buff_total, &mut p.vision_steal_buff_total);
+        std::mem::swap(&mut self.vision_steal_debuff_stacks, &mut p.vision_steal_debuff_stacks);
+        std::mem::swap(&mut self.vision_steal_debuff_max_stacks, &mut p.vision_steal_debuff_max_stacks);
+        std::mem::swap(&mut self.vision_steal_debuff_per_stack, &mut p.vision_steal_debuff_per_stack);
+        std::mem::swap(&mut self.vision_steal_debuff_remaining, &mut p.vision_steal_debuff_remaining);
+        std::mem::swap(&mut self.vision_steal_debuff_total, &mut p.vision_steal_debuff_total);
+        std::mem::swap(&mut self.blast_mark_stacks, &mut p.blast_mark_stacks);
+        std::mem::swap(&mut self.blast_mark_max_stacks, &mut p.blast_mark_max_stacks);
+        std::mem::swap(&mut self.blast_mark_damage_per_stack, &mut p.blast_mark_damage_per_stack);
+        std::mem::swap(&mut self.blast_mark_detonate_radius, &mut p.blast_mark_detonate_radius);
+        std::mem::swap(&mut self.blast_mark_remaining, &mut p.blast_mark_remaining);
+        std::mem::swap(&mut self.blast_mark_total, &mut p.blast_mark_total);
+        std::mem::swap(&mut self.blast_mark_owner_slot, &mut p.blast_mark_owner_slot);
+        std::mem::swap(&mut self.pistol_slow_stacks, &mut p.pistol_slow_stacks);
+        std::mem::swap(&mut self.pistol_slow_max_stacks, &mut p.pistol_slow_max_stacks);
+        std::mem::swap(&mut self.pistol_slow_per_stack, &mut p.pistol_slow_per_stack);
+        std::mem::swap(&mut self.pistol_slow_max_total_ratio, &mut p.pistol_slow_max_total_ratio);
+        std::mem::swap(&mut self.pistol_slow_remaining, &mut p.pistol_slow_remaining);
+        std::mem::swap(&mut self.pistol_slow_total, &mut p.pistol_slow_total);
         std::mem::swap(&mut self.grenade_slow_remaining, &mut p.grenade_slow_remaining);
         std::mem::swap(&mut self.grenade_slow_total, &mut p.grenade_slow_total);
         std::mem::swap(&mut self.grenade_slow_ratio, &mut p.grenade_slow_ratio);
@@ -9848,6 +10085,29 @@ impl AuthoritativeWorldState {
                 sonic_debuff_remaining: 0.0,
                 sonic_debuff_total: 0.0,
                 sonic_vision_reduction_ratio: 0.0,
+                vision_steal_buff_stacks: 0,
+                vision_steal_buff_max_stacks: 0,
+                vision_steal_buff_per_stack: 0.0,
+                vision_steal_buff_remaining: 0.0,
+                vision_steal_buff_total: 0.0,
+                vision_steal_debuff_stacks: 0,
+                vision_steal_debuff_max_stacks: 0,
+                vision_steal_debuff_per_stack: 0.0,
+                vision_steal_debuff_remaining: 0.0,
+                vision_steal_debuff_total: 0.0,
+                blast_mark_stacks: 0,
+                blast_mark_max_stacks: 0,
+                blast_mark_damage_per_stack: 0.0,
+                blast_mark_detonate_radius: 0.0,
+                blast_mark_remaining: 0.0,
+                blast_mark_total: 0.0,
+                blast_mark_owner_slot: None,
+                pistol_slow_stacks: 0,
+                pistol_slow_max_stacks: 0,
+                pistol_slow_per_stack: 0.0,
+                pistol_slow_max_total_ratio: 0.0,
+                pistol_slow_remaining: 0.0,
+                pistol_slow_total: 0.0,
                 grenade_slow_remaining: 0.0,
                 grenade_slow_total: 0.0,
                 grenade_slow_ratio: 0.0,
@@ -10064,6 +10324,29 @@ impl AuthoritativeWorldState {
                 sonic_debuff_remaining: 0.0,
                 sonic_debuff_total: 0.0,
                 sonic_vision_reduction_ratio: 0.0,
+                vision_steal_buff_stacks: 0,
+                vision_steal_buff_max_stacks: 0,
+                vision_steal_buff_per_stack: 0.0,
+                vision_steal_buff_remaining: 0.0,
+                vision_steal_buff_total: 0.0,
+                vision_steal_debuff_stacks: 0,
+                vision_steal_debuff_max_stacks: 0,
+                vision_steal_debuff_per_stack: 0.0,
+                vision_steal_debuff_remaining: 0.0,
+                vision_steal_debuff_total: 0.0,
+                blast_mark_stacks: 0,
+                blast_mark_max_stacks: 0,
+                blast_mark_damage_per_stack: 0.0,
+                blast_mark_detonate_radius: 0.0,
+                blast_mark_remaining: 0.0,
+                blast_mark_total: 0.0,
+                blast_mark_owner_slot: None,
+                pistol_slow_stacks: 0,
+                pistol_slow_max_stacks: 0,
+                pistol_slow_per_stack: 0.0,
+                pistol_slow_max_total_ratio: 0.0,
+                pistol_slow_remaining: 0.0,
+                pistol_slow_total: 0.0,
                 grenade_slow_remaining: 0.0,
                 grenade_slow_total: 0.0,
                 grenade_slow_ratio: 0.0,
@@ -11178,6 +11461,29 @@ impl AuthoritativeWorldState {
         self.sonic_debuff_remaining = 0.0;
         self.sonic_debuff_total = 0.0;
         self.sonic_vision_reduction_ratio = 0.0;
+        self.vision_steal_buff_stacks = 0;
+        self.vision_steal_buff_max_stacks = 0;
+        self.vision_steal_buff_per_stack = 0.0;
+        self.vision_steal_buff_remaining = 0.0;
+        self.vision_steal_buff_total = 0.0;
+        self.vision_steal_debuff_stacks = 0;
+        self.vision_steal_debuff_max_stacks = 0;
+        self.vision_steal_debuff_per_stack = 0.0;
+        self.vision_steal_debuff_remaining = 0.0;
+        self.vision_steal_debuff_total = 0.0;
+        self.blast_mark_stacks = 0;
+        self.blast_mark_max_stacks = 0;
+        self.blast_mark_damage_per_stack = 0.0;
+        self.blast_mark_detonate_radius = 0.0;
+        self.blast_mark_remaining = 0.0;
+        self.blast_mark_total = 0.0;
+        self.blast_mark_owner_slot = None;
+        self.pistol_slow_stacks = 0;
+        self.pistol_slow_max_stacks = 0;
+        self.pistol_slow_per_stack = 0.0;
+        self.pistol_slow_max_total_ratio = 0.0;
+        self.pistol_slow_remaining = 0.0;
+        self.pistol_slow_total = 0.0;
         self.grenade_slow_remaining = 0.0;
         self.grenade_slow_total = 0.0;
         self.grenade_slow_ratio = 0.0;
@@ -11573,6 +11879,79 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.sonic_debuff_remaining.max(0.0),
                             total_secs: self.sonic_debuff_total.max(0.1),
                             color_rgb: items_cfg.stat_limits.sonic_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
+                        let total_gain = self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_vision_steal_buff".to_string(),
+                            item_id: String::new(),
+                            label: format!("FROST SIGHT (x{})", self.vision_steal_buff_stacks),
+                            short_tag: format!("+V{}", self.vision_steal_buff_stacks),
+                            details: vec![
+                                format!("+{:.1}m Vision Range", total_gain),
+                                format!("Stacks: {}/{}", self.vision_steal_buff_stacks, self.vision_steal_buff_max_stacks),
+                            ],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.vision_steal_buff_remaining.max(0.0),
+                            total_secs: self.vision_steal_buff_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.vision_steal_buff_bar_color_rgb,
+                        });
+                    }
+                    if self.vision_steal_debuff_remaining > 0.0 && self.vision_steal_debuff_stacks > 0 {
+                        let total_loss = self.vision_steal_debuff_stacks as f32 * self.vision_steal_debuff_per_stack;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_vision_steal_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("FROST BLIND (x{})", self.vision_steal_debuff_stacks),
+                            short_tag: format!("-V{}", self.vision_steal_debuff_stacks),
+                            details: vec![
+                                format!("-{:.1}m Vision Range", total_loss),
+                                format!("Stacks: {}/{}", self.vision_steal_debuff_stacks, self.vision_steal_debuff_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.vision_steal_debuff_remaining.max(0.0),
+                            total_secs: self.vision_steal_debuff_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.vision_steal_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.blast_mark_remaining > 0.0 && self.blast_mark_stacks > 0 {
+                        let det_dmg = self.blast_mark_stacks as f32 * self.blast_mark_damage_per_stack;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_blast_mark_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("BLAST MARK (x{})", self.blast_mark_stacks),
+                            short_tag: format!("BM{}", self.blast_mark_stacks),
+                            details: vec![
+                                format!("Detonates on Explosion: +{:.0} dmg", det_dmg),
+                                format!("Stacks: {}/{}", self.blast_mark_stacks, self.blast_mark_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.blast_mark_remaining.max(0.0),
+                            total_secs: self.blast_mark_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.blast_mark_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
+                        let slow_ratio = (self.pistol_slow_stacks as f32 * self.pistol_slow_per_stack)
+                            .min(self.pistol_slow_max_total_ratio);
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "pistol_venom_slow_debuff".to_string(),
+                            item_id: String::new(),
+                            label: format!("VENOM SLOW (x{})", self.pistol_slow_stacks),
+                            short_tag: format!("VS{}", self.pistol_slow_stacks),
+                            details: vec![
+                                format!("-{:.0}% Move Speed", slow_ratio * 100.0),
+                                format!("Stacks: {}/{}", self.pistol_slow_stacks, self.pistol_slow_max_stacks),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.pistol_slow_remaining.max(0.0),
+                            total_secs: self.pistol_slow_total.max(0.1),
+                            color_rgb: items_cfg.stat_limits.pistol_slow_debuff_bar_color_rgb,
                         });
                     }
                     if self.grenade_slow_remaining > 0.0 {
@@ -12410,6 +12789,29 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.sonic_debuff_remaining = 0.0;
     world.sonic_debuff_total = 0.0;
     world.sonic_vision_reduction_ratio = 0.0;
+    world.vision_steal_buff_stacks = 0;
+    world.vision_steal_buff_max_stacks = 0;
+    world.vision_steal_buff_per_stack = 0.0;
+    world.vision_steal_buff_remaining = 0.0;
+    world.vision_steal_buff_total = 0.0;
+    world.vision_steal_debuff_stacks = 0;
+    world.vision_steal_debuff_max_stacks = 0;
+    world.vision_steal_debuff_per_stack = 0.0;
+    world.vision_steal_debuff_remaining = 0.0;
+    world.vision_steal_debuff_total = 0.0;
+    world.blast_mark_stacks = 0;
+    world.blast_mark_max_stacks = 0;
+    world.blast_mark_damage_per_stack = 0.0;
+    world.blast_mark_detonate_radius = 0.0;
+    world.blast_mark_remaining = 0.0;
+    world.blast_mark_total = 0.0;
+    world.blast_mark_owner_slot = None;
+    world.pistol_slow_stacks = 0;
+    world.pistol_slow_max_stacks = 0;
+    world.pistol_slow_per_stack = 0.0;
+    world.pistol_slow_max_total_ratio = 0.0;
+    world.pistol_slow_remaining = 0.0;
+    world.pistol_slow_total = 0.0;
     world.grenade_slow_remaining = 0.0;
     world.grenade_slow_total = 0.0;
     world.grenade_slow_ratio = 0.0;
@@ -13079,6 +13481,29 @@ fn shared_drive_single_player(
             world.sonic_debuff_remaining = 0.0;
             world.sonic_debuff_total = 0.0;
             world.sonic_vision_reduction_ratio = 0.0;
+            world.vision_steal_buff_stacks = 0;
+            world.vision_steal_buff_max_stacks = 0;
+            world.vision_steal_buff_per_stack = 0.0;
+            world.vision_steal_buff_remaining = 0.0;
+            world.vision_steal_buff_total = 0.0;
+            world.vision_steal_debuff_stacks = 0;
+            world.vision_steal_debuff_max_stacks = 0;
+            world.vision_steal_debuff_per_stack = 0.0;
+            world.vision_steal_debuff_remaining = 0.0;
+            world.vision_steal_debuff_total = 0.0;
+            world.blast_mark_stacks = 0;
+            world.blast_mark_max_stacks = 0;
+            world.blast_mark_damage_per_stack = 0.0;
+            world.blast_mark_detonate_radius = 0.0;
+            world.blast_mark_remaining = 0.0;
+            world.blast_mark_total = 0.0;
+            world.blast_mark_owner_slot = None;
+            world.pistol_slow_stacks = 0;
+            world.pistol_slow_max_stacks = 0;
+            world.pistol_slow_per_stack = 0.0;
+            world.pistol_slow_max_total_ratio = 0.0;
+            world.pistol_slow_remaining = 0.0;
+            world.pistol_slow_total = 0.0;
             world.grenade_slow_remaining = 0.0;
             world.grenade_slow_total = 0.0;
             world.grenade_slow_ratio = 0.0;
@@ -13699,7 +14124,14 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
-            let hero_move_mult = world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 };
+            let pistol_slow_mult = if world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
+                let slow_ratio = (world.pistol_slow_stacks as f32 * world.pistol_slow_per_stack)
+                    .min(world.pistol_slow_max_total_ratio);
+                (1.0 - slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
+            } else {
+                1.0
+            };
+            let hero_move_mult = (world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * pistol_slow_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 }).max(items_cfg.stat_limits.min_move_speed_multiplier);
             let shallow_mult = hero_cfg.shallow_water_speed_multiplier;
             let deep_mult = hero_cfg.deep_water_speed_multiplier;
 
@@ -13842,15 +14274,24 @@ fn shared_drive_single_player(
             } else {
                 1.0
             };
-            let hero_move_mult = world.hero_move_speed_multiplier
+            let pistol_slow_mult = if world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
+                let slow_ratio = (world.pistol_slow_stacks as f32 * world.pistol_slow_per_stack)
+                    .min(world.pistol_slow_max_total_ratio);
+                (1.0 - slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
+            } else {
+                1.0
+            };
+            let hero_move_mult = (world.hero_move_speed_multiplier
                 * world.toxic_slow_multiplier
                 * cryo_slow_mult
                 * gren_slow_mult
+                * pistol_slow_mult
                 * if world.invisibility_remaining > 0.0 {
                     1.0 + world.invis_move_speed_bonus_pct
                 } else {
                     1.0
-                };
+                })
+                .max(items_cfg.stat_limits.min_move_speed_multiplier);
             let hero_cfg_land = config.active_hero(world.hero_index);
             if world.is_moving && world.effective_stance == Stance::Run {
                 let run_drain = hero_cfg_land.run_stamina_drain_per_sec * dt;
@@ -15070,6 +15511,45 @@ fn step_shooting_and_grenade_spawn(
             world.sonic_vision_reduction_ratio = 0.0;
         }
     }
+    if world.vision_steal_buff_remaining > 0.0 {
+        world.vision_steal_buff_remaining = (world.vision_steal_buff_remaining - dt).max(0.0);
+        if world.vision_steal_buff_remaining <= 0.0 {
+            world.vision_steal_buff_stacks = 0;
+            world.vision_steal_buff_max_stacks = 0;
+            world.vision_steal_buff_per_stack = 0.0;
+            world.vision_steal_buff_total = 0.0;
+        }
+    }
+    if world.vision_steal_debuff_remaining > 0.0 {
+        world.vision_steal_debuff_remaining = (world.vision_steal_debuff_remaining - dt).max(0.0);
+        if world.vision_steal_debuff_remaining <= 0.0 {
+            world.vision_steal_debuff_stacks = 0;
+            world.vision_steal_debuff_max_stacks = 0;
+            world.vision_steal_debuff_per_stack = 0.0;
+            world.vision_steal_debuff_total = 0.0;
+        }
+    }
+    if world.blast_mark_remaining > 0.0 {
+        world.blast_mark_remaining = (world.blast_mark_remaining - dt).max(0.0);
+        if world.blast_mark_remaining <= 0.0 {
+            world.blast_mark_stacks = 0;
+            world.blast_mark_max_stacks = 0;
+            world.blast_mark_damage_per_stack = 0.0;
+            world.blast_mark_detonate_radius = 0.0;
+            world.blast_mark_total = 0.0;
+            world.blast_mark_owner_slot = None;
+        }
+    }
+    if world.pistol_slow_remaining > 0.0 {
+        world.pistol_slow_remaining = (world.pistol_slow_remaining - dt).max(0.0);
+        if world.pistol_slow_remaining <= 0.0 {
+            world.pistol_slow_stacks = 0;
+            world.pistol_slow_max_stacks = 0;
+            world.pistol_slow_per_stack = 0.0;
+            world.pistol_slow_max_total_ratio = 0.0;
+            world.pistol_slow_total = 0.0;
+        }
+    }
     if world.grenade_slow_remaining > 0.0 {
         world.grenade_slow_remaining = (world.grenade_slow_remaining - dt).max(0.0);
         if world.grenade_slow_remaining <= 0.0 {
@@ -15345,6 +15825,18 @@ fn step_shooting_and_grenade_spawn(
                     ally_heal_amount: active_w.ally_heal_amount / (pellets as f32),
                     ally_heal_creep_ratio: active_w.ally_heal_creep_ratio,
                     on_hit_reveal_duration_secs: active_w.on_hit_reveal_duration_secs,
+                    on_hit_vision_steal_per_stack: active_w.on_hit_vision_steal_per_stack,
+                    on_hit_vision_steal_max_stacks: active_w.on_hit_vision_steal_max_stacks,
+                    on_hit_vision_steal_duration_secs: active_w.on_hit_vision_steal_duration_secs,
+                    on_hit_stamina_drain: active_w.on_hit_stamina_drain,
+                    on_hit_blast_mark_damage_per_stack: active_w.on_hit_blast_mark_damage_per_stack,
+                    on_hit_blast_mark_max_stacks: active_w.on_hit_blast_mark_max_stacks,
+                    on_hit_blast_mark_duration_secs: active_w.on_hit_blast_mark_duration_secs,
+                    on_hit_blast_mark_detonate_radius: active_w.on_hit_blast_mark_detonate_radius,
+                    on_hit_slow_per_stack: active_w.on_hit_slow_per_stack,
+                    on_hit_slow_max_total_ratio: active_w.on_hit_slow_max_total_ratio,
+                    on_hit_slow_max_stacks: active_w.on_hit_slow_max_stacks,
+                    on_hit_slow_duration_secs: active_w.on_hit_slow_duration_secs,
                     is_shrapnel: false,
                     hit_entity_keys: Vec::new(),
                 },
@@ -16150,14 +16642,15 @@ fn apply_aoe_explosion(
         }
     }
 
-    // ۲. صدمه AOE به هیروهای دشمن داخل شعاع انفجار
+    // ۲. صدمه AOE به هیروهای دشمن داخل شعاع انفجار (+ انفجار استک‌های Blast Mark)
+    let mut blast_detonations: Vec<(usize, Vec3, u32, f32, f32, bool)> = Vec::new();
     for p_idx in 0..world.players.len() {
         if world.players[p_idx].is_dead || world.players[p_idx].hero_team == owner_team {
             continue;
         }
         let h_pos = world.players[p_idx].soldier_pos + Vec3::Y * 0.9;
         if h_pos.distance(pos) <= aoe_radius {
-            apply_combat_damage_to_hero(
+            let (dealt_dmg, killed, _) = apply_combat_damage_to_hero(
                 world,
                 p_idx,
                 owner_slot,
@@ -16173,7 +16666,107 @@ fn apply_aoe_explosion(
                 config,
                 items_cfg,
             );
+            if dealt_dmg > 0.0 && owner_slot.is_some() {
+                let det_info = {
+                    let victim = &mut world.players[p_idx];
+                    if victim.blast_mark_stacks > 0
+                        && victim.blast_mark_remaining > 0.0
+                        && victim.blast_mark_owner_slot == owner_slot
+                    {
+                        let stacks = victim.blast_mark_stacks;
+                        let det_dmg = stacks as f32 * victim.blast_mark_damage_per_stack;
+                        let det_rad = victim.blast_mark_detonate_radius;
+                        let v_slot = victim.slot_index;
+                        victim.blast_mark_stacks = 0;
+                        victim.blast_mark_max_stacks = 0;
+                        victim.blast_mark_damage_per_stack = 0.0;
+                        victim.blast_mark_detonate_radius = 0.0;
+                        victim.blast_mark_remaining = 0.0;
+                        victim.blast_mark_total = 0.0;
+                        victim.blast_mark_owner_slot = None;
+                        Some((v_slot, stacks, det_dmg, det_rad))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((v_slot, stacks, det_dmg, det_rad)) = det_info {
+                    if v_slot == world.active_slot {
+                        world.blast_mark_stacks = 0;
+                        world.blast_mark_max_stacks = 0;
+                        world.blast_mark_damage_per_stack = 0.0;
+                        world.blast_mark_detonate_radius = 0.0;
+                        world.blast_mark_remaining = 0.0;
+                        world.blast_mark_total = 0.0;
+                        world.blast_mark_owner_slot = None;
+                    }
+                    blast_detonations.push((p_idx, h_pos, stacks, det_dmg, det_rad, killed));
+                }
+            }
         }
+    }
+    for (primed_idx, det_pos, stacks, det_dmg, det_rad, primary_killed) in blast_detonations {
+        if !primary_killed && !world.players[primed_idx].is_dead {
+            apply_combat_damage_to_hero(
+                world,
+                primed_idx,
+                owner_slot,
+                None,
+                None,
+                det_dmg,
+                1.0,
+                false,
+                false,
+                false,
+                false,
+                det_pos,
+                config,
+                items_cfg,
+            );
+        }
+        if det_rad > 0.0 {
+            for splash_idx in 0..world.players.len() {
+                if splash_idx == primed_idx
+                    || world.players[splash_idx].is_dead
+                    || world.players[splash_idx].hero_team == owner_team
+                {
+                    continue;
+                }
+                let s_pos = world.players[splash_idx].soldier_pos + Vec3::Y * 0.9;
+                if s_pos.distance(det_pos) <= det_rad {
+                    apply_combat_damage_to_hero(
+                        world,
+                        splash_idx,
+                        owner_slot,
+                        None,
+                        None,
+                        det_dmg,
+                        1.0,
+                        false,
+                        false,
+                        false,
+                        false,
+                        s_pos,
+                        config,
+                        items_cfg,
+                    );
+                }
+            }
+        }
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos: det_pos + Vec3::Y * 1.4,
+            text: format!("DETONATE x{} (+{:.0})", stacks, det_dmg),
+            color_rgb: items_cfg.stat_limits.blast_mark_debuff_bar_color_rgb,
+        });
+        world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+            pos: det_pos,
+            aoe_radius: det_rad.max(1.5),
+            grenade_kind: GrenadeKind::Explosive,
+            in_water: false,
+            water_y: det_pos.y,
+            trauma_add: config.combat.grenade_explosion_trauma_add * 0.5,
+            trauma_max: config.combat.grenade_explosion_trauma_max,
+            weapon_source: None,
+        });
     }
 
     // ۳. صدمه AOE به سربازان لاین و کمپ‌های دشمن
@@ -17127,6 +17720,216 @@ fn shared_authoritative_react_system(
                     });
                 }
             }
+            if dealt_dmg > 0.0
+                && bullet.on_hit_vision_steal_per_stack > 0.0
+                && bullet.on_hit_vision_steal_max_stacks > 0
+                && bullet.on_hit_vision_steal_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_vision_steal_max_stacks;
+                let per_stack = bullet.on_hit_vision_steal_per_stack;
+                let dur = bullet.on_hit_vision_steal_duration_secs;
+                if !enemy_killed {
+                    let (v_slot, v_stacks, v_max, v_per, v_rem, v_tot) = {
+                        let victim = &mut world.players[enemy_idx];
+                        let new_stacks = (victim.vision_steal_debuff_stacks + 1).min(cap);
+                        victim.vision_steal_debuff_stacks = new_stacks;
+                        victim.vision_steal_debuff_max_stacks = victim.vision_steal_debuff_max_stacks.max(cap);
+                        victim.vision_steal_debuff_per_stack = victim.vision_steal_debuff_per_stack.max(per_stack);
+                        victim.vision_steal_debuff_remaining = victim.vision_steal_debuff_remaining.max(dur);
+                        victim.vision_steal_debuff_total = victim.vision_steal_debuff_total.max(dur);
+                        (
+                            victim.slot_index,
+                            victim.vision_steal_debuff_stacks,
+                            victim.vision_steal_debuff_max_stacks,
+                            victim.vision_steal_debuff_per_stack,
+                            victim.vision_steal_debuff_remaining,
+                            victim.vision_steal_debuff_total,
+                        )
+                    };
+                    if v_slot == world.active_slot {
+                        world.vision_steal_debuff_stacks = v_stacks;
+                        world.vision_steal_debuff_max_stacks = v_max;
+                        world.vision_steal_debuff_per_stack = v_per;
+                        world.vision_steal_debuff_remaining = v_rem;
+                        world.vision_steal_debuff_total = v_tot;
+                    }
+                    let victim_loss = v_stacks as f32 * v_per;
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: impact_pos + Vec3::Y * 1.9,
+                        text: format!("BLIND -{:.1}m ({}/{})", victim_loss, v_stacks, cap),
+                        color_rgb: items_cfg.stat_limits.vision_steal_debuff_bar_color_rgb,
+                    });
+                }
+                if let Some(a_slot) = bullet.owner_slot {
+                    let attacker_sync = world
+                        .players
+                        .iter_mut()
+                        .find(|p| p.slot_index == a_slot && !p.is_dead)
+                        .map(|attacker| {
+                            let new_stacks = (attacker.vision_steal_buff_stacks + 1).min(cap);
+                            attacker.vision_steal_buff_stacks = new_stacks;
+                            attacker.vision_steal_buff_max_stacks = attacker.vision_steal_buff_max_stacks.max(cap);
+                            attacker.vision_steal_buff_per_stack = attacker.vision_steal_buff_per_stack.max(per_stack);
+                            attacker.vision_steal_buff_remaining = attacker.vision_steal_buff_remaining.max(dur);
+                            attacker.vision_steal_buff_total = attacker.vision_steal_buff_total.max(dur);
+                            (
+                                attacker.slot_index,
+                                attacker.soldier_pos,
+                                attacker.vision_steal_buff_stacks,
+                                attacker.vision_steal_buff_max_stacks,
+                                attacker.vision_steal_buff_per_stack,
+                                attacker.vision_steal_buff_remaining,
+                                attacker.vision_steal_buff_total,
+                            )
+                        });
+                    if let Some((slot_i, a_pos, a_stacks, a_max, a_per, a_rem, a_tot)) = attacker_sync {
+                        if slot_i == world.active_slot {
+                            world.vision_steal_buff_stacks = a_stacks;
+                            world.vision_steal_buff_max_stacks = a_max;
+                            world.vision_steal_buff_per_stack = a_per;
+                            world.vision_steal_buff_remaining = a_rem;
+                            world.vision_steal_buff_total = a_tot;
+                        }
+                        let attacker_gain = a_stacks as f32 * a_per;
+                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                            pos: a_pos + Vec3::Y * 2.15,
+                            text: format!("SIGHT +{:.1}m ({}/{})", attacker_gain, a_stacks, cap),
+                            color_rgb: items_cfg.stat_limits.vision_steal_buff_bar_color_rgb,
+                        });
+                    }
+                }
+            }
+            if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_stamina_drain > 0.0 {
+                let (v_slot, actual_drained, new_stamina, new_exhausted, became_exhausted) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let old_stamina = victim.hero_stamina;
+                    let drained_to = (old_stamina - bullet.on_hit_stamina_drain).max(0.0);
+                    let actual = old_stamina - drained_to;
+                    victim.hero_stamina = drained_to;
+                    let was_exhausted = victim.stamina_exhausted;
+                    if drained_to <= 0.0 {
+                        victim.stamina_exhausted = true;
+                    }
+                    (
+                        victim.slot_index,
+                        actual,
+                        victim.hero_stamina,
+                        victim.stamina_exhausted,
+                        !was_exhausted && victim.stamina_exhausted,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.hero_stamina = new_stamina;
+                    world.stamina_exhausted = new_exhausted;
+                }
+                if actual_drained > 0.0 {
+                    let popup_text = if became_exhausted {
+                        format!("-{:.0} STM (EXHAUSTED)", actual_drained)
+                    } else {
+                        format!("-{:.0} STM", actual_drained)
+                    };
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: impact_pos + Vec3::Y * 1.9,
+                        text: popup_text,
+                        color_rgb: items_cfg.stat_limits.stamina_drain_debuff_bar_color_rgb,
+                    });
+                }
+            }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_blast_mark_damage_per_stack > 0.0
+                && bullet.on_hit_blast_mark_max_stacks > 0
+                && bullet.on_hit_blast_mark_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_blast_mark_max_stacks;
+                let per_stack = bullet.on_hit_blast_mark_damage_per_stack;
+                let dur = bullet.on_hit_blast_mark_duration_secs;
+                let det_rad = bullet.on_hit_blast_mark_detonate_radius;
+                let owner_s = bullet.owner_slot;
+                let (v_slot, v_stacks, v_max, v_dmg, v_rad, v_rem, v_tot, v_owner) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let new_stacks = if victim.blast_mark_remaining > 0.0 && victim.blast_mark_owner_slot == owner_s {
+                        (victim.blast_mark_stacks + 1).min(cap)
+                    } else {
+                        1
+                    };
+                    victim.blast_mark_stacks = new_stacks;
+                    victim.blast_mark_max_stacks = cap;
+                    victim.blast_mark_damage_per_stack = per_stack;
+                    victim.blast_mark_detonate_radius = det_rad;
+                    victim.blast_mark_remaining = dur;
+                    victim.blast_mark_total = dur;
+                    victim.blast_mark_owner_slot = owner_s;
+                    (
+                        victim.slot_index,
+                        victim.blast_mark_stacks,
+                        victim.blast_mark_max_stacks,
+                        victim.blast_mark_damage_per_stack,
+                        victim.blast_mark_detonate_radius,
+                        victim.blast_mark_remaining,
+                        victim.blast_mark_total,
+                        victim.blast_mark_owner_slot,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.blast_mark_stacks = v_stacks;
+                    world.blast_mark_max_stacks = v_max;
+                    world.blast_mark_damage_per_stack = v_dmg;
+                    world.blast_mark_detonate_radius = v_rad;
+                    world.blast_mark_remaining = v_rem;
+                    world.blast_mark_total = v_tot;
+                    world.blast_mark_owner_slot = v_owner;
+                }
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.9,
+                    text: format!("PRIMED ({}/{})", v_stacks, cap),
+                    color_rgb: items_cfg.stat_limits.blast_mark_debuff_bar_color_rgb,
+                });
+            }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_slow_per_stack > 0.0
+                && bullet.on_hit_slow_max_stacks > 0
+                && bullet.on_hit_slow_duration_secs > 0.0
+            {
+                let cap = bullet.on_hit_slow_max_stacks;
+                let per_stack = bullet.on_hit_slow_per_stack;
+                let max_ratio = bullet.on_hit_slow_max_total_ratio;
+                let dur = bullet.on_hit_slow_duration_secs;
+                let (v_slot, v_stacks, v_max, v_per, v_max_r, v_rem, v_tot) = {
+                    let victim = &mut world.players[enemy_idx];
+                    let new_stacks = (victim.pistol_slow_stacks + 1).min(cap);
+                    victim.pistol_slow_stacks = new_stacks;
+                    victim.pistol_slow_max_stacks = victim.pistol_slow_max_stacks.max(cap);
+                    victim.pistol_slow_per_stack = victim.pistol_slow_per_stack.max(per_stack);
+                    victim.pistol_slow_max_total_ratio = victim.pistol_slow_max_total_ratio.max(max_ratio);
+                    victim.pistol_slow_remaining = victim.pistol_slow_remaining.max(dur);
+                    victim.pistol_slow_total = victim.pistol_slow_total.max(dur);
+                    (
+                        victim.slot_index,
+                        victim.pistol_slow_stacks,
+                        victim.pistol_slow_max_stacks,
+                        victim.pistol_slow_per_stack,
+                        victim.pistol_slow_max_total_ratio,
+                        victim.pistol_slow_remaining,
+                        victim.pistol_slow_total,
+                    )
+                };
+                if v_slot == world.active_slot {
+                    world.pistol_slow_stacks = v_stacks;
+                    world.pistol_slow_max_stacks = v_max;
+                    world.pistol_slow_per_stack = v_per;
+                    world.pistol_slow_max_total_ratio = v_max_r;
+                    world.pistol_slow_remaining = v_rem;
+                    world.pistol_slow_total = v_tot;
+                }
+                let total_slow_pct = (v_stacks as f32 * v_per).min(v_max_r) * 100.0;
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: impact_pos + Vec3::Y * 1.9,
+                    text: format!("SLOW -{:.0}% ({}/{})", total_slow_pct, v_stacks, cap),
+                    color_rgb: items_cfg.stat_limits.pistol_slow_debuff_bar_color_rgb,
+                });
+            }
             if was_crit && dealt_dmg > 0.0 {
                 let extra = items_cfg.combat_effects.crit_blood_extra_bursts;
                 for _ in 0..extra {
@@ -17225,6 +18028,18 @@ fn shared_authoritative_react_system(
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
                             on_hit_reveal_duration_secs: 0.0,
+                            on_hit_vision_steal_per_stack: 0.0,
+                            on_hit_vision_steal_max_stacks: 0,
+                            on_hit_vision_steal_duration_secs: 0.0,
+                            on_hit_stamina_drain: 0.0,
+                            on_hit_blast_mark_damage_per_stack: 0.0,
+                            on_hit_blast_mark_max_stacks: 0,
+                            on_hit_blast_mark_duration_secs: 0.0,
+                            on_hit_blast_mark_detonate_radius: 0.0,
+                            on_hit_slow_per_stack: 0.0,
+                            on_hit_slow_max_total_ratio: 0.0,
+                            on_hit_slow_max_stacks: 0,
+                            on_hit_slow_duration_secs: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![hero_key],
                         },
@@ -17696,6 +18511,18 @@ fn shared_authoritative_react_system(
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
                             on_hit_reveal_duration_secs: 0.0,
+                            on_hit_vision_steal_per_stack: 0.0,
+                            on_hit_vision_steal_max_stacks: 0,
+                            on_hit_vision_steal_duration_secs: 0.0,
+                            on_hit_stamina_drain: 0.0,
+                            on_hit_blast_mark_damage_per_stack: 0.0,
+                            on_hit_blast_mark_max_stacks: 0,
+                            on_hit_blast_mark_duration_secs: 0.0,
+                            on_hit_blast_mark_detonate_radius: 0.0,
+                            on_hit_slow_per_stack: 0.0,
+                            on_hit_slow_max_total_ratio: 0.0,
+                            on_hit_slow_max_stacks: 0,
+                            on_hit_slow_duration_secs: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![creep_key],
                         },
@@ -17981,6 +18808,18 @@ fn shared_authoritative_react_system(
                                 ally_heal_amount: 0.0,
                                 ally_heal_creep_ratio: 0.0,
                                 on_hit_reveal_duration_secs: 0.0,
+                                on_hit_vision_steal_per_stack: 0.0,
+                                on_hit_vision_steal_max_stacks: 0,
+                                on_hit_vision_steal_duration_secs: 0.0,
+                                on_hit_stamina_drain: 0.0,
+                                on_hit_blast_mark_damage_per_stack: 0.0,
+                                on_hit_blast_mark_max_stacks: 0,
+                                on_hit_blast_mark_duration_secs: 0.0,
+                                on_hit_blast_mark_detonate_radius: 0.0,
+                                on_hit_slow_per_stack: 0.0,
+                                on_hit_slow_max_total_ratio: 0.0,
+                                on_hit_slow_max_stacks: 0,
+                                on_hit_slow_duration_secs: 0.0,
                                 is_shrapnel: true,
                                 hit_entity_keys: Vec::new(),
                             },
@@ -19124,12 +19963,17 @@ fn shared_authoritative_react_system(
                 p.soldier_pos,
                 p.effective_stance,
                 p.hero_scale,
-                config.hero_effective_vision(h, world.match_elapsed_secs, world.current_weather)
-                    * if p.sonic_debuff_remaining > 0.0 {
+                config.hero_final_vision_range(
+                    h,
+                    world.match_elapsed_secs,
+                    world.current_weather,
+                    if p.sonic_debuff_remaining > 0.0 {
                         (1.0 - p.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
                     } else {
                         1.0
                     },
+                    p.vision_steal_flat_delta(),
+                ),
                 h.high_ground_vision_bonus,
             )
         })
@@ -19289,8 +20133,9 @@ fn shared_authoritative_react_system(
             } else {
                 1.0
             };
+            let vision_steal_delta = world.vision_steal_flat_delta();
             world.hero_vision_range = if hero_alive {
-                config.hero_effective_vision(hero, elapsed_secs, cur_weather) * sonic_v_mult
+                config.hero_final_vision_range(hero, elapsed_secs, cur_weather, sonic_v_mult, vision_steal_delta)
             } else {
                 0.0
             };
@@ -19322,6 +20167,7 @@ fn shared_authoritative_react_system(
             }
             let hero_stance = world.effective_stance;
             world.fog_of_war.hero_vision_mult = sonic_v_mult;
+            world.fog_of_war.hero_vision_flat_delta = vision_steal_delta;
             world.fog_of_war.smoke_zones = world
                 .grenade_zones
                 .iter()
@@ -19483,7 +20329,7 @@ fn recompute_team_3d_los_visibility(
             } else {
                 1.0
             };
-            let rng = config.hero_effective_vision(h, elapsed, weather) * sonic_m;
+            let rng = config.hero_final_vision_range(h, elapsed, weather, sonic_m, p.vision_steal_flat_delta());
             let item = (p.soldier_pos, eye, rng, h.high_ground_vision_bonus, 0.0);
             match p.hero_team {
                 TeamId::Dawn => dawn_obs.push(item),
@@ -21101,6 +21947,18 @@ fn step_lane_creeps_system(
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
                             on_hit_reveal_duration_secs: 0.0,
+                            on_hit_vision_steal_per_stack: 0.0,
+                            on_hit_vision_steal_max_stacks: 0,
+                            on_hit_vision_steal_duration_secs: 0.0,
+                            on_hit_stamina_drain: 0.0,
+                            on_hit_blast_mark_damage_per_stack: 0.0,
+                            on_hit_blast_mark_max_stacks: 0,
+                            on_hit_blast_mark_duration_secs: 0.0,
+                            on_hit_blast_mark_detonate_radius: 0.0,
+                            on_hit_slow_per_stack: 0.0,
+                            on_hit_slow_max_total_ratio: 0.0,
+                            on_hit_slow_max_stacks: 0,
+                            on_hit_slow_duration_secs: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
@@ -21988,6 +22846,18 @@ fn step_turrets_system(
                         ally_heal_amount: 0.0,
                         ally_heal_creep_ratio: 0.0,
                         on_hit_reveal_duration_secs: 0.0,
+                        on_hit_vision_steal_per_stack: 0.0,
+                        on_hit_vision_steal_max_stacks: 0,
+                        on_hit_vision_steal_duration_secs: 0.0,
+                        on_hit_stamina_drain: 0.0,
+                        on_hit_blast_mark_damage_per_stack: 0.0,
+                        on_hit_blast_mark_max_stacks: 0,
+                        on_hit_blast_mark_duration_secs: 0.0,
+                        on_hit_blast_mark_detonate_radius: 0.0,
+                        on_hit_slow_per_stack: 0.0,
+                        on_hit_slow_max_total_ratio: 0.0,
+                        on_hit_slow_max_stacks: 0,
+                        on_hit_slow_duration_secs: 0.0,
                         is_shrapnel: false,
                         hit_entity_keys: Vec::new(),
                     },
@@ -22070,6 +22940,18 @@ fn step_turrets_system(
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
                             on_hit_reveal_duration_secs: 0.0,
+                            on_hit_vision_steal_per_stack: 0.0,
+                            on_hit_vision_steal_max_stacks: 0,
+                            on_hit_vision_steal_duration_secs: 0.0,
+                            on_hit_stamina_drain: 0.0,
+                            on_hit_blast_mark_damage_per_stack: 0.0,
+                            on_hit_blast_mark_max_stacks: 0,
+                            on_hit_blast_mark_duration_secs: 0.0,
+                            on_hit_blast_mark_detonate_radius: 0.0,
+                            on_hit_slow_per_stack: 0.0,
+                            on_hit_slow_max_total_ratio: 0.0,
+                            on_hit_slow_max_stacks: 0,
+                            on_hit_slow_duration_secs: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },

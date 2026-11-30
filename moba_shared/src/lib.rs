@@ -935,6 +935,11 @@ impl GameConfig {
             assert!(hero.pistol.ally_heal_amount >= 0.0 && hero.pistol.ally_heal_amount.is_finite(), "pistol.ally_heal_amount هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.pistol.ally_heal_creep_ratio >= 0.0 && hero.pistol.ally_heal_creep_ratio <= 1.0 && hero.pistol.ally_heal_creep_ratio.is_finite(), "pistol.ally_heal_creep_ratio هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.level_growth.ally_heal_per_level >= 0.0 && hero.level_growth.ally_heal_per_level.is_finite(), "level_growth.ally_heal_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.weapon.on_hit_reveal_duration_secs >= 0.0 && hero.weapon.on_hit_reveal_duration_secs.is_finite(), "weapon.on_hit_reveal_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.pistol.on_hit_reveal_duration_secs >= 0.0 && hero.pistol.on_hit_reveal_duration_secs.is_finite(), "pistol.on_hit_reveal_duration_secs هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_damage_per_level >= 0.0 && hero.level_growth.pistol_damage_per_level.is_finite(), "level_growth.pistol_damage_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_fire_rate_reduction_per_level >= 0.0 && hero.level_growth.pistol_fire_rate_reduction_per_level.is_finite(), "level_growth.pistol_fire_rate_reduction_per_level هیرو '{}' نامعتبر است", hero.id);
+            assert!(hero.level_growth.pistol_reveal_duration_per_level >= 0.0 && hero.level_growth.pistol_reveal_duration_per_level.is_finite(), "level_growth.pistol_reveal_duration_per_level هیرو '{}' نامعتبر است", hero.id);
             if hero.weapon.weapon_kind == WeaponKind::DualImpactDart {
                 assert!(hero.weapon.damage > 0.0 && hero.weapon.ally_heal_amount > 0.0, "سلاح DualImpactDart هیرو '{}' باید damage و ally_heal_amount بزرگ‌تر از صفر داشته باشد", hero.id);
             }
@@ -2423,6 +2428,7 @@ pub struct HeroWeaponDef {
     pub on_hit_self_armor_duration_secs: f32,
     pub ally_heal_amount: f32,
     pub ally_heal_creep_ratio: f32,
+    pub on_hit_reveal_duration_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2610,6 +2616,9 @@ pub struct HeroLevelGrowth {
     pub grenade_duration_per_level: f32,
     pub grenade_aoe_per_level: f32,
     pub ally_heal_per_level: f32,
+    pub pistol_damage_per_level: f32,
+    pub pistol_fire_rate_reduction_per_level: f32,
+    pub pistol_reveal_duration_per_level: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6751,6 +6760,7 @@ pub struct PhysicsBullet {
     pub on_hit_self_armor_duration_secs: f32,
     pub ally_heal_amount: f32,
     pub ally_heal_creep_ratio: f32,
+    pub on_hit_reveal_duration_secs: f32,
     pub is_shrapnel: bool,
     pub hit_entity_keys: Vec<u64>,
 }
@@ -13372,8 +13382,14 @@ fn shared_drive_single_player(
                     if !water_visible {
                         continue;
                     }
+                    let e_sonar_rev = world
+                        .players
+                        .iter()
+                        .find(|p| p.slot_index == e_slot)
+                        .is_some_and(|p| p.sonar_revealed_remaining > 0.0);
                     let e_vis_h = SharedFogOfWar::hero_visible_height(config, e_stance, e_scale);
                     if !world.demo_reveal_full_map
+                        && !e_sonar_rev
                         && !(world.is_slot_los_visible_to_team(world.hero_team, e_slot)
                             && world.fog_of_war.is_world_entity_visible(config, e_pos, e_vis_h))
                     {
@@ -15328,6 +15344,7 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_self_armor_duration_secs: active_w.on_hit_self_armor_duration_secs,
                     ally_heal_amount: active_w.ally_heal_amount / (pellets as f32),
                     ally_heal_creep_ratio: active_w.ally_heal_creep_ratio,
+                    on_hit_reveal_duration_secs: active_w.on_hit_reveal_duration_secs,
                     is_shrapnel: false,
                     hit_entity_keys: Vec::new(),
                 },
@@ -17091,6 +17108,25 @@ fn shared_authoritative_react_system(
                 &config,
                 &items_cfg,
             );
+            if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_reveal_duration_secs > 0.0 {
+                let dur = bullet.on_hit_reveal_duration_secs;
+                let was_already_revealed = world.players[enemy_idx].sonar_revealed_remaining > 0.25;
+                world.players[enemy_idx].sonar_revealed_remaining =
+                    world.players[enemy_idx].sonar_revealed_remaining.max(dur);
+                world.players[enemy_idx].sonar_revealed_total_secs =
+                    world.players[enemy_idx].sonar_revealed_total_secs.max(dur);
+                if world.players[enemy_idx].slot_index == world.active_slot {
+                    world.sonar_revealed_remaining = world.sonar_revealed_remaining.max(dur);
+                    world.sonar_revealed_total_secs = world.sonar_revealed_total_secs.max(dur);
+                }
+                if !was_already_revealed {
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: impact_pos + Vec3::Y * 1.9,
+                        text: "TRACKED!".to_string(),
+                        color_rgb: items_cfg.stat_limits.sonar_debuff_bar_color_rgb,
+                    });
+                }
+            }
             if was_crit && dealt_dmg > 0.0 {
                 let extra = items_cfg.combat_effects.crit_blood_extra_bursts;
                 for _ in 0..extra {
@@ -17188,6 +17224,7 @@ fn shared_authoritative_react_system(
                             on_hit_self_armor_duration_secs: 0.0,
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
+                            on_hit_reveal_duration_secs: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![hero_key],
                         },
@@ -17658,6 +17695,7 @@ fn shared_authoritative_react_system(
                             on_hit_self_armor_duration_secs: 0.0,
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
+                            on_hit_reveal_duration_secs: 0.0,
                             is_shrapnel: true,
                             hit_entity_keys: vec![creep_key],
                         },
@@ -17942,6 +17980,7 @@ fn shared_authoritative_react_system(
                                 on_hit_self_armor_duration_secs: 0.0,
                                 ally_heal_amount: 0.0,
                                 ally_heal_creep_ratio: 0.0,
+                                on_hit_reveal_duration_secs: 0.0,
                                 is_shrapnel: true,
                                 hit_entity_keys: Vec::new(),
                             },
@@ -21061,6 +21100,7 @@ fn step_lane_creeps_system(
                             on_hit_self_armor_duration_secs: 0.0,
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
+                            on_hit_reveal_duration_secs: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },
@@ -21947,6 +21987,7 @@ fn step_turrets_system(
                         on_hit_self_armor_duration_secs: 0.0,
                         ally_heal_amount: 0.0,
                         ally_heal_creep_ratio: 0.0,
+                        on_hit_reveal_duration_secs: 0.0,
                         is_shrapnel: false,
                         hit_entity_keys: Vec::new(),
                     },
@@ -22028,6 +22069,7 @@ fn step_turrets_system(
                             on_hit_self_armor_duration_secs: 0.0,
                             ally_heal_amount: 0.0,
                             ally_heal_creep_ratio: 0.0,
+                            on_hit_reveal_duration_secs: 0.0,
                             is_shrapnel: false,
                             hit_entity_keys: Vec::new(),
                         },

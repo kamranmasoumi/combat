@@ -11330,7 +11330,27 @@ fn match_overlay_ui_system(
                         )
                     };
                     spawn_stat_bar_row(sp, "DMG", "Primary Weapon", primary_desc, (h.weapon.damage * h.weapon.pellets_per_shot as f32) / 140.0, Color::srgb(0.98, 0.42, 0.35));
-                    spawn_stat_bar_row(sp, "PST", "Secondary Pistol", format!("{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m", h.pistol.damage, h.pistol.fire_rate_secs, h.pistol.magazine_size, h.pistol.reload_duration_secs, h.pistol.max_range), h.pistol.damage / 40.0, Color::srgb(0.75, 0.80, 0.95));
+                    let pistol_desc = if h.pistol.on_hit_reveal_duration_secs > 0.0 {
+                        format!(
+                            "{:.0} dmg + Track {:.1}s | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.on_hit_reveal_duration_secs,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    } else {
+                        format!(
+                            "{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
+                            h.pistol.damage,
+                            h.pistol.fire_rate_secs,
+                            h.pistol.magazine_size,
+                            h.pistol.reload_duration_secs,
+                            h.pistol.max_range
+                        )
+                    };
+                    spawn_stat_bar_row(sp, "PST", "Secondary Pistol", pistol_desc, h.pistol.damage / 40.0, Color::srgb(0.75, 0.80, 0.95));
                     let (g_desc, g_ratio, g_col) = match h.grenade.kind {
                         GrenadeKind::Explosive => (
                             format!("{:.0} dmg | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.damage, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs),

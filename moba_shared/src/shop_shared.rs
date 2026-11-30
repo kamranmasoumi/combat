@@ -1366,18 +1366,30 @@ pub fn recompute_player_slot_stats(
             .max(0.0);
     }
 
-    // اسلحه دوم (Pistol)
+    // اسلحه دوم (Pistol) با رشد تدریجی در هر لول + بونوس آیتم‌ها
+    let base_pis_rate =
+        (base.pistol.fire_rate_secs - growth.pistol_fire_rate_reduction_per_level * levels_gained)
+            .max(config.combat.min_fire_rate_secs);
     let pis_rate_mult = (1.0 + total_mod.pistol_fire_rate_pct)
         .clamp(lim.min_fire_rate_multiplier, lim.max_fire_rate_multiplier);
     let pis_reload_mult = (1.0 + total_mod.pistol_reload_speed_pct)
         .clamp(lim.min_reload_speed_multiplier, lim.max_reload_speed_multiplier);
 
     p.hero_pistol.fire_rate_secs =
-        (base.pistol.fire_rate_secs / pis_rate_mult).max(config.combat.min_fire_rate_secs);
+        (base_pis_rate / pis_rate_mult).max(config.combat.min_fire_rate_secs);
     p.hero_pistol.reload_duration_secs =
         (base.pistol.reload_duration_secs / pis_reload_mult).max(config.combat.min_reload_duration_secs);
-    p.hero_pistol.damage =
-        (base.pistol.damage + total_mod.pistol_damage_bonus).max(lim.min_weapon_damage);
+    p.hero_pistol.damage = (base.pistol.damage
+        + growth.pistol_damage_per_level * levels_gained
+        + total_mod.pistol_damage_bonus)
+        .max(lim.min_weapon_damage);
+    p.hero_pistol.on_hit_reveal_duration_secs = if base.pistol.on_hit_reveal_duration_secs > 0.0 {
+        (base.pistol.on_hit_reveal_duration_secs
+            + growth.pistol_reveal_duration_per_level * levels_gained)
+            .max(0.25)
+    } else {
+        0.0
+    };
     p.hero_pistol.magazine_size =
         ((base.pistol.magazine_size as i32) + total_mod.pistol_magazine_bonus).max(1) as u32;
     p.hero_pistol.max_range = (base.pistol.max_range + total_mod.pistol_range_bonus)

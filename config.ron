@@ -89,10 +89,10 @@ GameConfig(
                 primary_fire_volume: 1.0,
                 primary_impact_sound: "audio/weapons/vanguard_rifle_impact.wav",
                 primary_impact_volume: 1.0,
-                pistol_fire_sound: "audio/weapons/frost_pistol.wav",
-                pistol_fire_volume: 1.0,
-                pistol_impact_sound: "audio/weapons/frost_pistol_impact.wav",
-                pistol_impact_volume: 1.0,
+                pistol_fire_sound: "audio/weapons/vanguard_tracer_pistol.wav",
+                pistol_fire_volume: 0.96,
+                pistol_impact_sound: "audio/weapons/vanguard_tracer_impact.wav",
+                pistol_impact_volume: 0.94,
             ),
             "hero_frost_sniper": HeroWeaponAudioDef(
                 primary_fire_sound: "audio/weapons/frost_sniper.mpeg",
@@ -973,17 +973,18 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
-                magazine_size: 12,
-                fire_rate_secs: 0.32,
-                reload_duration_secs: 1.50,
-                damage: 14.0,
-                projectile_speed: 82.0,
+                magazine_size: 6,
+                fire_rate_secs: 0.62,
+                reload_duration_secs: 1.75,
+                damage: 11.0,
+                projectile_speed: 88.0,
                 max_range: 18.0,
                 pellets_per_shot: 1,
-                spread_rad: 0.016,
+                spread_rad: 0.012,
                 gravity: 0.0,
                 launch_up_boost: 0.0,
                 aoe_radius: 0.0,
@@ -1008,6 +1009,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 1.6,
             ),
             grenade: HeroGrenadeDef(
                 kind: Smoke,
@@ -1040,6 +1042,9 @@ GameConfig(
                 grenade_duration_per_level: 0.45,
                 grenade_aoe_per_level: 0.22,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 1.4,
+                pistol_fire_rate_reduction_per_level: 0.011,
+                pistol_reveal_duration_per_level: 0.10,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -1097,8 +1102,8 @@ GameConfig(
                 ),
                 pistol: WeaponVfxProfile(
                     shader_path: "shaders/vfx_pistol_bullet.wesl",
-                    core_color_rgb: (1.0, 0.90, 0.45),
-                    edge_color_rgb: (0.25, 0.85, 1.0),
+                    core_color_rgb: (1.0, 0.86, 0.22),
+                    edge_color_rgb: (1.0, 0.34, 0.08),
                     bloom_intensity: 14.0,
                     projectile_radius: 0.024,
                     projectile_length: 0.34,
@@ -1328,6 +1333,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -1363,6 +1369,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Vision,
@@ -1395,6 +1402,9 @@ GameConfig(
                 grenade_duration_per_level: 0.60,
                 grenade_aoe_per_level: 0.55,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -1683,6 +1693,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -1718,6 +1729,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Sonic,
@@ -1750,6 +1762,9 @@ GameConfig(
                 grenade_duration_per_level: 0.22,
                 grenade_aoe_per_level: 0.24,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -2038,6 +2053,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -2073,6 +2089,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Explosive,
@@ -2105,6 +2122,9 @@ GameConfig(
                 grenade_duration_per_level: 0.0,
                 grenade_aoe_per_level: 0.20,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -2393,6 +2413,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -2428,6 +2449,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Slow,
@@ -2460,6 +2482,9 @@ GameConfig(
                 grenade_duration_per_level: 0.28,
                 grenade_aoe_per_level: 0.22,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -2748,6 +2773,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -2783,6 +2809,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Disarm,
@@ -2815,6 +2842,9 @@ GameConfig(
                 grenade_duration_per_level: 0.20,
                 grenade_aoe_per_level: 0.22,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -3103,6 +3133,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -3138,6 +3169,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: Fire,
@@ -3170,6 +3202,9 @@ GameConfig(
                 grenade_duration_per_level: 0.35,
                 grenade_aoe_per_level: 0.22,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -3458,6 +3493,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -3493,6 +3529,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: StaminaDrain,
@@ -3525,6 +3562,9 @@ GameConfig(
                 grenade_duration_per_level: 0.24,
                 grenade_aoe_per_level: 0.22,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -3813,6 +3853,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -3848,6 +3889,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: GravityVortex,
@@ -3880,6 +3922,9 @@ GameConfig(
                 grenade_duration_per_level: 0.28,
                 grenade_aoe_per_level: 0.25,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -4168,6 +4213,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 4.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -4203,6 +4249,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: TectonicWall,
@@ -4235,6 +4282,9 @@ GameConfig(
                 grenade_duration_per_level: 0.35,
                 grenade_aoe_per_level: 0.18,
                 ally_heal_per_level: 0.0,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",
@@ -4523,6 +4573,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 18.0,
                 ally_heal_creep_ratio: 0.35,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
@@ -4558,6 +4609,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
+                on_hit_reveal_duration_secs: 0.0,
             ),
             grenade: HeroGrenadeDef(
                 kind: BioNano,
@@ -4590,6 +4642,9 @@ GameConfig(
                 grenade_duration_per_level: 0.22,
                 grenade_aoe_per_level: 0.14,
                 ally_heal_per_level: 4.5,
+                pistol_damage_per_level: 0.0,
+                pistol_fire_rate_reduction_per_level: 0.0,
+                pistol_reveal_duration_per_level: 0.0,
             ),
             courier: CourierConfig(
                 model_path: "drone.glb",

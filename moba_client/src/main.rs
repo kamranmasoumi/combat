@@ -194,6 +194,7 @@ fn main() {
             grenade_max_charges: h.grenade.max_charges,
             grenade_recharge_remaining: 0.0,
             grenade_throw_duration_secs: h.grenade.throw_duration_secs,
+            grenade_aoe_radius: h.grenade.aoe_radius,
             sonic_debuff_remaining: 0.0,
             sonic_debuff_total: 0.0,
             disarm_remaining: 0.0,
@@ -357,9 +358,15 @@ fn main() {
             (on_enter_ingame_connect_system, setup_scene).chain(),
         )
         .add_systems(OnExit(AppScreenState::InGame), on_exit_ingame_system)
+        .init_resource::<GrenadePreviewState>()
         .add_systems(
             PreUpdate,
-            client_sample_input_system.run_if(in_state(AppScreenState::InGame)),
+            (
+                grenade_preview_input_system,
+                client_sample_input_system,
+            )
+                .chain()
+                .run_if(in_state(AppScreenState::InGame)),
         )
         .add_systems(
             FixedUpdate,
@@ -391,6 +398,7 @@ fn main() {
                     weapon_live_calibration_system,
                     client_receive_snapshot_and_sync_system,
                     camera_follow_system,
+                    grenade_preview_visual_system,
                     soldier_animation_player_system,
                     laser_sight_gizmo_system,
                     cursor_reticle_system,
@@ -4272,6 +4280,7 @@ struct SampleInputExtraParams<'w, 's> {
     hero_hud: Res<'w, LatestHeroSnapshot>,
     audio_q: ResMut<'w, AudioEventQueue>,
     teleport_preview: ResMut<'w, TeleportPreviewState>,
+    grenade_preview: ResMut<'w, GrenadePreviewState>,
     drag_bridge: ResMut<'w, InventoryDragDropBridge>,
     hero_hud_rel_q: Query<'w, 's, &'static RelativeCursorPosition, With<HeroHudRoot>>,
     soldier_root_query: Query<'w, 's, &'static GlobalTransform, With<SoldierMarker>>,
@@ -4430,7 +4439,7 @@ fn client_sample_input_system(
         toggle_crouch_just_pressed: keyboard.just_pressed(KeyCode::ControlLeft)
             || keyboard.just_pressed(KeyCode::ControlRight),
         reload_just_pressed: keyboard.just_pressed(KeyCode::KeyR),
-        grenade_just_pressed: keyboard.just_pressed(KeyCode::KeyF),
+        grenade_just_pressed: ex.grenade_preview.confirm_throw_this_frame,
         space_just_pressed: keyboard.just_pressed(KeyCode::Space),
         space_held: keyboard.pressed(KeyCode::Space),
         vertical_aim_held: !shop_ui.is_open
@@ -4443,12 +4452,18 @@ fn client_sample_input_system(
             && !ex.teleport_preview.active
             && !ex.teleport_preview.suppress_fire_this_frame
             && !ex.teleport_preview.wait_left_release_after_confirm
+            && !ex.grenade_preview.active
+            && !ex.grenade_preview.suppress_fire_this_frame
+            && !ex.grenade_preview.wait_left_release_after_confirm
             && mouse_button.just_pressed(MouseButton::Left),
         fire_held: !alt_held
             && !ui_blocks_pointer
             && !ex.teleport_preview.active
             && !ex.teleport_preview.suppress_fire_this_frame
             && !ex.teleport_preview.wait_left_release_after_confirm
+            && !ex.grenade_preview.active
+            && !ex.grenade_preview.suppress_fire_this_frame
+            && !ex.grenade_preview.wait_left_release_after_confirm
             && mouse_button.pressed(MouseButton::Left),
         aim_ray_origin,
         aim_ray_dir,
@@ -4482,9 +4497,12 @@ fn client_sample_input_system(
         ex.prediction.latest_input = Some(cmd);
     }
     ex.teleport_preview.suppress_fire_this_frame = false;
+    ex.grenade_preview.confirm_throw_this_frame = false;
+    ex.grenade_preview.suppress_fire_this_frame = false;
     shop_ui.suppress_world_click_this_frame = false;
     if !mouse_button.pressed(MouseButton::Left) {
         ex.teleport_preview.wait_left_release_after_confirm = false;
+        ex.grenade_preview.wait_left_release_after_confirm = false;
     }
 }
 
@@ -5854,6 +5872,7 @@ fn laser_sight_gizmo_system(
     config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
     spectator: Res<ClientSpectatorState>,
+    grenade_preview: Res<GrenadePreviewState>,
     muzzle_query: Query<&GlobalTransform, With<MuzzlePoint>>,
     render_state: Res<ClientRenderState>,
     mut core_query: Query<
@@ -5908,6 +5927,7 @@ fn laser_sight_gizmo_system(
 ) {
     let hide_laser = !match_flow.is_in_game()
         || spectator.is_spectator
+        || grenade_preview.active
         || render_state.is_dead
         || render_state.traversal_active
         || render_state.current_locomotion == "swimming";
@@ -17822,6 +17842,7 @@ fn courier_manual_move_input_system(
     mut inspected: ResMut<InspectedUnit>,
     mut hero_move_target: ResMut<HeroClickMoveTarget>,
     mut rbox: RightClickBoxInputParams,
+    mut grenade_preview: ResMut<GrenadePreviewState>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut outgoing: ResMut<ShopOutgoingQueue>,
 ) {
@@ -17863,7 +17884,12 @@ fn courier_manual_move_input_system(
         ));
     }
 
-    if blocked_by_ui {
+    let blocked_by_grenade_preview =
+        grenade_preview.active || grenade_preview.suppress_right_click_this_frame;
+    if grenade_preview.suppress_right_click_this_frame && !mouse.pressed(MouseButton::Right) {
+        grenade_preview.suppress_right_click_this_frame = false;
+    }
+    if blocked_by_ui || blocked_by_grenade_preview {
         if drag_box.active {
             drag_box.active = false;
             drag_box.is_dragging = false;
@@ -20843,5 +20869,485 @@ fn spectator_controls_and_hud_system(
         if **txt != next {
             **txt = next;
         }
+    }
+}
+
+// =============================================================================
+// سیستم پیش‌نمایش قوسی و شعاع انفجار نارنجک (F -> پیش‌نمایش، کلیک چپ -> پرتاب)
+// =============================================================================
+
+#[derive(Resource, Default)]
+struct GrenadePreviewState {
+    active: bool,
+    confirm_throw_this_frame: bool,
+    suppress_fire_this_frame: bool,
+    wait_left_release_after_confirm: bool,
+    suppress_right_click_this_frame: bool,
+}
+
+#[derive(Component)]
+struct GrenadePreviewArcSegment {
+    index: usize,
+    mat_handle: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct GrenadePreviewAoERing {
+    mat_handle: Handle<StandardMaterial>,
+    built_radius: f32,
+}
+
+#[derive(Component)]
+struct GrenadePreviewAoEDisc {
+    mat_handle: Handle<StandardMaterial>,
+    built_radius: f32,
+}
+
+#[derive(Component)]
+struct GrenadePreviewCenterDot {
+    mat_handle: Handle<StandardMaterial>,
+}
+
+fn build_flat_annulus_mesh(inner_radius: f32, outer_radius: f32, segments: usize) -> Mesh {
+    let segs = segments.max(12);
+    let inner = inner_radius.max(0.02);
+    let outer = outer_radius.max(inner + 0.02);
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segs * 2);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(segs * 2);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(segs * 2);
+    let mut indices: Vec<u32> = Vec::with_capacity(segs * 6);
+
+    for i in 0..segs {
+        let angle = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let (s, c) = angle.sin_cos();
+        positions.push([c * inner, 0.0, s * inner]);
+        normals.push([0.0, 1.0, 0.0]);
+        uvs.push([i as f32 / segs as f32, 0.0]);
+
+        positions.push([c * outer, 0.0, s * outer]);
+        normals.push([0.0, 1.0, 0.0]);
+        uvs.push([i as f32 / segs as f32, 1.0]);
+    }
+
+    for i in 0..segs {
+        let next = (i + 1) % segs;
+        let i0 = (i * 2) as u32;
+        let i1 = i0 + 1;
+        let n0 = (next * 2) as u32;
+        let n1 = n0 + 1;
+        indices.extend_from_slice(&[i0, n0, n1, i0, n1, i1]);
+    }
+
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    mesh
+}
+
+#[derive(SystemParam)]
+struct GrenadePreviewInputParams<'w, 's> {
+    match_flow: Res<'w, ClientMatchFlow>,
+    match_result: Res<'w, LatestMatchResult>,
+    spectator: Res<'w, ClientSpectatorState>,
+    pause_state: Res<'w, LatestPauseState>,
+    chat_state: Res<'w, ChatUiState>,
+    shop_ui: Res<'w, ShopUiState>,
+    settings_ui: Res<'w, SettingsUiState>,
+    camera_control: Res<'w, CameraControlState>,
+    demo_session: Res<'w, demo_client::ActiveDemoSession>,
+    render_state: Res<'w, ClientRenderState>,
+    hero_hud: Res<'w, LatestHeroSnapshot>,
+    hero_hud_rel_q: Query<'w, 's, &'static RelativeCursorPosition, With<HeroHudRoot>>,
+    keyboard: Res<'w, ButtonInput<KeyCode>>,
+    mouse_button: Res<'w, ButtonInput<MouseButton>>,
+    audio_q: ResMut<'w, AudioEventQueue>,
+    teleport_preview: ResMut<'w, TeleportPreviewState>,
+}
+
+fn grenade_preview_input_system(
+    mut grenade_preview: ResMut<GrenadePreviewState>,
+    mut p: GrenadePreviewInputParams,
+) {
+    grenade_preview.confirm_throw_this_frame = false;
+
+    let can_use_grenade = p.match_flow.is_in_game()
+        && p.match_result.0.is_none()
+        && !p.spectator.is_spectator
+        && p.pause_state.0.phase == PausePhase::Running
+        && !p.chat_state.is_open
+        && !p.shop_ui.is_open
+        && !p.settings_ui.is_open
+        && !p.render_state.is_dead
+        && !p.render_state.traversal_active
+        && p.render_state.current_locomotion != "swimming";
+
+    if !can_use_grenade || p.hero_hud.0.grenade_charges == 0 || p.teleport_preview.active {
+        if p.keyboard.just_pressed(KeyCode::KeyF)
+            && can_use_grenade
+            && p.hero_hud.0.grenade_charges == 0
+        {
+            p.audio_q.0.push(ClientAudioEvent::EmptyGrenadeClick);
+        }
+        grenade_preview.active = false;
+        return;
+    }
+
+    // دکمه F فقط حالت پیش‌نمایش را فعال/غیرفعال می‌کند و نارنجک را پرتاب نمی‌کند
+    if p.keyboard.just_pressed(KeyCode::KeyF) {
+        grenade_preview.active = !grenade_preview.active;
+        if grenade_preview.active {
+            p.teleport_preview.active = false;
+        }
+        return;
+    }
+
+    if !grenade_preview.active {
+        return;
+    }
+
+    if p.keyboard.just_pressed(KeyCode::Escape)
+        || p.mouse_button.just_pressed(MouseButton::Right)
+    {
+        grenade_preview.active = false;
+        grenade_preview.suppress_right_click_this_frame = true;
+        return;
+    }
+
+    let over_hero_hud = p.hero_hud_rel_q.single().is_ok_and(|rel| {
+        rel.normalized
+            .is_some_and(|pt| (-0.5..=0.5).contains(&pt.x) && (-0.5..=0.5).contains(&pt.y))
+    });
+    let ui_blocks_pointer = p.shop_ui.is_pointer_over_hud_ui
+        || over_hero_hud
+        || p.shop_ui.pending_sell_slot.is_some()
+        || p.shop_ui.is_dragging_item
+        || p.shop_ui.suppress_world_click_this_frame
+        || p.camera_control.is_pointer_over_minimap
+        || p.camera_control.is_dragging_minimap
+        || p.demo_session.is_pointer_over_panel;
+    let alt_held = p.keyboard.pressed(KeyCode::AltLeft) || p.keyboard.pressed(KeyCode::AltRight);
+
+    // با کلیک چپ در حالت پیش‌نمایش، به جای شلیک اسلحه، نارنجک پرتاب می‌شود
+    if !alt_held
+        && !ui_blocks_pointer
+        && !grenade_preview.wait_left_release_after_confirm
+        && p.mouse_button.just_pressed(MouseButton::Left)
+    {
+        grenade_preview.confirm_throw_this_frame = true;
+        grenade_preview.suppress_fire_this_frame = true;
+        grenade_preview.wait_left_release_after_confirm = true;
+        grenade_preview.active = false;
+    }
+}
+
+#[derive(SystemParam)]
+struct GrenadePreviewVisualParams<'w, 's> {
+    config: Res<'w, GameConfig>,
+    physics_world: Res<'w, CustomPhysicsWorld>,
+    render_state: Res<'w, ClientRenderState>,
+    hero_hud: Res<'w, LatestHeroSnapshot>,
+    grenade_preview: Res<'w, GrenadePreviewState>,
+    window_q: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    camera_q: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<MobaCamera>>,
+    map_obj_q: Query<'w, 's, &'static MapObjectId>,
+    arc_q: Query<
+        'w,
+        's,
+        (Entity, &'static GrenadePreviewArcSegment, &'static mut Transform),
+        (
+            Without<GrenadePreviewAoERing>,
+            Without<GrenadePreviewAoEDisc>,
+            Without<GrenadePreviewCenterDot>,
+        ),
+    >,
+    ring_q: Query<
+        'w,
+        's,
+        (Entity, &'static mut GrenadePreviewAoERing, &'static mut Mesh3d, &'static mut Transform),
+        (
+            Without<GrenadePreviewArcSegment>,
+            Without<GrenadePreviewAoEDisc>,
+            Without<GrenadePreviewCenterDot>,
+        ),
+    >,
+    disc_q: Query<
+        'w,
+        's,
+        (Entity, &'static mut GrenadePreviewAoEDisc, &'static mut Mesh3d, &'static mut Transform),
+        (
+            Without<GrenadePreviewArcSegment>,
+            Without<GrenadePreviewAoERing>,
+            Without<GrenadePreviewCenterDot>,
+        ),
+    >,
+    dot_q: Query<
+        'w,
+        's,
+        (Entity, &'static GrenadePreviewCenterDot, &'static mut Transform),
+        (
+            Without<GrenadePreviewArcSegment>,
+            Without<GrenadePreviewAoERing>,
+            Without<GrenadePreviewAoEDisc>,
+        ),
+    >,
+}
+
+fn grenade_preview_visual_system(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut p: GrenadePreviewVisualParams,
+) {
+    if !p.grenade_preview.active {
+        for (ent, _, _) in &p.arc_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for (ent, _, _, _) in &p.ring_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for (ent, _, _, _) in &p.disc_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for (ent, _, _) in &p.dot_q {
+            safe_despawn(&mut commands, ent);
+        }
+        return;
+    }
+
+    let Ok(window) = p.window_q.single() else {
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    let Ok((camera, cam_tf)) = p.camera_q.single() else {
+        return;
+    };
+    let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
+        return;
+    };
+
+    let soldier_pos = p.render_state.soldier_pos;
+    let hero_in_pit = is_point_in_roshan_pit_circle(
+        &p.config.map.roshan_pit,
+        soldier_pos.x,
+        soldier_pos.z,
+        p.config.map.roshan_pit.outer_radius,
+    );
+    let pit_roof_id = format!("{}_roof", p.config.map.roshan_pit.id);
+    let pit_wall_prefix = format!("{}_wall_", p.config.map.roshan_pit.id);
+
+    let resolved = moba_shared::resolve_grenade_landing_point(
+        &p.config,
+        &p.physics_world,
+        soldier_pos,
+        ray.origin,
+        *ray.direction,
+        true,
+        p.render_state.aim_world_dir,
+        |ent| {
+            if let Ok(obj) = p.map_obj_q.get(ent) {
+                if obj.0 == pit_roof_id {
+                    return false;
+                }
+                if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
+                    return false;
+                }
+            }
+            true
+        },
+    );
+
+    let spawn_pos =
+        moba_shared::compute_grenade_spawn_pos(&p.config, soldier_pos, resolved.landing_pos);
+    let solution =
+        moba_shared::compute_grenade_ballistic_solution(&p.config, spawn_pos, resolved.landing_pos);
+    let arc_points = moba_shared::sample_grenade_arc_points(&p.config, spawn_pos, &solution);
+
+    let gt = &p.config.combat.grenade_targeting;
+    let rgb = if resolved.in_range {
+        gt.preview_in_range_color_rgb
+    } else {
+        gt.preview_clamped_color_rgb
+    };
+    let line_color = Color::srgba(rgb.0, rgb.1, rgb.2, gt.preview_line_alpha);
+    let disc_color = Color::srgba(rgb.0, rgb.1, rgb.2, gt.preview_disc_alpha);
+    let emissive = LinearRgba::rgb(
+        rgb.0 * gt.preview_emissive_intensity,
+        rgb.1 * gt.preview_emissive_intensity,
+        rgb.2 * gt.preview_emissive_intensity,
+    );
+
+    // ۱. رندر خط قوسی از هیرو تا نقطه فرود
+    let seg_count = arc_points.len().saturating_sub(1);
+    if p.arc_q.iter().count() != seg_count {
+        for (ent, _, _) in &p.arc_q {
+            safe_despawn(&mut commands, ent);
+        }
+        let seg_mesh = meshes.add(Cylinder::new(gt.preview_arc_tube_radius, 1.0));
+        for i in 0..seg_count {
+            let a = arc_points[i];
+            let b = arc_points[i + 1];
+            let delta = b - a;
+            let len = delta.length().max(1e-4);
+            let mid = (a + b) * 0.5;
+            let rot = Quat::from_rotation_arc(Vec3::Y, delta / len);
+            let mat_handle = materials.add(StandardMaterial {
+                base_color: line_color,
+                emissive,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            });
+            commands.spawn((
+                GrenadePreviewArcSegment {
+                    index: i,
+                    mat_handle: mat_handle.clone(),
+                },
+                Mesh3d(seg_mesh.clone()),
+                MeshMaterial3d(mat_handle),
+                Transform::from_translation(mid)
+                    .with_rotation(rot)
+                    .with_scale(Vec3::new(1.0, len, 1.0)),
+                NotShadowCaster,
+            ));
+        }
+    } else {
+        for (_, seg, mut tf) in &mut p.arc_q {
+            if seg.index < seg_count {
+                let a = arc_points[seg.index];
+                let b = arc_points[seg.index + 1];
+                let delta = b - a;
+                let len = delta.length().max(1e-4);
+                tf.translation = (a + b) * 0.5;
+                tf.rotation = Quat::from_rotation_arc(Vec3::Y, delta / len);
+                tf.scale = Vec3::new(1.0, len, 1.0);
+                if let Some(mut mat) = materials.get_mut(&seg.mat_handle) {
+                    mat.base_color = line_color;
+                    mat.emissive = emissive;
+                }
+            }
+        }
+    }
+
+    // ۲. حلقه بیرونی و دیسک شفاف شعاع انفجار (AoE) دقیقاً روی سطح نقطه فرود
+    let aoe_radius = p.hero_hud.0.grenade_aoe_radius.max(0.25);
+    let ring_pos = resolved.landing_pos + Vec3::Y * gt.preview_ring_surface_offset;
+    let disc_pos = resolved.landing_pos + Vec3::Y * (gt.preview_ring_surface_offset * 0.5);
+
+    if let Some((_, mut ring, mut mesh3d, mut tf)) = p.ring_q.iter_mut().next() {
+        tf.translation = ring_pos;
+        if (ring.built_radius - aoe_radius).abs() > 0.02 {
+            let inner = (aoe_radius - gt.preview_ring_thickness).max(0.05);
+            mesh3d.0 = meshes.add(build_flat_annulus_mesh(
+                inner,
+                aoe_radius,
+                gt.preview_ring_segments,
+            ));
+            ring.built_radius = aoe_radius;
+        }
+        if let Some(mut mat) = materials.get_mut(&ring.mat_handle) {
+            mat.base_color = line_color;
+            mat.emissive = emissive;
+        }
+    } else {
+        let inner = (aoe_radius - gt.preview_ring_thickness).max(0.05);
+        let ring_mesh = meshes.add(build_flat_annulus_mesh(
+            inner,
+            aoe_radius,
+            gt.preview_ring_segments,
+        ));
+        let mat_handle = materials.add(StandardMaterial {
+            base_color: line_color,
+            emissive,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        });
+        commands.spawn((
+            GrenadePreviewAoERing {
+                mat_handle: mat_handle.clone(),
+                built_radius: aoe_radius,
+            },
+            Mesh3d(ring_mesh),
+            MeshMaterial3d(mat_handle),
+            Transform::from_translation(ring_pos),
+            NotShadowCaster,
+        ));
+    }
+
+    if let Some((_, mut disc, mut mesh3d, mut tf)) = p.disc_q.iter_mut().next() {
+        tf.translation = disc_pos;
+        if (disc.built_radius - aoe_radius).abs() > 0.02 {
+            mesh3d.0 = meshes.add(Circle::new(aoe_radius));
+            disc.built_radius = aoe_radius;
+        }
+        if let Some(mut mat) = materials.get_mut(&disc.mat_handle) {
+            mat.base_color = disc_color;
+            mat.emissive = LinearRgba::rgb(
+                rgb.0 * gt.preview_emissive_intensity * 0.35,
+                rgb.1 * gt.preview_emissive_intensity * 0.35,
+                rgb.2 * gt.preview_emissive_intensity * 0.35,
+            );
+        }
+    } else {
+        let disc_mesh = meshes.add(Circle::new(aoe_radius));
+        let mat_handle = materials.add(StandardMaterial {
+            base_color: disc_color,
+            emissive: LinearRgba::rgb(
+                rgb.0 * gt.preview_emissive_intensity * 0.35,
+                rgb.1 * gt.preview_emissive_intensity * 0.35,
+                rgb.2 * gt.preview_emissive_intensity * 0.35,
+            ),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        });
+        commands.spawn((
+            GrenadePreviewAoEDisc {
+                mat_handle: mat_handle.clone(),
+                built_radius: aoe_radius,
+            },
+            Mesh3d(disc_mesh),
+            MeshMaterial3d(mat_handle),
+            Transform::from_translation(disc_pos)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            NotShadowCaster,
+        ));
+    }
+
+    // ۳. نقطه مرکز فرود دقیق
+    let dot_pos = resolved.landing_pos + Vec3::Y * (gt.preview_ring_surface_offset * 1.15);
+    if let Some((_, dot, mut tf)) = p.dot_q.iter_mut().next() {
+        tf.translation = dot_pos;
+        if let Some(mut mat) = materials.get_mut(&dot.mat_handle) {
+            mat.base_color = line_color;
+            mat.emissive = emissive;
+        }
+    } else {
+        let dot_mesh = meshes.add(Sphere::new((gt.preview_arc_tube_radius * 2.4).max(0.08)));
+        let mat_handle = materials.add(StandardMaterial {
+            base_color: line_color,
+            emissive,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
+        commands.spawn((
+            GrenadePreviewCenterDot {
+                mat_handle: mat_handle.clone(),
+            },
+            Mesh3d(dot_mesh),
+            MeshMaterial3d(mat_handle),
+            Transform::from_translation(dot_pos),
+            NotShadowCaster,
+        ));
     }
 }

@@ -579,6 +579,7 @@ impl GameConfig {
         cfg.validate_pause();
         cfg.validate_camera();
         cfg.validate_heroes();
+        cfg.validate_combat();
         cfg.validate_fx();
         cfg.validate_creeps();
         cfg.validate_neutral_camps();
@@ -1553,6 +1554,113 @@ impl GameConfig {
         assert!(self.ping.beam_height > 0.0, "ping.beam_height باید بزرگ‌تر از صفر باشد");
         assert!(self.ping.minimap_pulse_speed > 0.0, "ping.minimap_pulse_speed باید بزرگ‌تر از صفر باشد");
         assert!(self.ping.min_interval_secs.is_finite() && self.ping.min_interval_secs >= 0.0, "ping.min_interval_secs نامعتبر است");
+    }
+
+    pub fn validate_combat(&self) {
+        let c = &self.combat;
+        let gt = &c.grenade_targeting;
+        assert!(
+            c.grenade_min_throw_dist.is_finite() && c.grenade_min_throw_dist >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_min_throw_dist باید نامنفی باشد"
+        );
+        assert!(
+            c.grenade_max_throw_dist.is_finite() && c.grenade_max_throw_dist > c.grenade_min_throw_dist,
+            "خطای بحرانی کانفیگ: combat.grenade_max_throw_dist باید بزرگ‌تر از grenade_min_throw_dist باشد"
+        );
+        assert!(
+            self.physics.gravity_y.is_finite() && self.physics.gravity_y < -0.1,
+            "خطای بحرانی کانفیگ: physics.gravity_y باید منفی باشد"
+        );
+        assert!(
+            self.physics.grenade_gravity_scale.is_finite() && self.physics.grenade_gravity_scale > 0.0,
+            "خطای بحرانی کانفیگ: physics.grenade_gravity_scale باید مثبت باشد"
+        );
+        assert!(
+            self.physics.substeps >= 1,
+            "خطای بحرانی کانفیگ: physics.substeps باید حداقل ۱ باشد"
+        );
+        assert!(
+            self.network.server_tick_rate_hz.is_finite() && self.network.server_tick_rate_hz > 1.0,
+            "خطای بحرانی کانفیگ: network.server_tick_rate_hz نامعتبر است"
+        );
+        assert!(
+            gt.arc_apex_min_extra_height.is_finite() && gt.arc_apex_min_extra_height > 0.05,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.arc_apex_min_extra_height باید مثبت باشد"
+        );
+        assert!(
+            gt.arc_apex_height_per_meter.is_finite() && gt.arc_apex_height_per_meter >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.arc_apex_height_per_meter نامعتبر است"
+        );
+        assert!(
+            gt.arc_apex_max_extra_height.is_finite()
+                && gt.arc_apex_max_extra_height >= gt.arc_apex_min_extra_height,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.arc_apex_max_extra_height باید >= arc_apex_min_extra_height باشد"
+        );
+        assert!(
+            gt.min_flight_time_secs.is_finite() && gt.min_flight_time_secs > 0.05,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.min_flight_time_secs باید بزرگ‌تر از 0.05 باشد"
+        );
+        assert!(
+            gt.max_flight_time_secs.is_finite() && gt.max_flight_time_secs >= gt.min_flight_time_secs,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.max_flight_time_secs باید >= min_flight_time_secs باشد"
+        );
+        assert!(
+            gt.aim_ray_max_distance.is_finite() && gt.aim_ray_max_distance > 10.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.aim_ray_max_distance باید بزرگ‌تر از 10 باشد"
+        );
+        assert!(
+            gt.vertical_sample_ray_start_offset.is_finite() && gt.vertical_sample_ray_start_offset > 1.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.vertical_sample_ray_start_offset باید بزرگ‌تر از 1 باشد"
+        );
+        assert!(
+            gt.vertical_sample_ray_max_dist.is_finite()
+                && gt.vertical_sample_ray_max_dist > gt.vertical_sample_ray_start_offset,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.vertical_sample_ray_max_dist باید بزرگ‌تر از vertical_sample_ray_start_offset باشد"
+        );
+        assert!(
+            gt.canyon_impact_epsilon.is_finite() && gt.canyon_impact_epsilon >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.canyon_impact_epsilon نامعتبر است"
+        );
+        assert!(
+            gt.water_impact_epsilon.is_finite() && gt.water_impact_epsilon >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.water_impact_epsilon نامعتبر است"
+        );
+        assert!(
+            gt.preview_arc_segments >= 4 && gt.preview_arc_segments <= 128,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_arc_segments باید بین 4 تا 128 باشد"
+        );
+        assert!(
+            gt.preview_arc_tube_radius.is_finite() && gt.preview_arc_tube_radius > 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_arc_tube_radius باید مثبت باشد"
+        );
+        assert!(
+            gt.preview_ring_segments >= 12 && gt.preview_ring_segments <= 256,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_ring_segments باید بین 12 تا 256 باشد"
+        );
+        assert!(
+            gt.preview_ring_thickness.is_finite() && gt.preview_ring_thickness > 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_ring_thickness باید مثبت باشد"
+        );
+        assert!(
+            gt.preview_ring_surface_offset.is_finite() && gt.preview_ring_surface_offset >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_ring_surface_offset نامعتبر است"
+        );
+        assert!(
+            gt.preview_disc_alpha.is_finite() && (0.0..=1.0).contains(&gt.preview_disc_alpha),
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_disc_alpha باید بین 0 و 1 باشد"
+        );
+        assert!(
+            gt.preview_line_alpha.is_finite() && (0.0..=1.0).contains(&gt.preview_line_alpha),
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_line_alpha باید بین 0 و 1 باشد"
+        );
+        assert!(
+            gt.preview_emissive_intensity.is_finite() && gt.preview_emissive_intensity >= 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.preview_emissive_intensity نامعتبر است"
+        );
+        assert!(
+            gt.safety_fuse_margin_secs.is_finite() && gt.safety_fuse_margin_secs > 0.0,
+            "خطای بحرانی کانفیگ: combat.grenade_targeting.safety_fuse_margin_secs باید مثبت باشد"
+        );
     }
 
     pub fn validate_audio(&self) {
@@ -2942,6 +3050,7 @@ pub struct CombatConfig {
     pub grenade_vertical_vel: f32,
     pub grenade_explosion_trauma_add: f32,
     pub grenade_explosion_trauma_max: f32,
+    pub grenade_targeting: GrenadeTargetingConfig,
     pub smoke_zone_height: f32,
     pub smoke_inside_vision_radius: f32,
     pub fire_zone_vertical_tolerance: f32,
@@ -3000,6 +3109,32 @@ pub struct CombatConfig {
     pub creep_hero_aggro_max_chase_dist: f32,
     pub respawn_times_per_level: Vec<f32>,
     pub xp_thresholds_per_level: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GrenadeTargetingConfig {
+    pub arc_apex_min_extra_height: f32,
+    pub arc_apex_height_per_meter: f32,
+    pub arc_apex_max_extra_height: f32,
+    pub min_flight_time_secs: f32,
+    pub max_flight_time_secs: f32,
+    pub aim_ray_max_distance: f32,
+    pub vertical_sample_ray_start_offset: f32,
+    pub vertical_sample_ray_max_dist: f32,
+    pub detonate_on_water_surface: bool,
+    pub canyon_impact_epsilon: f32,
+    pub water_impact_epsilon: f32,
+    pub preview_arc_segments: usize,
+    pub preview_arc_tube_radius: f32,
+    pub preview_ring_segments: usize,
+    pub preview_ring_thickness: f32,
+    pub preview_ring_surface_offset: f32,
+    pub preview_disc_alpha: f32,
+    pub preview_line_alpha: f32,
+    pub preview_in_range_color_rgb: (f32, f32, f32),
+    pub preview_clamped_color_rgb: (f32, f32, f32),
+    pub preview_emissive_intensity: f32,
+    pub safety_fuse_margin_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4659,6 +4794,7 @@ pub struct HeroSnapshot {
     pub grenade_max_charges: u32,
     pub grenade_recharge_remaining: f32,
     pub grenade_throw_duration_secs: f32,
+    pub grenade_aoe_radius: f32,
     pub sonic_debuff_remaining: f32,
     pub sonic_debuff_total: f32,
     pub disarm_remaining: f32,
@@ -5446,6 +5582,307 @@ pub fn raycast_water_surface(
         }
     }
     best
+}
+
+
+#[derive(Clone, Copy, Debug)]
+pub struct GrenadeLandingResolution {
+    pub landing_pos: Vec3,
+    pub in_range: bool,
+    pub horizontal_dist: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GrenadeBallisticSolution {
+    pub initial_velocity: Vec3,
+    pub flight_time_secs: f32,
+    pub total_substeps: usize,
+    pub apex_y: f32,
+}
+
+/// محاسبه مختصات شروع پرتاب نارنجک از دست هیرو به سمت نقطه هدف (مشترک بین کلاینت و سرور)
+#[inline]
+pub fn compute_grenade_spawn_pos(config: &GameConfig, soldier_pos: Vec3, target_pos: Vec3) -> Vec3 {
+    let flat_dir = Vec3::new(target_pos.x - soldier_pos.x, 0.0, target_pos.z - soldier_pos.z)
+        .normalize_or_zero();
+    soldier_pos
+        + Vec3::new(0.0, config.combat.grenade_spawn_offset_y, 0.0)
+        + flat_dir * config.combat.grenade_spawn_forward
+}
+
+/// نمونه‌برداری دقیق ارتفاع واقعی سطح (زمین سطح ۰، رودخانه/سطح آب، بستر دره، پایگاه مرتفع، رمپ، پل میانی یا کف غار روشان)
+/// در مختصات افقی (x, z) با استفاده از ری‌کست عمودی سه‌بعدی
+pub fn sample_grenade_surface_y_at<F>(
+    config: &GameConfig,
+    physics_world: &CustomPhysicsWorld,
+    x: f32,
+    z: f32,
+    reference_y: f32,
+    entity_filter: F,
+) -> f32
+where
+    F: Fn(Entity) -> bool,
+{
+    let gt = &config.combat.grenade_targeting;
+    let ray_origin = Vec3::new(x, reference_y + gt.vertical_sample_ray_start_offset, z);
+    let max_dist = gt.vertical_sample_ray_max_dist;
+    let query_groups = CollisionGroups::new(GROUP_GRENADE, GROUP_WORLD);
+
+    let solid_hit = physics_world
+        .cast_ray(ray_origin, Vec3::NEG_Y, max_dist, query_groups, entity_filter)
+        .map(|(_, h)| (h.toi, h.point.y));
+
+    let water_hit = if gt.detonate_on_water_surface {
+        raycast_water_surface(config, ray_origin, Vec3::NEG_Y, max_dist).map(|(t, pt)| (t, pt.y))
+    } else {
+        None
+    };
+
+    match (solid_hit, water_hit) {
+        (Some((st, sy)), Some((wt, wy))) => {
+            if wt < st {
+                wy
+            } else {
+                sy
+            }
+        }
+        (Some((_, sy)), None) => sy,
+        (None, Some((_, wy))) => wy,
+        (None, None) => {
+            if config.map.canyon.enabled {
+                let ch = canyon_sample_height(&config.map.canyon, x, z);
+                if ch < -0.15 {
+                    if gt.detonate_on_water_surface && ch < config.map.canyon.water_y - 0.10 {
+                        return config.map.canyon.water_y;
+                    }
+                    return ch;
+                }
+            }
+            sample_terrain_top_y(config, x, z)
+        }
+    }
+}
+
+/// تعیین نقطه دقیق فرود نارنجک از اشعه نشانگر موس روی تمام سطوح ارتفاعی نقشه (مشترک بین کلاینت و سرور)
+/// - از سطح ۰ به رودخانه/دره، از سطح ۰ به پایگاه مرتفع، از پایگاه به پایین، روی پل میانی، رمپ‌ها و داخل غار روشان
+/// - در صورت خارج بودن نشانگر از حداکثر یا حداقل برد پرتاب، مختصات افقی کلمپ شده و ارتفاع سطح زیر نقطه کلمپ‌شده مجدداً دقیق نمونه‌برداری می‌شود.
+pub fn resolve_grenade_landing_point<F>(
+    config: &GameConfig,
+    physics_world: &CustomPhysicsWorld,
+    soldier_pos: Vec3,
+    aim_ray_origin: Vec3,
+    aim_ray_dir: Vec3,
+    has_aim_ray: bool,
+    fallback_dir: Vec3,
+    entity_filter: F,
+) -> GrenadeLandingResolution
+where
+    F: Fn(Entity) -> bool,
+{
+    let gt = &config.combat.grenade_targeting;
+    let query_groups = CollisionGroups::new(GROUP_GRENADE, GROUP_WORLD);
+    let max_dist = gt.aim_ray_max_distance;
+
+    let raw_target = if has_aim_ray && aim_ray_dir.length_squared() > 1e-6 {
+        let unit_dir = aim_ray_dir.normalize();
+        let solid_hit = physics_world
+            .cast_ray(aim_ray_origin, unit_dir, max_dist, query_groups, &entity_filter)
+            .map(|(_, h)| (h.toi, h.point));
+        let water_hit = if gt.detonate_on_water_surface {
+            raycast_water_surface(config, aim_ray_origin, unit_dir, max_dist)
+        } else {
+            None
+        };
+
+        match (solid_hit, water_hit) {
+            (Some((st, sp)), Some((wt, wp))) => {
+                if wt < st {
+                    wp
+                } else {
+                    sp
+                }
+            }
+            (Some((_, sp)), None) => sp,
+            (None, Some((_, wp))) => wp,
+            (None, None) => {
+                if unit_dir.y.abs() > config.physics.aim_ray_min_dir_y_epsilon {
+                    let t = ((soldier_pos.y - aim_ray_origin.y) / unit_dir.y).clamp(0.0, max_dist);
+                    let pt = aim_ray_origin + unit_dir * t;
+                    let sy = sample_grenade_surface_y_at(
+                        config,
+                        physics_world,
+                        pt.x,
+                        pt.z,
+                        soldier_pos.y,
+                        &entity_filter,
+                    );
+                    Vec3::new(pt.x, sy, pt.z)
+                } else {
+                    let fdir = Vec3::new(fallback_dir.x, 0.0, fallback_dir.z).normalize_or_zero();
+                    let dir = if fdir.length_squared() > 1e-5 { fdir } else { Vec3::NEG_Z };
+                    let pt = soldier_pos + dir * config.combat.grenade_min_throw_dist;
+                    let sy = sample_grenade_surface_y_at(
+                        config,
+                        physics_world,
+                        pt.x,
+                        pt.z,
+                        soldier_pos.y,
+                        &entity_filter,
+                    );
+                    Vec3::new(pt.x, sy, pt.z)
+                }
+            }
+        }
+    } else {
+        let fdir = Vec3::new(fallback_dir.x, 0.0, fallback_dir.z).normalize_or_zero();
+        let dir = if fdir.length_squared() > 1e-5 { fdir } else { Vec3::NEG_Z };
+        let pt = soldier_pos + dir * config.combat.grenade_min_throw_dist;
+        let sy = sample_grenade_surface_y_at(
+            config,
+            physics_world,
+            pt.x,
+            pt.z,
+            soldier_pos.y,
+            &entity_filter,
+        );
+        Vec3::new(pt.x, sy, pt.z)
+    };
+
+    let flat_delta = Vec2::new(raw_target.x - soldier_pos.x, raw_target.z - soldier_pos.z);
+    let raw_horiz_dist = flat_delta.length();
+    let min_d = config.combat.grenade_min_throw_dist;
+    let max_d = config.combat.grenade_max_throw_dist;
+    let in_range = raw_horiz_dist <= max_d + 1e-3;
+
+    let (landing_pos, horizontal_dist) = if raw_horiz_dist > max_d || raw_horiz_dist < min_d {
+        let clamped_dist = raw_horiz_dist.clamp(min_d, max_d);
+        let dir_xz = if raw_horiz_dist > 1e-4 {
+            flat_delta / raw_horiz_dist
+        } else {
+            let fdir = Vec2::new(fallback_dir.x, fallback_dir.z).normalize_or_zero();
+            if fdir.length_squared() > 1e-5 { fdir } else { Vec2::new(0.0, -1.0) }
+        };
+        let cx = soldier_pos.x + dir_xz.x * clamped_dist;
+        let cz = soldier_pos.z + dir_xz.y * clamped_dist;
+        let ref_y = soldier_pos.y.max(raw_target.y);
+        let exact_y = sample_grenade_surface_y_at(
+            config,
+            physics_world,
+            cx,
+            cz,
+            ref_y,
+            &entity_filter,
+        );
+        (Vec3::new(cx, exact_y, cz), clamped_dist)
+    } else {
+        (raw_target, raw_horiz_dist)
+    };
+
+    GrenadeLandingResolution {
+        landing_pos,
+        in_range,
+        horizontal_dist,
+    }
+}
+
+/// حلگر بالستیک دقیق و خودکفا با لحاظ کردن گرانش، مقیاس گرانش، میرایی خطی (linear_damping) و گام‌های فیزیک (substeps)
+/// خروجی دقیقاً همان سرعت اولیه‌ای است که در `step_custom_physics_simulation_system` باعث فرود میلی‌متری نارنجک روی `target_pos` می‌شود.
+pub fn compute_grenade_ballistic_solution(
+    config: &GameConfig,
+    spawn_pos: Vec3,
+    target_pos: Vec3,
+) -> GrenadeBallisticSolution {
+    let gt = &config.combat.grenade_targeting;
+    let g_y = config.physics.gravity_y * config.physics.grenade_gravity_scale;
+    let g_mag = (-g_y).max(0.1);
+    let gravity_vec = Vec3::new(0.0, g_y, 0.0);
+
+    let target_center = target_pos + Vec3::Y * config.physics.grenade_collider_radius;
+    let horiz_dist = Vec2::new(
+        target_center.x - spawn_pos.x,
+        target_center.z - spawn_pos.z,
+    )
+    .length();
+
+    let extra_apex = (gt.arc_apex_min_extra_height + horiz_dist * gt.arc_apex_height_per_meter)
+        .clamp(gt.arc_apex_min_extra_height, gt.arc_apex_max_extra_height);
+    let apex_y = spawn_pos.y.max(target_center.y) + extra_apex;
+
+    let h_up = (apex_y - spawn_pos.y).max(0.05);
+    let h_down = (apex_y - target_center.y).max(0.05);
+    let raw_flight_time = (2.0 * h_up / g_mag).sqrt() + (2.0 * h_down / g_mag).sqrt();
+    let flight_time_secs = raw_flight_time.clamp(gt.min_flight_time_secs, gt.max_flight_time_secs);
+
+    let fixed_dt = 1.0_f32 / (config.network.server_tick_rate_hz as f32);
+    let substeps = config.physics.substeps.max(1);
+    let sub_dt = fixed_dt / (substeps as f32);
+    let total_substeps = ((flight_time_secs / sub_dt).round() as usize).max(1);
+    let exact_flight_time = (total_substeps as f32) * sub_dt;
+
+    // معادله دقیق گام‌به‌گام فیزیک:
+    // v_k = d * (v_{k-1} + g * sub_dt),  p_k = p_{k-1} + v_k * sub_dt
+    // در نتیجه: p_N = p_0 + coeff_v * v_0 + coeff_g * g
+    let lin_damp = (1.0 - config.physics.grenade_linear_damping * sub_dt).clamp(0.0, 1.0);
+    let mut d_pow = 1.0_f32;
+    let mut sum_d_inner = 0.0_f32;
+    let mut coeff_v = 0.0_f32;
+    let mut coeff_g = 0.0_f32;
+    for _ in 0..total_substeps {
+        d_pow *= lin_damp;
+        sum_d_inner += d_pow;
+        coeff_v += d_pow * sub_dt;
+        coeff_g += sum_d_inner * sub_dt * sub_dt;
+    }
+
+    let initial_velocity = if coeff_v.abs() > 1e-6 {
+        (target_center - spawn_pos - gravity_vec * coeff_g) / coeff_v
+    } else {
+        Vec3::ZERO
+    };
+
+    GrenadeBallisticSolution {
+        initial_velocity,
+        flight_time_secs: exact_flight_time,
+        total_substeps,
+        apex_y,
+    }
+}
+
+/// تولید نقاط دقیق مسیر قوسی نارنجک برای پیش‌نمایش کلاینت، دقیقاً منطبق بر شبیه‌سازی فیزیک سرور
+pub fn sample_grenade_arc_points(
+    config: &GameConfig,
+    spawn_pos: Vec3,
+    solution: &GrenadeBallisticSolution,
+) -> Vec<Vec3> {
+    let segs = config.combat.grenade_targeting.preview_arc_segments.max(2);
+    let fixed_dt = 1.0_f32 / (config.network.server_tick_rate_hz as f32);
+    let substeps = config.physics.substeps.max(1);
+    let sub_dt = fixed_dt / (substeps as f32);
+    let gravity = Vec3::new(0.0, config.physics.gravity_y * config.physics.grenade_gravity_scale, 0.0);
+    let lin_damp = (1.0 - config.physics.grenade_linear_damping * sub_dt).clamp(0.0, 1.0);
+
+    let total = solution.total_substeps.max(1);
+    let mut sim_points = Vec::with_capacity(total + 1);
+    let mut pos = spawn_pos;
+    let mut vel = solution.initial_velocity;
+    sim_points.push(pos);
+    for _ in 0..total {
+        vel += gravity * sub_dt;
+        vel *= lin_damp;
+        pos += vel * sub_dt;
+        sim_points.push(pos);
+    }
+
+    let mut out = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let frac = (i as f32) / (segs as f32);
+        let fidx = frac * (total as f32);
+        let lo = (fidx.floor() as usize).min(total);
+        let hi = (lo + 1).min(total);
+        let t = fidx - (lo as f32);
+        out.push(sim_points[lo].lerp(sim_points[hi], t));
+    }
+    out
 }
 
 /// کامپوننت غیرفعال‌سازی کولایدر (برای اهداف منهدم‌شده)
@@ -6950,6 +7387,7 @@ pub struct PhysicsGrenade {
     pub effect_strength: f32,
     pub secondary_effect_strength: f32,
     pub throw_yaw: f32,
+    pub impacted_pos: Option<Vec3>,
 }
 
 #[derive(Component)]
@@ -7757,6 +8195,7 @@ pub fn grenade_physics_bundle(
             effect_strength,
             secondary_effect_strength,
             throw_yaw,
+            impacted_pos: None,
         },
         CustomRigidBody::Dynamic,
         CustomCollider::ball(config.physics.grenade_collider_radius),
@@ -8862,6 +9301,7 @@ pub struct PlayerSlotState {
     pub reload_remaining: Option<f32>,
     pub grenade_elapsed_and_duration: Option<(f32, f32)>,
     pub grenade_spawned_for_throw: bool,
+    pub pending_grenade_target_pos: Option<Vec3>,
     pub is_dead: bool,
     pub death_anim_name: String,
     pub respawn_remaining: f32,
@@ -9095,6 +9535,7 @@ pub struct AuthoritativeWorldState {
     pub reload_remaining: Option<f32>,
     pub grenade_elapsed_and_duration: Option<(f32, f32)>,
     pub grenade_spawned_for_throw: bool,
+    pub pending_grenade_target_pos: Option<Vec3>,
     pub is_dead: bool,
     pub death_anim_name: String,
     pub respawn_remaining: f32,
@@ -9560,6 +10001,7 @@ impl AuthoritativeWorldState {
             reload_remaining: None,
             grenade_elapsed_and_duration: None,
             grenade_spawned_for_throw: false,
+            pending_grenade_target_pos: None,
             is_dead: false,
             death_anim_name: String::new(),
             respawn_remaining: 0.0,
@@ -10024,6 +10466,7 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.reload_remaining, &mut p.reload_remaining);
         std::mem::swap(&mut self.grenade_elapsed_and_duration, &mut p.grenade_elapsed_and_duration);
         std::mem::swap(&mut self.grenade_spawned_for_throw, &mut p.grenade_spawned_for_throw);
+        std::mem::swap(&mut self.pending_grenade_target_pos, &mut p.pending_grenade_target_pos);
         std::mem::swap(&mut self.is_dead, &mut p.is_dead);
         std::mem::swap(&mut self.death_anim_name, &mut p.death_anim_name);
         std::mem::swap(&mut self.respawn_remaining, &mut p.respawn_remaining);
@@ -10601,6 +11044,7 @@ impl AuthoritativeWorldState {
                 reload_remaining: None,
                 grenade_elapsed_and_duration: None,
                 grenade_spawned_for_throw: false,
+                pending_grenade_target_pos: None,
                 is_dead: false,
                 death_anim_name: "die_1".to_string(),
                 respawn_remaining: 0.0,
@@ -10881,6 +11325,7 @@ impl AuthoritativeWorldState {
                 reload_remaining: None,
                 grenade_elapsed_and_duration: None,
                 grenade_spawned_for_throw: false,
+                pending_grenade_target_pos: None,
                 is_dead: false,
                 death_anim_name: "die_1".to_string(),
                 respawn_remaining: 0.0,
@@ -12334,6 +12779,7 @@ impl AuthoritativeWorldState {
                 grenade_max_charges: self.hero_grenade.max_charges,
                 grenade_recharge_remaining: self.grenade_recharge_remaining.max(0.0),
                 grenade_throw_duration_secs: self.hero_grenade.throw_duration_secs,
+                grenade_aoe_radius: self.hero_grenade.aoe_radius,
                 sonic_debuff_remaining: self.sonic_debuff_remaining.max(0.0),
                 sonic_debuff_total: self.sonic_debuff_total.max(0.0),
                 disarm_remaining: self.disarm_remaining.max(0.0),
@@ -13863,6 +14309,7 @@ fn step_custom_physics_simulation_system(
             &CustomCollider,
             &DynamicBodyProps,
             &CollisionGroups,
+            Option<&mut PhysicsGrenade>,
         ),
         Without<PhysicsSoldier>,
     >,
@@ -13890,7 +14337,11 @@ fn step_custom_physics_simulation_system(
     for _ in 0..substeps {
         let mut grenade_positions: Vec<(Entity, Vec3, f32)> = Vec::new();
 
-        for (entity, mut tf, mut vel, collider, props, groups) in &mut dynamic_query {
+        for (entity, mut tf, mut vel, collider, props, groups, mut grenade_opt) in &mut dynamic_query {
+            if grenade_opt.as_ref().is_some_and(|g| g.impacted_pos.is_some()) {
+                continue;
+            }
+
             vel.linear += gravity * props.gravity_scale * sub_dt;
             let lin_damp = (1.0 - props.linear_damping * sub_dt).clamp(0.0, 1.0);
             let ang_damp = (1.0 - props.angular_damping * sub_dt).clamp(0.0, 1.0);
@@ -13905,12 +14356,52 @@ fn step_custom_physics_simulation_system(
             }
 
             let radius = collider.effective_ball_radius();
+            let prev_pos = tf.translation;
             let step_vec = vel.linear * sub_dt;
             let step_len = step_vec.length();
+            let is_grenade = grenade_opt.is_some();
 
-            if props.ccd_enabled && step_len > radius * 0.65 {
+            // برای نارنجک‌ها همیشه CCD دقیق در تمام سطوح ارتفاعی (زمین، پایگاه، پل، رمپ، دره و سطح آب) اجرا می‌شود
+            if is_grenade && step_len > 1e-5 {
+                let unit_dir = step_vec / step_len;
+                let solid_hit = physics_world.cast_ray(
+                    prev_pos,
+                    unit_dir,
+                    step_len + radius,
+                    *groups,
+                    |_| true,
+                );
+                let water_hit = if config.combat.grenade_targeting.detonate_on_water_surface {
+                    raycast_water_surface(&config, prev_pos, unit_dir, step_len + radius)
+                } else {
+                    None
+                };
+
+                let chosen_impact = match (solid_hit, water_hit) {
+                    (Some((_, sh)), Some((wt, wp))) => {
+                        if wt < sh.toi {
+                            Some(wp)
+                        } else {
+                            Some(sh.point)
+                        }
+                    }
+                    (Some((_, sh)), None) => Some(sh.point),
+                    (None, Some((_, wp))) => Some(wp),
+                    (None, None) => None,
+                };
+
+                if let Some(impact_pt) = chosen_impact {
+                    tf.translation = impact_pt;
+                    vel.linear = Vec3::ZERO;
+                    vel.angular = Vec3::ZERO;
+                    if let Some(ref mut g) = grenade_opt {
+                        g.impacted_pos = Some(impact_pt);
+                    }
+                    continue;
+                }
+            } else if props.ccd_enabled && step_len > radius * 0.65 {
                 if let Some((_hit_ent, hit)) = physics_world.cast_ray(
-                    tf.translation,
+                    prev_pos,
                     step_vec / step_len,
                     step_len + radius,
                     *groups,
@@ -13925,18 +14416,24 @@ fn step_custom_physics_simulation_system(
                             - normal_vel * props.restitution;
                         vel.angular *= 0.85;
                     }
-                    if (groups.memberships & GROUP_GRENADE) != 0 {
-                        grenade_positions.push((entity, tf.translation, radius));
-                    }
                     continue;
                 }
             }
 
             tf.translation += step_vec;
 
+            let mut grenade_impacted = false;
             for entry in &physics_world.static_colliders {
                 if entry.disabled || !groups.interacts_with(entry.groups) {
                     continue;
+                }
+                // داخل دره حفرشده، صفحه صاف زمین سطح ۰ نباید مانع سقوط نارنجک به داخل رودخانه شود
+                if entry.bounding_radius > 200.0 {
+                    if let Some(ref canyon) = physics_world.canyon {
+                        if canyon_sample_height(canyon, tf.translation.x, tf.translation.z) < -0.15 {
+                            continue;
+                        }
+                    }
                 }
                 let max_r = entry.bounding_radius + radius;
                 if tf.translation.distance_squared(entry.translation) > max_r * max_r {
@@ -13944,6 +14441,16 @@ fn step_custom_physics_simulation_system(
                 }
 
                 if let Some(contact) = sphere_vs_static_collider(tf.translation, radius, entry) {
+                    if let Some(ref mut g) = grenade_opt {
+                        let impact_pt = tf.translation + contact.normal * (contact.penetration - radius);
+                        tf.translation = impact_pt;
+                        vel.linear = Vec3::ZERO;
+                        vel.angular = Vec3::ZERO;
+                        g.impacted_pos = Some(impact_pt);
+                        grenade_impacted = true;
+                        break;
+                    }
+
                     tf.translation += contact.normal * contact.penetration;
                     let vn = vel.linear.dot(contact.normal);
                     if vn < 0.0 {
@@ -13958,6 +14465,38 @@ fn step_custom_physics_simulation_system(
                         if contact.normal.y > 0.7 && vel.linear.y.abs() < 0.25 {
                             vel.linear.y = 0.0;
                         }
+                    }
+                }
+            }
+
+            if grenade_impacted {
+                continue;
+            }
+
+            // بررسی برخورد نارنجک با سطح آب رودخانه/برکه یا بستر دره (حتی در سرعت‌های پایین)
+            if let Some(ref mut g) = grenade_opt {
+                let gt = &config.combat.grenade_targeting;
+                if gt.detonate_on_water_surface {
+                    if let Some((water_y, _)) = sample_water_surface_at(&config, tf.translation) {
+                        if tf.translation.y - radius <= water_y + gt.water_impact_epsilon {
+                            let impact_pt = Vec3::new(tf.translation.x, water_y, tf.translation.z);
+                            tf.translation = impact_pt;
+                            vel.linear = Vec3::ZERO;
+                            vel.angular = Vec3::ZERO;
+                            g.impacted_pos = Some(impact_pt);
+                            continue;
+                        }
+                    }
+                }
+                if let Some(ref canyon) = physics_world.canyon {
+                    let ch = canyon_sample_height(canyon, tf.translation.x, tf.translation.z);
+                    if ch < -0.15 && tf.translation.y - radius <= ch + gt.canyon_impact_epsilon {
+                        let impact_pt = Vec3::new(tf.translation.x, ch, tf.translation.z);
+                        tf.translation = impact_pt;
+                        vel.linear = Vec3::ZERO;
+                        vel.angular = Vec3::ZERO;
+                        g.impacted_pos = Some(impact_pt);
+                        continue;
                     }
                 }
             }
@@ -14498,6 +15037,7 @@ fn shared_drive_single_player(
             if *elapsed >= *dur {
                 world.grenade_elapsed_and_duration = None;
                 world.grenade_spawned_for_throw = false;
+                world.pending_grenade_target_pos = None;
             }
         }
 
@@ -14532,7 +15072,42 @@ fn shared_drive_single_player(
             && world.grenade_charges > 0
             && world.grenade_elapsed_and_duration.is_none()
             && !world.traversal.is_active
+            && world.current_locomotion != "swimming"
         {
+            let hero_in_pit = is_point_in_roshan_pit_circle(
+                &config.map.roshan_pit,
+                world.soldier_pos.x,
+                world.soldier_pos.z,
+                config.map.roshan_pit.outer_radius,
+            );
+            let pit_roof_id = format!("{}_roof", config.map.roshan_pit.id);
+            let pit_wall_prefix = format!("{}_wall_", config.map.roshan_pit.id);
+            let resolved = resolve_grenade_landing_point(
+                config,
+                physics_world,
+                world.soldier_pos,
+                input.aim_ray_origin,
+                input.aim_ray_dir,
+                input.has_aim_ray,
+                world.aim_world_dir,
+                |ent| {
+                    if let Ok(t) = target_query.get(ent) {
+                        if world.targets[t.index].is_dead {
+                            return false;
+                        }
+                    }
+                    if let Ok(obj) = map_obj_query.get(ent) {
+                        if obj.0 == pit_roof_id {
+                            return false;
+                        }
+                        if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
+                            return false;
+                        }
+                    }
+                    true
+                },
+            );
+
             threw_grenade_this_tick = true;
             if world.grenade_charges == world.hero_grenade.max_charges {
                 world.grenade_recharge_remaining = world.hero_grenade.recharge_secs;
@@ -14541,6 +15116,7 @@ fn shared_drive_single_player(
             let dur = world.hero_grenade.throw_duration_secs;
             world.grenade_elapsed_and_duration = Some((0.0, dur));
             world.grenade_spawned_for_throw = false;
+            world.pending_grenade_target_pos = Some(resolved.landing_pos);
             world.firing_anim_remaining = None;
             world.reload_remaining = None;
         }
@@ -16523,20 +17099,18 @@ fn step_shooting_and_grenade_spawn(
             && !world.grenade_spawned_for_throw
         {
             world.grenade_spawned_for_throw = true;
-            let spawn_pos = world.soldier_pos
-                + Vec3::new(0.0, config.combat.grenade_spawn_offset_y, 0.0)
-                + world.aim_world_dir * config.combat.grenade_spawn_forward;
-            let to_target = world.aim_hit_pos - spawn_pos;
-            let flat_dist = Vec3::new(to_target.x, 0.0, to_target.z).length().clamp(
-                config.combat.grenade_min_throw_dist,
-                config.combat.grenade_max_throw_dist,
-            );
+            let target_pos = world
+                .pending_grenade_target_pos
+                .take()
+                .unwrap_or(world.aim_hit_pos);
+            let spawn_pos = compute_grenade_spawn_pos(config, world.soldier_pos, target_pos);
+            let solution = compute_grenade_ballistic_solution(config, spawn_pos, target_pos);
 
             let id = world.next_entity_id;
             world.next_entity_id += 1;
-            let lin_vel = world.aim_world_dir
-                * (flat_dist * config.combat.grenade_horizontal_vel_factor)
-                + Vec3::Y * config.combat.grenade_vertical_vel;
+            let lin_vel = solution.initial_velocity;
+            let safety_fuse = solution.flight_time_secs
+                + config.combat.grenade_targeting.safety_fuse_margin_secs;
             let ang_vel = Vec3::new(
                 config.physics.grenade_initial_angular_vel.0,
                 config.physics.grenade_initial_angular_vel.1,
@@ -16549,7 +17123,7 @@ fn step_shooting_and_grenade_spawn(
                 world.hero_grenade.kind,
                 world.active_slot,
                 world.hero_team,
-                world.hero_grenade.fuse_secs,
+                safety_fuse,
                 world.hero_grenade.damage,
                 world.hero_grenade.aoe_radius,
                 world.hero_grenade.effect_duration_secs,
@@ -18213,9 +18787,10 @@ fn shared_authoritative_react_system(
 
     for (entity, mut grenade, tf, vel) in &mut grenade_query {
         grenade.remaining_fuse -= dt;
-        if grenade.remaining_fuse <= 0.0 {
+        if grenade.impacted_pos.is_some() || grenade.remaining_fuse <= 0.0 {
+            let detonate_pos = grenade.impacted_pos.unwrap_or(tf.translation);
             exploded_grenades.push((
-                tf.translation,
+                detonate_pos,
                 grenade.kind,
                 grenade.owner_slot,
                 grenade.owner_team,
@@ -18260,10 +18835,21 @@ fn shared_authoritative_react_system(
                 );
             }
             GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano => {
-                let water_hit = sample_water_surface_at(&config, pos);
-                let ground_y = sample_terrain_top_y(&config, pos.x, pos.z);
-                let zone_y = water_hit.map(|(wy, _)| wy.max(ground_y)).unwrap_or(ground_y.max(pos.y - 0.35));
+                let surface_y = sample_grenade_surface_y_at(
+                    &config,
+                    &physics_world,
+                    pos.x,
+                    pos.z,
+                    pos.y,
+                    |_| true,
+                );
+                let zone_y = if (pos.y - surface_y).abs() <= 0.65 {
+                    pos.y
+                } else {
+                    surface_y
+                };
                 let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
+                let water_hit = sample_water_surface_at(&config, zone_pos);
                 let zone_id = world.next_entity_id;
                 world.next_entity_id += 1;
                 let (zone_kind, zone_height, zone_dps, zone_secondary, zone_thickness, zone_yaw, zone_hp) = match g_kind {

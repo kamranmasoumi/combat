@@ -5,11 +5,11 @@ use bevy::input::ButtonState;
 use bevy::asset::RenderAssetUsages;
 use bevy::gltf::GltfMaterialName;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::camera::Hdr;
+use bevy::camera::{ClearColorConfig, Hdr, RenderTarget};
 use bevy::math::Affine2;
 use bevy::post_process::bloom::Bloom;
 use bevy_hanabi::prelude::HanabiMainCamera;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages};
 use bevy::shader::ShaderRef;
 use bevy::gltf::Gltf;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
@@ -292,6 +292,7 @@ fn main() {
         .insert_resource(ClientNetwork { client, transport })
         .insert_resource(render_state)
         .insert_resource(ClientPhysicsPredictionState::new())
+        .init_resource::<WeaponShowcaseStudio>()
         .insert_resource(WeaponAttachmentStatus {
             attached: false,
             attached_right_hand: false,
@@ -435,7 +436,9 @@ fn main() {
                     update_hero_stamina_hud_system,
                     client_lobby_sync_system,
                     hero_preview_system,
+                    update_weapon_showcase_studio_system,
                     match_overlay_ui_system,
+                    update_hero_select_tooltip_system,
                 ),
             )
                 .after(camera_follow_system)
@@ -10216,16 +10219,18 @@ fn spawn_match_overlay_ui(commands: &mut Commands, config: &GameConfig, asset_se
                     cols.spawn((
                         HeroSpecsPanelRoot,
                         Node {
-                            width: px(420.0),
-                            padding: UiRect::all(px(14.0)),
-                            border: UiRect::all(px(1.5)),
-                            border_radius: BorderRadius::all(px(10.0)),
+                            width: px(424.0),
+                            max_height: vh(78.0),
+                            padding: UiRect::all(px(16.0)),
+                            border: UiRect::all(px(1.0)),
+                            border_radius: BorderRadius::all(px(6.0)),
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(8.0),
+                            row_gap: px(11.0),
+                            overflow: Overflow::scroll_y(),
                             ..default()
                         },
-                        BorderColor::all(Color::srgba(0.24, 0.45, 0.65, 0.55)),
-                        BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.88)),
+                        BorderColor::all(Color::srgba(0.22, 0.27, 0.34, 0.85)),
+                        BackgroundColor(Color::srgba(0.055, 0.075, 0.098, 0.94)),
                     ));
                 });
 
@@ -10244,6 +10249,61 @@ fn spawn_match_overlay_ui(commands: &mut Commands, config: &GameConfig, asset_se
                     },
                     BorderColor::all(Color::srgba(0.22, 0.40, 0.58, 0.55)),
                     BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.88)),
+                ));
+            });
+
+            // Floating hover pop-up card for Hero Select minimal panel (anchored left of right panel)
+            root.spawn((
+                HeroSelectTooltipPopup,
+                Pickable::IGNORE,
+                GlobalZIndex(260),
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    right: px(452.0),
+                    bottom: px(106.0),
+                    width: px(348.0),
+                    padding: UiRect::all(px(14.0)),
+                    border: UiRect {
+                        left: px(1.0),
+                        right: px(1.0),
+                        top: px(3.0),
+                        bottom: px(1.0),
+                    },
+                    border_radius: BorderRadius::all(px(6.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(6.0),
+                    ..default()
+                },
+                BorderColor::all(Color::srgb(0.78, 0.64, 0.36)),
+                BackgroundColor(Color::srgba(0.050, 0.068, 0.090, 0.97)),
+            ))
+            .with_children(|tt| {
+                tt.spawn((
+                    HeroSelectTooltipTitle,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(14.5), ..default() },
+                    TextColor(Color::srgb(0.95, 0.97, 0.99)),
+                ));
+                tt.spawn((
+                    HeroSelectTooltipSub,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(Color::srgb(0.80, 0.67, 0.38)),
+                ));
+                tt.spawn((
+                    Node {
+                        width: percent(100),
+                        height: px(1.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.26, 0.32, 0.40, 0.65)),
+                ));
+                tt.spawn((
+                    HeroSelectTooltipBody,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(11.5), ..default() },
+                    TextColor(Color::srgb(0.82, 0.87, 0.92)),
                 ));
             });
 
@@ -10735,6 +10795,7 @@ fn hero_preview_system(
     }
 }
 
+#[allow(dead_code)]
 fn spawn_stat_bar_row(
     parent: &mut ChildSpawnerCommands,
     tag: &str,
@@ -10821,6 +10882,595 @@ fn spawn_stat_bar_row(
         });
 }
 
+
+#[derive(Resource, Default)]
+struct WeaponShowcaseStudio {
+    initialized: bool,
+    primary_image: Handle<Image>,
+    pistol_image: Handle<Image>,
+    spawned_hero_index: Option<usize>,
+    yaw_rad: f32,
+}
+
+#[derive(Component)]
+struct WeaponShowcaseCamera {
+    is_pistol: bool,
+}
+
+#[derive(Component)]
+struct WeaponShowcaseModelRoot {
+    is_pistol: bool,
+    base_pos: Vec3,
+}
+
+#[derive(Component, Clone)]
+struct HeroSelectTooltipTrigger {
+    title: String,
+    subtitle: String,
+    body: String,
+    accent: Color,
+}
+
+#[derive(Component)]
+struct HeroSelectTooltipPopup;
+
+#[derive(Component)]
+struct HeroSelectTooltipTitle;
+
+#[derive(Component)]
+struct HeroSelectTooltipSub;
+
+#[derive(Component)]
+struct HeroSelectTooltipBody;
+
+fn hero_archetype_label(wk: WeaponKind) -> &'static str {
+    match wk {
+        WeaponKind::AutomaticRifle => "ASSAULT  |  AUTO RIFLE",
+        WeaponKind::Sniper => "MARKSMAN  |  SNIPER",
+        WeaponKind::Shotgun => "VANGUARD  |  SHOTGUN",
+        WeaponKind::Throwable => "ORDNANCE  |  THROWABLE",
+        WeaponKind::ElectricBeam => "SPECIALIST  |  ARC BEAM",
+        WeaponKind::FlameBeam => "BREAKER  |  FLAMETHROWER",
+        WeaponKind::SpinningBlade => "SKIRMISHER  |  RAZOR DISC",
+        WeaponKind::RicochetRail => "TACTICIAN  |  RICOCHET RAIL",
+        WeaponKind::FractureBoulder => "TANK  |  BOULDER",
+        WeaponKind::DualImpactDart => "SUPPORT  |  BIO DART",
+        WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
+    }
+}
+
+fn format_env_modifier_compact(m: &moba_shared::HeroEnvironmentStatModifier) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if m.move_speed_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Move", m.move_speed_pct * 100.0)); }
+    if m.primary_fire_rate_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Pri Rate", m.primary_fire_rate_pct * 100.0)); }
+    if m.primary_damage_bonus.abs() > 1e-4 { parts.push(format!("{:+.0} Pri Dmg", m.primary_damage_bonus)); }
+    if m.primary_reload_speed_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Pri Rel", m.primary_reload_speed_pct * 100.0)); }
+    if m.primary_magazine_bonus != 0 { parts.push(format!("{:+} Pri Mag", m.primary_magazine_bonus)); }
+    if m.primary_range_bonus.abs() > 1e-4 { parts.push(format!("{:+.0}m Pri Rng", m.primary_range_bonus)); }
+    if m.pistol_fire_rate_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Pst Rate", m.pistol_fire_rate_pct * 100.0)); }
+    if m.pistol_damage_bonus.abs() > 1e-4 { parts.push(format!("{:+.0} Pst Dmg", m.pistol_damage_bonus)); }
+    if m.hp_regen_bonus.abs() > 1e-4 { parts.push(format!("{:+.1} HP/s", m.hp_regen_bonus)); }
+    if m.stamina_regen_bonus.abs() > 1e-4 { parts.push(format!("{:+.1} Stm/s", m.stamina_regen_bonus)); }
+    if m.max_hp_bonus.abs() > 1e-4 { parts.push(format!("{:+.0} Max HP", m.max_hp_bonus)); }
+    if m.max_stamina_bonus.abs() > 1e-4 { parts.push(format!("{:+.0} Max Stm", m.max_stamina_bonus)); }
+    if m.armor_bonus.abs() > 1e-4 { parts.push(format!("{:+.1} Armor", m.armor_bonus)); }
+    if m.grenade_power_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Grn Pwr", m.grenade_power_pct * 100.0)); }
+    if m.grenade_duration_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Grn Dur", m.grenade_duration_pct * 100.0)); }
+    if m.grenade_aoe_bonus.abs() > 1e-4 { parts.push(format!("{:+.1}m Grn AoE", m.grenade_aoe_bonus)); }
+    if m.grenade_max_charges_bonus != 0 { parts.push(format!("{:+} Grn Chg", m.grenade_max_charges_bonus)); }
+    if m.grenade_recharge_speed_pct.abs() > 1e-4 { parts.push(format!("{:+.0}% Grn CD", m.grenade_recharge_speed_pct * 100.0)); }
+    if m.vision_range_bonus.abs() > 1e-4 { parts.push(format!("{:+.1}m Vision", m.vision_range_bonus)); }
+    if parts.is_empty() {
+        "Neutral".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn spawn_dota_vital_bar(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    value_text: String,
+    regen_text: String,
+    fill_color: Color,
+) {
+    parent
+        .spawn(Node {
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn((
+                Text::new(label),
+                TextFont { font_size: FontSize::Px(9.5), ..default() },
+                TextColor(Color::srgb(0.56, 0.62, 0.69)),
+            ));
+            col.spawn((
+                Node {
+                    width: percent(100),
+                    height: px(22.0),
+                    padding: UiRect::axes(px(10.0), px(2.0)),
+                    border_radius: BorderRadius::all(px(3.0)),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(fill_color),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Text::new(value_text),
+                    TextFont { font_size: FontSize::Px(13.0), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                bar.spawn((
+                    Text::new(regen_text),
+                    TextFont { font_size: FontSize::Px(11.0), ..default() },
+                    TextColor(Color::srgba(0.92, 0.98, 0.94, 0.92)),
+                ));
+            });
+        });
+}
+
+fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String) {
+    let w = &h.weapon;
+    match w.weapon_kind {
+        WeaponKind::AutomaticRifle => (
+            "ASSAULT RIFLE".to_string(),
+            format!(
+                "Balanced automatic rifle dealing {:.0} dmg at {:.0}m range.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Speed: {:.0} m/s",
+                w.damage, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.projectile_speed
+            ),
+        ),
+        WeaponKind::Sniper => (
+            "FROST RAIL SNIPER".to_string(),
+            format!(
+                "High-velocity ({:.0} m/s) long-range rounds dealing {:.0} dmg up to {:.0}m.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s\nPairs with Vision Steal to snipe from Fog of War.",
+                w.projectile_speed, w.damage, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::Shotgun => (
+            "SCATTER SHOTGUN".to_string(),
+            format!(
+                "Fires {} pellets ({:.0} dmg each, {:.0} total) at close range ({:.0}m).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s",
+                w.pellets_per_shot, w.damage, w.damage * w.pellets_per_shot as f32, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::Throwable => {
+            if w.toxic_pool_duration_secs > 0.0 {
+                (
+                    "TOXIC FLASK".to_string(),
+                    format!(
+                        "Lobs acid creating a {:.1}m toxic pool for {:.1}s ({:.0} DPS, -{:.0}% slow).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                        w.aoe_radius, w.toxic_pool_duration_secs, w.toxic_pool_dps, w.toxic_slow_ratio * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+                    ),
+                )
+            } else {
+                (
+                    "MORTAR LAUNCHER".to_string(),
+                    format!(
+                        "Arcing {:.1}m AoE blast dealing {:.0} dmg. Detonates Blast Mark stacks!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                        w.aoe_radius, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+                    ),
+                )
+            }
+        }
+        WeaponKind::ElectricBeam => (
+            "ARC BEAM".to_string(),
+            format!(
+                "Continuous {:.0} DPS beam ({:.0} charge) slowing enemy fire rate by {:.0}%.\nRange: {:.0}m | Reload: {:.1}s\nConducts through Static Conduit stacks to chain lightning.",
+                w.beam_dps, w.beam_max_charge, w.beam_attack_speed_slow * 100.0, w.max_range, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::FlameBeam => (
+            "FLAMETHROWER".to_string(),
+            format!(
+                "Continuous {:.0} DPS flame ({:.0} fuel) shredding -{:.1} Armor for {:.1}s.\nRange: {:.0}m | Reload: {:.1}s\nBurning targets fuel your Pistol Siphon.",
+                w.beam_dps, w.beam_max_charge, w.beam_armor_reduction, w.beam_slow_duration_secs, w.max_range, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::SpinningBlade => (
+            "RAZOR DISC".to_string(),
+            format!(
+                "Piercing disc slicing through all enemies in a {:.0}m line ({:.0} dmg).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s\nEmpowered by Razor Momentum pistol stacks.",
+                w.max_range, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::RicochetRail => (
+            "RICOCHET RAILGUN".to_string(),
+            format!(
+                "Bounces up to {} times ({:.0} dmg) and skips water (+{:.0}m range).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s\nBounced shots snap onto Magnetic Lock targets.",
+                w.max_bounces, w.damage, w.water_skip_range_bonus, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::FractureBoulder => (
+            "FRACTURE BOULDER".to_string(),
+            format!(
+                "Shatters into {} shrapnel shards ({:.0} dmg) & grants +{:.1} Armor ({:.1}s).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.shrapnel_count, w.damage, w.on_hit_self_armor_bonus, w.on_hit_self_armor_duration_secs, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::DualImpactDart => (
+            "BIO-NANO DART".to_string(),
+            format!(
+                "Damages enemies ({:.0} dmg) OR heals injured allies (+{:.0} HP) on hit.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.ally_heal_amount, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::Pistol => (
+            "STANDARD SIDEARM".to_string(),
+            format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
+        ),
+    }
+}
+
+fn describe_custom_pistol_ability(
+    h: &moba_shared::HeroDef,
+) -> (&'static str, &'static str, &'static str, String, String) {
+    let p = &h.pistol;
+    let g = &h.level_growth;
+    let max_lvl_gain = 24.0_f32;
+
+    if p.on_hit_reveal_duration_secs > 0.0 {
+        let lvl25_dur = p.on_hit_reveal_duration_secs + g.pistol_reveal_duration_per_level * max_lvl_gain;
+        (
+            "TRK",
+            "TARGET TRACKER",
+            "Reveals enemy through Fog of War on hit",
+            format!(
+                "Hero hits reveal the target through Fog of War for {:.1}s (blocks stealth).\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_reveal_duration_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: {:.1}s -> {:.1}s Reveal | Cleansable", p.on_hit_reveal_duration_secs, lvl25_dur),
+        )
+    } else if p.on_hit_vision_steal_per_stack > 0.0 {
+        let l1_tot = p.on_hit_vision_steal_per_stack * p.on_hit_vision_steal_max_stacks as f32;
+        let l25_per = p.on_hit_vision_steal_per_stack + g.pistol_vision_steal_per_level * max_lvl_gain;
+        let l25_tot = l25_per * p.on_hit_vision_steal_max_stacks as f32;
+        let l25_dur = p.on_hit_vision_steal_duration_secs + g.pistol_vision_steal_duration_per_level * max_lvl_gain;
+        (
+            "EYE",
+            "FROST VISION STEAL",
+            "Steals enemy vision up to x5 stacks",
+            format!(
+                "Steals {:.1}m vision per hit (up to x{}): shrinks enemy sight & expands yours.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_vision_steal_per_stack, p.on_hit_vision_steal_max_stacks, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: +/-{:.1}m -> +/-{:.1}m | {:.1}s -> {:.1}s", l1_tot, l25_tot, p.on_hit_vision_steal_duration_secs, l25_dur),
+        )
+    } else if p.on_hit_stamina_drain > 0.0 {
+        let l25 = (p.on_hit_stamina_drain + g.pistol_stamina_drain_per_level * max_lvl_gain).min(p.on_hit_stamina_drain_max);
+        (
+            "STM",
+            "STAMINA BREAKER",
+            "Burns enemy stamina to trigger Exhausted slow",
+            format!(
+                "Burns {:.0} enemy stamina per hit, triggering EXHAUSTED slow at 0.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_stamina_drain, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: -{:.0} -> -{:.0} Stamina/Hit (Cap {:.0})", p.on_hit_stamina_drain, l25, p.on_hit_stamina_drain_max),
+        )
+    } else if p.on_hit_blast_mark_damage_per_stack > 0.0 {
+        let l1_tot = p.on_hit_blast_mark_damage_per_stack * p.on_hit_blast_mark_max_stacks as f32;
+        let l25_per = (p.on_hit_blast_mark_damage_per_stack + g.pistol_blast_mark_damage_per_level * max_lvl_gain)
+            .min(p.on_hit_blast_mark_damage_max_per_stack);
+        let l25_tot = l25_per * p.on_hit_blast_mark_max_stacks as f32;
+        (
+            "BMK",
+            "BLAST MARK",
+            "Marks target; explosives detonate in AoE",
+            format!(
+                "Applies up to x{} marks ({:.1}s). Mortar or Explosive Grenade detonates all marks in {:.1}m AoE.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_blast_mark_max_stacks, p.on_hit_blast_mark_duration_secs, p.on_hit_blast_mark_detonate_radius, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: +{:.0} -> +{:.0} Burst (x{}) | AoE {:.1}m", l1_tot, l25_tot, p.on_hit_blast_mark_max_stacks, p.on_hit_blast_mark_detonate_radius),
+        )
+    } else if p.on_hit_slow_per_stack > 0.0 {
+        let l1_tot = (p.on_hit_slow_per_stack * p.on_hit_slow_max_stacks as f32).min(p.on_hit_slow_max_total_ratio) * 100.0;
+        let l25_tot = p.on_hit_slow_max_total_ratio * 100.0;
+        (
+            "VSL",
+            "VENOM SLOW",
+            "Stacks move speed slow up to x5",
+            format!(
+                "Each hit stacks -{:.0}% move speed (up to x{}, {:.1}s) to trap enemies in Toxic Pools.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_slow_per_stack * 100.0, p.on_hit_slow_max_stacks, p.on_hit_slow_duration_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Max Slow (x{})", l1_tot, l25_tot, p.on_hit_slow_max_stacks),
+        )
+    } else if p.on_hit_static_bonus_dps_pct_per_stack > 0.0 {
+        let l1_b = p.on_hit_static_bonus_dps_pct_per_stack * p.on_hit_static_max_stacks as f32 * 100.0;
+        let l25_b = p.on_hit_static_bonus_dps_pct_max_total * 100.0;
+        let l25_c = p.on_hit_static_chain_ratio_max_total * 100.0;
+        (
+            "ARC",
+            "STATIC CONDUIT",
+            "Marks target for Arc Beam bonus & chain",
+            format!(
+                "Stacks Static (x{}). Electric Beam gains bonus DPS & chains lightning to {} enemies ({:.1}m).\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_static_max_stacks, p.on_hit_static_chain_max_targets, p.on_hit_static_chain_radius, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Beam | Up to {:.0}% Chain", l1_b, l25_b, l25_c),
+        )
+    } else if p.on_hit_cauterize_per_stack > 0.0 {
+        let l1_ah = p.on_hit_cauterize_per_stack * p.on_hit_cauterize_max_stacks as f32 * 100.0;
+        let l25_ah = p.on_hit_cauterize_max_total_ratio * 100.0;
+        (
+            "CAT",
+            "CAUTERIZE & SIPHON",
+            "Stacks Anti-Heal & siphons Flame fuel",
+            format!(
+                "Stacks Anti-Heal (x{}) and siphons +{:.0} FlameBeam fuel when hitting burning enemies.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_cauterize_max_stacks, p.on_hit_burning_fuel_siphon, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Heal | +{:.0}->{:.0} Fuel", l1_ah, l25_ah, p.on_hit_burning_fuel_siphon, p.on_hit_burning_fuel_siphon_max),
+        )
+    } else if p.on_hit_momentum_move_speed_pct_per_stack > 0.0 {
+        let l1_s = p.on_hit_momentum_move_speed_pct_per_stack * p.on_hit_momentum_max_stacks as f32 * 100.0;
+        let l25_s = p.on_hit_momentum_move_speed_pct_max_total * 100.0;
+        let l25_d = p.on_hit_momentum_primary_dmg_pct_max_total * 100.0;
+        (
+            "RSH",
+            "RAZOR MOMENTUM",
+            "Stacks self Move Speed & Blade Damage",
+            format!(
+                "Hero hits stack self Move Speed & Primary Blade Damage (x{}, {:.1}s).\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_momentum_max_stacks, p.on_hit_momentum_duration_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Speed | Up to +{:.0}% Blade", l1_s, l25_s, l25_d),
+        )
+    } else if p.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 {
+        let l1_b = p.on_hit_magnetic_bounce_dmg_pct_per_stack * p.on_hit_magnetic_max_stacks as f32 * 100.0;
+        let l25_b = p.on_hit_magnetic_bounce_dmg_pct_max_total * 100.0;
+        (
+            "MAG",
+            "MAGNETIC LOCK",
+            "Bounced Rail shots home in for bonus dmg",
+            format!(
+                "Marks enemy (x{}). Bounced RicochetRail shots snap within {:.0}m with bonus damage.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_magnetic_max_stacks, p.on_hit_magnetic_seek_radius, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Bounce Dmg | Seek {:.0}m", l1_b, l25_b, p.on_hit_magnetic_seek_radius),
+        )
+    } else if p.on_hit_tremor_dmg_reduction_per_stack > 0.0 {
+        let l1_r = p.on_hit_tremor_dmg_reduction_per_stack * p.on_hit_tremor_max_stacks as f32 * 100.0;
+        let l25_r = p.on_hit_tremor_dmg_reduction_max_total * 100.0;
+        (
+            "TRM",
+            "CONCUSSIVE TREMOR",
+            "Weakens enemy Outgoing Damage up to x5",
+            format!(
+                "Heavy rounds weaken enemy Outgoing Damage per hit (up to x{}, {:.1}s).\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_tremor_max_stacks, p.on_hit_tremor_duration_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Enemy Outgoing Dmg", l1_r, l25_r),
+        )
+    } else if p.on_hit_triage_cooldown_secs > 0.0 {
+        (
+            "TRG",
+            "TRIAGE CLEANSE",
+            "Skill shot: cleanses & heals ally on hit",
+            format!(
+                "Shoot an injured/debuffed ally to CLEANSE all debuffs, heal +{:.0} HP & restore +{:.0} Stamina. Passes through healthy allies. Enemy hits refund -{:.1}s CD.\nBase Pistol: {:.0} dmg | Mag {} | {:.0}m range",
+                p.on_hit_triage_heal, p.on_hit_triage_stamina_restore, p.on_hit_triage_enemy_cd_refund_secs, p.damage, p.magazine_size, p.max_range
+            ),
+            format!(
+                "Lvl 1 -> 25: +{:.0}->{:.0} HP | +{:.0}->{:.0} Stm | {:.1}s->{:.1}s CD",
+                p.on_hit_triage_heal, p.on_hit_triage_heal_max,
+                p.on_hit_triage_stamina_restore, p.on_hit_triage_stamina_restore_max,
+                p.on_hit_triage_cooldown_secs, p.on_hit_triage_cooldown_min_secs
+            ),
+        )
+    } else {
+        (
+            "PST",
+            "TACTICAL SIDEARM",
+            "Fast backup sidearm",
+            format!("Deals {:.0} dmg up to {:.0}m. Mag {} | Rel {:.1}s", p.damage, p.max_range, p.magazine_size, p.reload_duration_secs),
+            format!("Fire Rate {:.2}s | Range {:.0}m", p.fire_rate_secs, p.max_range),
+        )
+    }
+}
+
+fn update_hero_select_tooltip_system(
+    match_flow: Res<ClientMatchFlow>,
+    triggers_q: Query<(&Hovered, &HeroSelectTooltipTrigger)>,
+    mut popup_q: Query<(&mut Node, &mut BorderColor), With<HeroSelectTooltipPopup>>,
+    mut title_q: Query<&mut Text, (With<HeroSelectTooltipTitle>, Without<HeroSelectTooltipSub>, Without<HeroSelectTooltipBody>)>,
+    mut sub_q: Query<(&mut Text, &mut TextColor), (With<HeroSelectTooltipSub>, Without<HeroSelectTooltipTitle>, Without<HeroSelectTooltipBody>)>,
+    mut body_q: Query<&mut Text, (With<HeroSelectTooltipBody>, Without<HeroSelectTooltipTitle>, Without<HeroSelectTooltipSub>)>,
+) {
+    let Ok((mut pop_node, mut pop_border)) = popup_q.single_mut() else {
+        return;
+    };
+    if match_flow.current_phase() != MatchPhase::HeroSelect {
+        if pop_node.display != Display::None {
+            pop_node.display = Display::None;
+        }
+        return;
+    }
+    let hovered_trigger = triggers_q.iter().find(|(h, _)| h.get()).map(|(_, t)| t);
+    if let Some(trig) = hovered_trigger {
+        if pop_node.display != Display::Flex {
+            pop_node.display = Display::Flex;
+        }
+        *pop_border = BorderColor::all(trig.accent);
+        if let Ok(mut t) = title_q.single_mut() {
+            if **t != trig.title { **t = trig.title.clone(); }
+        }
+        if let Ok((mut s, mut sc)) = sub_q.single_mut() {
+            if **s != trig.subtitle { **s = trig.subtitle.clone(); }
+            *sc = TextColor(trig.accent);
+        }
+        if let Ok(mut b) = body_q.single_mut() {
+            if **b != trig.body { **b = trig.body.clone(); }
+        }
+    } else if pop_node.display != Display::None {
+        pop_node.display = Display::None;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_weapon_showcase_studio_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    asset_server: Res<AssetServer>,
+    match_flow: Res<ClientMatchFlow>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut studio: ResMut<WeaponShowcaseStudio>,
+    mut cam_q: Query<(&WeaponShowcaseCamera, &mut Camera)>,
+    mut model_q: Query<(Entity, &WeaponShowcaseModelRoot, &mut Transform)>,
+) {
+    const PRIMARY_STAGE: Vec3 = Vec3::new(-600.0, 200.0, -600.0);
+    const PISTOL_STAGE: Vec3 = Vec3::new(-640.0, 200.0, -600.0);
+
+    if !studio.initialized {
+        let make_rt_image = |imgs: &mut Assets<Image>| -> Handle<Image> {
+            let size = Extent3d {
+                width: 320,
+                height: 180,
+                depth_or_array_layers: 1,
+            };
+            let mut img = Image::new_fill(
+                size,
+                TextureDimension::D2,
+                &[10, 16, 26, 255],
+                TextureFormat::Bgra8UnormSrgb,
+                RenderAssetUsages::default(),
+            );
+            img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::RENDER_ATTACHMENT;
+            imgs.add(img)
+        };
+        studio.primary_image = make_rt_image(&mut images);
+        studio.pistol_image = make_rt_image(&mut images);
+        studio.initialized = true;
+
+        for (is_pistol, stage, img_h, order, ring_col) in [
+            (false, PRIMARY_STAGE, studio.primary_image.clone(), -2, Color::srgb(0.42, 0.56, 0.68)),
+            (true, PISTOL_STAGE, studio.pistol_image.clone(), -3, Color::srgb(0.76, 0.62, 0.34)),
+        ] {
+            let cam_pos = stage + Vec3::new(0.0, 0.34, 1.65);
+            commands.spawn((
+                WeaponShowcaseCamera { is_pistol },
+                Camera3d::default(),
+                Camera {
+                    order,
+                    is_active: false,
+                    clear_color: ClearColorConfig::Custom(Color::srgba(0.03, 0.05, 0.10, 1.0)),
+                    ..default()
+                },
+                RenderTarget::Image(img_h.into()),
+                AmbientLight {
+                    color: Color::srgb(0.86, 0.92, 1.0),
+                    brightness: 950.0,
+                    ..default()
+                },
+                Transform::from_translation(cam_pos).looking_at(stage + Vec3::new(0.0, 0.06, 0.0), Vec3::Y),
+            ));
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(0.95, 0.97, 1.0),
+                    intensity: 45_000.0,
+                    range: 12.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(stage + Vec3::new(1.5, 1.6, 1.8)),
+            ));
+            commands.spawn((
+                PointLight {
+                    color: ring_col,
+                    intensity: 28_000.0,
+                    range: 10.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(stage + Vec3::new(-1.4, 0.8, -1.2)),
+            ));
+            commands.spawn((
+                Mesh3d(meshes.add(Torus::new(0.56, 0.59))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color: ring_col,
+                    emissive: LinearRgba::from(ring_col) * 2.2,
+                    unlit: true,
+                    ..default()
+                })),
+                Transform::from_translation(stage + Vec3::new(0.0, -0.34, 0.0)),
+            ));
+        }
+    }
+
+    let in_hero_select = match_flow.snapshot.as_ref().map(|s| s.phase) == Some(MatchPhase::HeroSelect);
+    for (_, mut cam) in &mut cam_q {
+        cam.is_active = in_hero_select;
+    }
+
+    if !in_hero_select {
+        if studio.spawned_hero_index.is_some() {
+            for (ent, _, _) in &model_q {
+                safe_despawn(&mut commands, ent);
+            }
+            studio.spawned_hero_index = None;
+        }
+        return;
+    }
+
+    if studio.spawned_hero_index != Some(match_flow.preview_hero_index) {
+        for (ent, _, _) in &model_q {
+            safe_despawn(&mut commands, ent);
+        }
+        let hero = config.active_hero(match_flow.preview_hero_index);
+        for (is_pistol, stage, w_def, base_scale) in [
+            (false, PRIMARY_STAGE, &hero.weapon_models.primary, 0.95_f32),
+            (true, PISTOL_STAGE, &hero.weapon_models.pistol, 1.25_f32),
+        ] {
+            if !custom_glb_exists(&w_def.model_path) {
+                continue;
+            }
+            let scene_h = asset_server.load(format!("{}#Scene0", w_def.model_path));
+            let s = (w_def.model_transform.scale.0.abs()
+                .max(w_def.model_transform.scale.1.abs())
+                .max(w_def.model_transform.scale.2.abs()))
+                .clamp(0.05, 5.0)
+                * base_scale;
+            commands
+                .spawn((
+                    WeaponShowcaseModelRoot {
+                        is_pistol,
+                        base_pos: stage + Vec3::new(0.0, 0.04, 0.0),
+                    },
+                    Transform::from_translation(stage + Vec3::new(0.0, 0.04, 0.0)),
+                    Visibility::Visible,
+                ))
+                .with_children(|parent| {
+                    parent.spawn((
+                        WorldAssetRoot(scene_h),
+                        Transform::from_scale(Vec3::splat(s))
+                            .with_rotation(Quat::from_rotation_x(0.10)),
+                        Visibility::Inherited,
+                    ));
+                });
+        }
+        studio.spawned_hero_index = Some(match_flow.preview_hero_index);
+    }
+
+    studio.yaw_rad += 0.85 * time.delta_secs();
+    let bob = (time.elapsed_secs() * 2.2).sin() * 0.025;
+    for (_, root, mut tf) in &mut model_q {
+        let phase_off = if root.is_pistol { 1.1 } else { 0.0 };
+        tf.rotation = Quat::from_rotation_y(studio.yaw_rad + phase_off);
+        tf.translation = root.base_pos + Vec3::new(0.0, bob, 0.0);
+    }
+}
+
 #[allow(deprecated)]
 #[derive(SystemParam)]
 struct MatchOverlayUiQueries<'w, 's> {
@@ -10857,6 +11507,7 @@ fn match_overlay_ui_system(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     config: Res<GameConfig>,
+    studio: Res<WeaponShowcaseStudio>,
     mut net: ResMut<ClientNetwork>,
     mut match_flow: ResMut<ClientMatchFlow>,
     mut ui: MatchOverlayUiQueries,
@@ -11301,318 +11952,342 @@ fn match_overlay_ui_system(
             if let Ok(specs_ent) = ui.specs_root_q.single() {
                 despawn_children_of(&mut commands, specs_ent, &ui.children_q);
                 let h = config.active_hero(match_flow.preview_hero_index);
-                let (w_tag, w_col) = weapon_kind_short_badge(h.weapon.weapon_kind);
-                let team_col = if h.team == TeamId::Dawn {
-                    Color::srgb(0.18, 0.90, 0.62)
+                let (pri_title, pri_full_desc) = describe_primary_weapon_mechanic(h);
+                let (pst_badge, pst_title, pst_short, pst_full_desc, pst_scale_txt) = describe_custom_pistol_ability(h);
+
+                let slate_card = Color::srgba(0.085, 0.112, 0.145, 0.94);
+                let slate_border = Color::srgba(0.22, 0.28, 0.36, 0.85);
+                let text_white = Color::srgb(0.93, 0.95, 0.97);
+                let text_muted = Color::srgb(0.56, 0.63, 0.70);
+                let accent_gold = Color::srgb(0.80, 0.66, 0.36);
+                let accent_steel = Color::srgb(0.54, 0.70, 0.84);
+                let accent_green = Color::srgb(0.22, 0.50, 0.25);
+                let accent_blue = Color::srgb(0.16, 0.40, 0.62);
+
+                let pri_dmg_short = if h.weapon.beam_dps > 0.0 {
+                    format!("{:.0} DPS", h.weapon.beam_dps)
+                } else if h.weapon.pellets_per_shot > 1 {
+                    format!("{:.0}x{}", h.weapon.damage, h.weapon.pellets_per_shot)
                 } else {
-                    Color::srgb(0.95, 0.34, 0.34)
+                    format!("{:.0}", h.weapon.damage)
                 };
 
+                let grn_desc = match h.grenade.kind {
+                    GrenadeKind::Explosive => format!("Deals {:.0} AoE damage ({:.1}m radius). Detonates Blast Marks.", h.grenade.damage, h.grenade.aoe_radius),
+                    GrenadeKind::Smoke => format!("Creates a {:.1}m Fog of War smoke cloud for {:.1}s.", h.grenade.aoe_radius, h.grenade.effect_duration_secs),
+                    GrenadeKind::Sonic => format!("Reduces enemy vision by {:.0}% & mutes audio for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::Fire => format!("Burns ground for {:.0} DPS over {:.1}s ({:.1}m AoE).", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::Slow => format!("Slows enemies by -{:.0}% for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::StaminaDrain => format!("Drains enemy stamina to 0 for {:.1}s ({:.1}m AoE).", h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::Disarm => format!("Disarms enemies (blocks firing) for {:.1}s ({:.1}m AoE).", h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::Vision => format!("Grants {:.1}m team vision for {:.1}s.", h.grenade.aoe_radius, h.grenade.effect_duration_secs),
+                    GrenadeKind::GravityVortex => format!("Pulls enemies inward at {:.1}m/s for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::TectonicWall => format!("Raises a {:.0} HP stone barrier ({:.1}m wide) for {:.1}s.", h.grenade.effect_strength, h.grenade.aoe_radius * 2.0, h.grenade.effect_duration_secs),
+                    GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s.", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs),
+                };
+
+                let env_tooltip_body = format!(
+                    "Vision: {:.0}m Day / {:.0}m Night (+{:.0}m High Ground)\nDAY: {}\nNIGHT: {}\nCLEAR: {}\nRAINY: {}\nSNOWY: {}",
+                    h.vision_range,
+                    h.night_vision_range,
+                    h.high_ground_vision_bonus,
+                    format_env_modifier_compact(&h.environment.day),
+                    format_env_modifier_compact(&h.environment.night),
+                    format_env_modifier_compact(&h.environment.clear),
+                    format_env_modifier_compact(&h.environment.rainy),
+                    format_env_modifier_compact(&h.environment.snowy),
+                );
+
                 commands.entity(specs_ent).with_children(|sp| {
+                    // 1. Clean Hero Header
                     sp.spawn(Node {
                         width: percent(100),
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(3.0),
                         ..default()
                     })
                     .with_children(|hdr| {
-                        hdr.spawn(Node {
+                        hdr.spawn((
+                            Text::new(h.display_name.to_uppercase()),
+                            TextFont { font_size: FontSize::Px(22.0), ..default() },
+                            TextColor(text_white),
+                        ));
+                        hdr.spawn((
+                            Text::new(hero_archetype_label(h.weapon.weapon_kind)),
+                            TextFont { font_size: FontSize::Px(11.5), ..default() },
+                            TextColor(text_muted),
+                        ));
+                    });
+
+                    // 2. Dota-Style Compact Stat Row + Health / Stamina Bars
+                    sp.spawn((
+                        Node {
+                            width: percent(100),
+                            padding: UiRect::all(px(10.0)),
+                            border: UiRect::all(px(1.0)),
+                            border_radius: BorderRadius::all(px(5.0)),
                             flex_direction: FlexDirection::Column,
-                            row_gap: px(2.0),
+                            row_gap: px(8.0),
+                            ..default()
+                        },
+                        BorderColor::all(slate_border),
+                        BackgroundColor(slate_card),
+                    ))
+                    .with_children(|stats| {
+                        stats.spawn(Node {
+                            width: percent(100),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
                             ..default()
                         })
-                        .with_children(|t| {
-                            t.spawn((
-                                Text::new(h.display_name.clone()),
-                                TextFont { font_size: FontSize::Px(20.0), ..default() },
-                                TextColor(Color::WHITE),
-                            ));
-                            t.spawn((
-                                Text::new(format!("{:?}  •  Gold: {}g  •  XP Rad: {:.0}m", h.team, h.starting_gold, h.xp_gain_radius)),
-                                TextFont { font_size: FontSize::Px(11.5), ..default() },
-                                TextColor(team_col),
-                            ));
+                        .with_children(|row| {
+                            for (lbl, val) in [
+                                ("DMG", pri_dmg_short.clone()),
+                                ("ARMOR", format!("{:.1}", h.armor)),
+                                ("SPEED", format!("{:.2}x", h.move_speed_multiplier)),
+                                ("VISION", format!("{:.0}/{:.0}m", h.vision_range, h.night_vision_range)),
+                            ] {
+                                row.spawn(Node {
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    row_gap: px(1.0),
+                                    ..default()
+                                })
+                                .with_children(|cell| {
+                                    cell.spawn((
+                                        Text::new(val),
+                                        TextFont { font_size: FontSize::Px(13.5), ..default() },
+                                        TextColor(text_white),
+                                    ));
+                                    cell.spawn((
+                                        Text::new(lbl),
+                                        TextFont { font_size: FontSize::Px(9.5), ..default() },
+                                        TextColor(text_muted),
+                                    ));
+                                });
+                            }
                         });
-                        hdr.spawn((
+
+                        spawn_dota_vital_bar(
+                            stats,
+                            "MAX HEALTH",
+                            format!("{:.0}", h.max_hp),
+                            format!("+{:.1}/s", h.hp_regen_per_sec),
+                            accent_green,
+                        );
+                        spawn_dota_vital_bar(
+                            stats,
+                            "MAX STAMINA",
+                            format!("{:.0}", h.max_stamina),
+                            format!("+{:.1}/s", h.stamina_regen_per_sec),
+                            accent_blue,
+                        );
+                    });
+
+                    // 3. Dual 3D Rotating Weapon Turntables (Clean, Minimal, Hoverable)
+                    sp.spawn(Node {
+                        width: percent(100),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: px(10.0),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        // Primary 3D Card
+                        row.spawn((
+                            Hovered::default(),
+                            HeroSelectTooltipTrigger {
+                                title: format!("PRIMARY // {}", pri_title),
+                                subtitle: format!("{:?}  |  +{:.1} Dmg/Lvl  |  +{:.1}m Rng/Lvl", h.weapon.weapon_kind, h.level_growth.damage_per_level, h.level_growth.max_range_per_level),
+                                body: pri_full_desc.clone(),
+                                accent: accent_steel,
+                            },
                             Node {
-                                padding: UiRect::axes(px(10.0), px(5.0)),
-                                border: UiRect::all(px(1.2)),
-                                border_radius: BorderRadius::all(px(6.0)),
+                                flex_grow: 1.0,
+                                flex_basis: px(0.0),
+                                padding: UiRect::all(px(7.0)),
+                                border: UiRect::all(px(1.0)),
+                                border_radius: BorderRadius::all(px(5.0)),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(5.0),
                                 ..default()
                             },
-                            BorderColor::all(w_col),
-                            BackgroundColor(w_col.with_alpha(0.18)),
+                            BorderColor::all(slate_border),
+                            BackgroundColor(slate_card),
                         ))
-                        .with_children(|wb| {
-                            wb.spawn((
-                                Text::new(format!("{} | {:?}", w_tag, h.weapon.weapon_kind)),
-                                TextFont { font_size: FontSize::Px(11.0), ..default() },
-                                TextColor(w_col),
+                        .with_children(|card| {
+                            card.spawn((
+                                Node {
+                                    width: percent(100),
+                                    height: px(112.0),
+                                    border_radius: BorderRadius::all(px(4.0)),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.03, 0.045, 0.07, 1.0)),
+                            ))
+                            .with_children(|vp| {
+                                vp.spawn((
+                                    ImageNode::new(studio.primary_image.clone()),
+                                    Node { width: percent(100), height: percent(100), ..default() },
+                                ));
+                            });
+                            card.spawn((
+                                Text::new(pri_title.clone()),
+                                TextFont { font_size: FontSize::Px(11.5), ..default() },
+                                TextColor(text_white),
+                            ));
+                            card.spawn((
+                                Text::new(format!("{}  |  {:.2}s  |  {:.0}m", pri_dmg_short, h.weapon.fire_rate_secs, h.weapon.max_range)),
+                                TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                TextColor(text_muted),
+                            ));
+                        });
+
+                        // Signature Pistol 3D Card
+                        row.spawn((
+                            Hovered::default(),
+                            HeroSelectTooltipTrigger {
+                                title: format!("PISTOL // {}", pst_title),
+                                subtitle: pst_scale_txt.clone(),
+                                body: pst_full_desc.clone(),
+                                accent: accent_gold,
+                            },
+                            Node {
+                                flex_grow: 1.0,
+                                flex_basis: px(0.0),
+                                padding: UiRect::all(px(7.0)),
+                                border: UiRect::all(px(1.0)),
+                                border_radius: BorderRadius::all(px(5.0)),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(5.0),
+                                ..default()
+                            },
+                            BorderColor::all(accent_gold.with_alpha(0.55)),
+                            BackgroundColor(slate_card),
+                        ))
+                        .with_children(|card| {
+                            card.spawn((
+                                Node {
+                                    width: percent(100),
+                                    height: px(112.0),
+                                    border_radius: BorderRadius::all(px(4.0)),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.03, 0.045, 0.07, 1.0)),
+                            ))
+                            .with_children(|vp| {
+                                vp.spawn((
+                                    ImageNode::new(studio.pistol_image.clone()),
+                                    Node { width: percent(100), height: percent(100), ..default() },
+                                ));
+                            });
+                            card.spawn((
+                                Text::new(pst_title),
+                                TextFont { font_size: FontSize::Px(11.5), ..default() },
+                                TextColor(accent_gold),
+                            ));
+                            card.spawn((
+                                Text::new(pst_short),
+                                TextFont { font_size: FontSize::Px(10.0), ..default() },
+                                TextColor(text_muted),
                             ));
                         });
                     });
 
-                    spawn_stat_bar_row(sp, "HP", "Health & Regen", format!("{:.0}  (+{:.1}/s)", h.max_hp, h.hp_regen_per_sec), h.max_hp / 1000.0, Color::srgb(0.20, 0.90, 0.52));
-                    spawn_stat_bar_row(sp, "ARM", "Armor Rating", format!("{:.1}", h.armor), h.armor / 15.0, Color::srgb(0.42, 0.72, 0.98));
-                    spawn_stat_bar_row(sp, "STM", "Stamina & Regen", format!("{:.0}  (+{:.0}/s)  | Slide {:.0} / Jump {:.0}", h.max_stamina, h.stamina_regen_per_sec, h.slide_stamina_cost, h.jump_over_stamina_cost), h.max_stamina / 150.0, Color::srgb(0.98, 0.78, 0.25));
-                    spawn_stat_bar_row(sp, "SPD", "Mobility & Water", format!("{:.2}x  | Water {:.2}x / {:.2}x", h.move_speed_multiplier, h.shallow_water_speed_multiplier, h.deep_water_speed_multiplier), h.move_speed_multiplier / 1.25, Color::srgb(0.25, 0.90, 0.95));
-                    spawn_stat_bar_row(sp, "CLM", "Wall Climb (Up/Dn)", format!("{:.1} / {:.1} m/s  (Top {:.2}s)", h.wall_climb.climb_up_speed, h.wall_climb.climb_down_speed, h.wall_climb.climb_to_top_duration), h.wall_climb.climb_up_speed / 8.0, Color::srgb(0.32, 0.88, 0.76));
-                    spawn_stat_bar_row(sp, "VIS", "Vision & High Ground", format!("{:.0}m  (+{:.0}m HG)", h.vision_range, h.high_ground_vision_bonus), h.vision_range / 55.0, Color::srgb(0.72, 0.55, 0.98));
-
-                    let primary_desc = if h.weapon.weapon_kind == WeaponKind::DualImpactDart {
-                        format!(
-                            "{:.0} dmg / +{:.0} heal | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.weapon.damage,
-                            h.weapon.ally_heal_amount,
-                            h.weapon.fire_rate_secs,
-                            h.weapon.magazine_size,
-                            h.weapon.reload_duration_secs,
-                            h.weapon.max_range
-                        )
-                    } else {
-                        format!(
-                            "{:.0} dmg x{} | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.weapon.damage,
-                            h.weapon.pellets_per_shot,
-                            h.weapon.fire_rate_secs,
-                            h.weapon.magazine_size,
-                            h.weapon.reload_duration_secs,
-                            h.weapon.max_range
-                        )
-                    };
-                    spawn_stat_bar_row(sp, "DMG", "Primary Weapon", primary_desc, (h.weapon.damage * h.weapon.pellets_per_shot as f32) / 140.0, Color::srgb(0.98, 0.42, 0.35));
-                    let pistol_desc = if h.pistol.on_hit_reveal_duration_secs > 0.0 {
-                        format!(
-                            "{:.0} dmg + Track {:.1}s | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_reveal_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_vision_steal_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Steal {:.1}m x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_vision_steal_per_stack,
-                            h.pistol.on_hit_vision_steal_max_stacks,
-                            h.pistol.on_hit_vision_steal_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_stamina_drain > 0.0 {
-                        format!(
-                            "{:.0} dmg + -{:.0} Stm (Max {:.0}) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_stamina_drain,
-                            h.pistol.on_hit_stamina_drain_max,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_blast_mark_damage_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Blast Mark {:.0}x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_blast_mark_damage_per_stack,
-                            h.pistol.on_hit_blast_mark_max_stacks,
-                            h.pistol.on_hit_blast_mark_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_slow_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Slow {:.0}%x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_slow_per_stack * 100.0,
-                            h.pistol.on_hit_slow_max_stacks,
-                            h.pistol.on_hit_slow_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_static_bonus_dps_pct_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Static +{:.0}%x{} Arc ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_static_bonus_dps_pct_per_stack * 100.0,
-                            h.pistol.on_hit_static_max_stacks,
-                            h.pistol.on_hit_static_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_cauterize_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + AntiHeal {:.0}%x{} & +{:.0} Fuel | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_cauterize_per_stack * 100.0,
-                            h.pistol.on_hit_cauterize_max_stacks,
-                            h.pistol.on_hit_burning_fuel_siphon,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_momentum_move_speed_pct_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Rush +{:.0}%Spd/+{:.0}%Dmg x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_momentum_move_speed_pct_per_stack * 100.0,
-                            h.pistol.on_hit_momentum_primary_dmg_pct_per_stack * 100.0,
-                            h.pistol.on_hit_momentum_max_stacks,
-                            h.pistol.on_hit_momentum_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + MagLock +{:.0}%x{} ({:.0}m, {:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_magnetic_bounce_dmg_pct_per_stack * 100.0,
-                            h.pistol.on_hit_magnetic_max_stacks,
-                            h.pistol.on_hit_magnetic_seek_radius,
-                            h.pistol.on_hit_magnetic_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_tremor_dmg_reduction_per_stack > 0.0 {
-                        format!(
-                            "{:.0} dmg + Weaken -{:.0}%x{} ({:.1}s) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_tremor_dmg_reduction_per_stack * 100.0,
-                            h.pistol.on_hit_tremor_max_stacks,
-                            h.pistol.on_hit_tremor_duration_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else if h.pistol.on_hit_triage_cooldown_secs > 0.0 {
-                        format!(
-                            "{:.0} dmg + Cleanse/+{:.0}HP/+{:.0}Stm ({:.1}s CD) | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.on_hit_triage_heal,
-                            h.pistol.on_hit_triage_stamina_restore,
-                            h.pistol.on_hit_triage_cooldown_secs,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    } else {
-                        format!(
-                            "{:.0} dmg | {:.2}s | Mag {} | Rel {:.1}s | {:.0}m",
-                            h.pistol.damage,
-                            h.pistol.fire_rate_secs,
-                            h.pistol.magazine_size,
-                            h.pistol.reload_duration_secs,
-                            h.pistol.max_range
-                        )
-                    };
-                    spawn_stat_bar_row(sp, "PST", "Secondary Pistol", pistol_desc, h.pistol.damage / 40.0, Color::srgb(0.75, 0.80, 0.95));
-                    let (g_desc, g_ratio, g_col) = match h.grenade.kind {
-                        GrenadeKind::Explosive => (
-                            format!("{:.0} dmg | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.damage, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs),
-                            h.grenade.damage / 220.0,
-                            Color::srgb(0.98, 0.45, 0.16),
-                        ),
-                        GrenadeKind::Smoke => (
-                            format!("FoW Cloud {:.1}s | AoE {:.1}m | x{} | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.max_charges, h.grenade.recharge_secs),
-                            h.grenade.effect_duration_secs / 10.0,
-                            Color::srgb(0.84, 0.88, 0.94),
-                        ),
-                        GrenadeKind::Sonic => (
-                            format!("-{:.0}% Vis & Mute {:.1}s | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_strength,
-                            Color::srgb(0.68, 0.92, 1.0),
-                        ),
-                        GrenadeKind::Fire => (
-                            format!("{:.0} DPS ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_strength / 70.0,
-                            Color::srgb(1.0, 0.52, 0.12),
-                        ),
-                        GrenadeKind::Slow => (
-                            format!("-{:.0}% Move ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_strength / 0.65,
-                            Color::srgb(0.24, 0.78, 1.0),
-                        ),
-                        GrenadeKind::StaminaDrain => (
-                            format!("Zero Stamina ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_duration_secs / 5.0,
-                            Color::srgb(0.95, 0.78, 0.18),
-                        ),
-                        GrenadeKind::Disarm => (
-                            format!("No Fire ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_duration_secs / 4.5,
-                            Color::srgb(0.88, 0.28, 1.0),
-                        ),
-                        GrenadeKind::Vision => (
-                            format!("Team Vision {:.1}m ({:.1}s) | CD {:.0}s", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.recharge_secs),
-                            h.grenade.aoe_radius / 20.0,
-                            Color::srgb(0.24, 1.0, 0.62),
-                        ),
-                        GrenadeKind::GravityVortex => (
-                            format!("Black Hole Pull {:.1}m/s ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_strength / 9.0,
-                            Color::srgb(0.64, 0.30, 1.0),
-                        ),
-                        GrenadeKind::TectonicWall => (
-                            format!("Stone Wall {:.0} HP ({:.1}s) | Width {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius * 2.0, h.grenade.recharge_secs),
-                            h.grenade.effect_strength / 700.0,
-                            Color::srgb(0.96, 0.68, 0.26),
-                        ),
-                        GrenadeKind::BioNano => (
-                            format!("+{:.0} HP/s Ally | -{:.0}% Enemy Heal ({:.1}s) | AoE {:.1}m | CD {:.0}s", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius, h.grenade.recharge_secs),
-                            h.grenade.effect_strength / 60.0,
-                            Color::srgb(0.18, 0.96, 0.68),
-                        ),
-                    };
-                    spawn_stat_bar_row(sp, h.grenade.kind.short_label(), h.grenade.kind.display_name(), g_desc, g_ratio, g_col);
-
-                    sp.spawn((
-                        Node {
+                    // 4. Dota-Style 4-Tile Loadout & Traits Bar (Hover for Full Pop-Up Details)
+                    sp.spawn(Node {
+                        width: percent(100),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(5.0),
+                        ..default()
+                    })
+                    .with_children(|bar_wrap| {
+                        bar_wrap.spawn((
+                            Text::new("LOADOUT & TRAITS  (HOVER FOR DETAILS)"),
+                            TextFont { font_size: FontSize::Px(9.5), ..default() },
+                            TextColor(text_muted),
+                        ));
+                        bar_wrap.spawn(Node {
                             width: percent(100),
-                            margin: UiRect::top(px(4.0)),
-                            padding: UiRect::all(px(8.0)),
-                            border_radius: BorderRadius::all(px(6.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(3.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: px(8.0),
                             ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.10, 0.14, 0.22, 0.90)),
-                    ))
-                    .with_children(|lg| {
-                        lg.spawn((
-                            Text::new("PER-LEVEL GROWTH"),
-                            TextFont { font_size: FontSize::Px(10.5), ..default() },
-                            TextColor(Color::srgb(0.55, 0.82, 0.98)),
-                        ));
-                        lg.spawn((
-                            Text::new(format!(
-                                "+{:.0} HP  •  +{:.1} DMG  •  +{:.2} ARM  •  +{:.1}m RNG  •  -{:.4}s Rate",
-                                h.level_growth.max_hp_per_level,
-                                h.level_growth.damage_per_level,
-                                h.level_growth.armor_per_level,
-                                h.level_growth.max_range_per_level,
-                                h.level_growth.fire_rate_reduction_per_level
-                            )),
-                            TextFont { font_size: FontSize::Px(11.0), ..default() },
-                            TextColor(Color::srgb(0.84, 0.90, 0.96)),
-                        ));
+                        })
+                        .with_children(|tiles| {
+                            let tile_items = [
+                                (
+                                    "PRI",
+                                    "PRIMARY",
+                                    accent_steel,
+                                    format!("PRIMARY // {}", pri_title),
+                                    format!("Mag {} | Rel {:.1}s | +{:.1} Dmg/Lvl", h.weapon.magazine_size, h.weapon.reload_duration_secs, h.level_growth.damage_per_level),
+                                    pri_full_desc,
+                                ),
+                                (
+                                    pst_badge,
+                                    "PISTOL",
+                                    accent_gold,
+                                    format!("PISTOL // {}", pst_title),
+                                    pst_scale_txt,
+                                    pst_full_desc,
+                                ),
+                                (
+                                    h.grenade.kind.short_label(),
+                                    "GRENADE",
+                                    Color::srgb(0.76, 0.56, 0.42),
+                                    format!("GRENADE // {}", h.grenade.kind.display_name()),
+                                    format!("Charges x{} | CD {:.0}s | Fuse {:.1}s | AoE {:.1}m", h.grenade.max_charges, h.grenade.recharge_secs, h.grenade.fuse_secs, h.grenade.aoe_radius),
+                                    grn_desc,
+                                ),
+                                (
+                                    "ENV",
+                                    "WEATHER",
+                                    Color::srgb(0.45, 0.72, 0.64),
+                                    "DAY / NIGHT & WEATHER".to_string(),
+                                    format!("Day {:.0}m | Night {:.0}m | High Ground +{:.0}m", h.vision_range, h.night_vision_range, h.high_ground_vision_bonus),
+                                    env_tooltip_body,
+                                ),
+                            ];
+
+                            for (code, caption, accent, tt_title, tt_sub, tt_body) in tile_items {
+                                tiles.spawn((
+                                    Hovered::default(),
+                                    HeroSelectTooltipTrigger {
+                                        title: tt_title,
+                                        subtitle: tt_sub,
+                                        body: tt_body,
+                                        accent,
+                                    },
+                                    Node {
+                                        flex_grow: 1.0,
+                                        flex_basis: px(0.0),
+                                        height: px(54.0),
+                                        border: UiRect::all(px(1.0)),
+                                        border_radius: BorderRadius::all(px(5.0)),
+                                        flex_direction: FlexDirection::Column,
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        row_gap: px(3.0),
+                                        ..default()
+                                    },
+                                    BorderColor::all(accent.with_alpha(0.55)),
+                                    BackgroundColor(slate_card),
+                                ))
+                                .with_children(|t| {
+                                    t.spawn((
+                                        Text::new(code),
+                                        TextFont { font_size: FontSize::Px(14.0), ..default() },
+                                        TextColor(accent),
+                                    ));
+                                    t.spawn((
+                                        Text::new(caption),
+                                        TextFont { font_size: FontSize::Px(9.0), ..default() },
+                                        TextColor(text_muted),
+                                    ));
+                                });
+                            }
+                        });
                     });
                 });
             }

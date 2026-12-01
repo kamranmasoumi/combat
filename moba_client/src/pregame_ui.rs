@@ -6,22 +6,28 @@ use crate::backend_client::{
 };
 use bevy::animation::RepeatAnimation;
 use bevy::app::AppExit;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::{ClearColorConfig, RenderTarget};
 use bevy::gltf::Gltf;
 use bevy::image::{
     ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
 };
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::ButtonState;
 use bevy::light::AmbientLight;
 use bevy::picking::hover::Hovered;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::render::render_resource::{TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::ui::{Pressed, RelativeCursorPosition};
 use bevy::ui_widgets::Button as UiButton;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use crate::demo_client::PendingDemoLaunch;
-use moba_shared::{parse_recipe_target, GameConfig, HeroDef, ItemsConfig};
+use moba_shared::{
+    parse_recipe_target, GameConfig, GrenadeKind, HeroDef, HeroEnvironmentStatModifier,
+    ItemsConfig, WeaponKind, WeatherKind,
+};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
@@ -62,6 +68,13 @@ pub enum WatchSortBy {
     HighestMmr,
     MostViewers,
     LongestDuration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoDetailTab {
+    Arsenal,
+    Environment,
+    Specs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +191,11 @@ pub struct PreGameSessionState {
     pub watch_rank_filter: String,
     pub watch_mode_filter: WatchModeFilter,
     pub watch_sort: WatchSortBy,
+    // Dota-style Heroes Roster & Hero Detail Showcase state
+    pub selected_demo_hero_idx: Option<usize>,
+    pub demo_detail_tab: DemoDetailTab,
+    pub demo_env_preview_night: bool,
+    pub demo_env_preview_weather: WeatherKind,
     pub confirm_modal: Option<ConfirmAction>,
     pub ui_dirty: bool,
 }
@@ -256,6 +274,10 @@ impl Default for PreGameSessionState {
             watch_rank_filter: "ALL".to_string(),
             watch_mode_filter: WatchModeFilter::All,
             watch_sort: WatchSortBy::HighestMmr,
+            selected_demo_hero_idx: None,
+            demo_detail_tab: DemoDetailTab::Arsenal,
+            demo_env_preview_night: false,
+            demo_env_preview_weather: WeatherKind::Clear,
             confirm_modal: None,
             ui_dirty: true,
         }
@@ -270,6 +292,53 @@ struct MenuShowcaseAssets {
     spawned_squad_count: usize,
     showcase_visible: bool,
 }
+
+#[derive(Resource, Default)]
+struct MenuDemoHero3DState {
+    studio_initialized: bool,
+    primary_image: Handle<Image>,
+    pistol_image: Handle<Image>,
+    spawned_hero_idx: Option<usize>,
+    hero_gltf_handle: Option<Handle<Gltf>>,
+    hero_anim_bound: bool,
+    hero_yaw_rad: f32,
+    weapon_yaw_rad: f32,
+}
+
+#[derive(Component)]
+struct DemoHeroStageRoot;
+
+#[derive(Component)]
+struct DemoHeroStagePedestal;
+
+#[derive(Component)]
+struct DemoWeaponStudioCamera;
+
+#[derive(Component)]
+struct DemoWeaponStudioModel {
+    is_pistol: bool,
+    base_pos: Vec3,
+}
+
+#[derive(Component, Clone)]
+struct MenuTooltipTrigger {
+    title: String,
+    badge: String,
+    body: String,
+    accent: Color,
+}
+
+#[derive(Component)]
+struct MenuTooltipPopup;
+
+#[derive(Component)]
+struct MenuTooltipTitle;
+
+#[derive(Component)]
+struct MenuTooltipBadge;
+
+#[derive(Component)]
+struct MenuTooltipBody;
 
 #[derive(Resource, Default)]
 struct MenuHeroPortraitCache {
@@ -399,6 +468,12 @@ enum PreGameBtnAction {
     ConfirmModalCancel,
     FocusField(FocusedInput),
     LaunchDemoHero(String),
+    InspectDemoHero(usize),
+    CloseDemoHeroDetail,
+    CycleDemoHero(i32),
+    SetDemoDetailTab(DemoDetailTab),
+    ToggleDemoEnvNight(bool),
+    SetDemoEnvWeather(WeatherKind),
     RefreshLiveMatches,
     SelectLiveMatch(String),
     WatchLiveMatch(String),
@@ -420,6 +495,7 @@ impl Plugin for PreGamePlugin {
         app.init_resource::<PreGameSessionState>()
             .init_resource::<PendingMatchConnection>()
             .init_resource::<MenuShowcaseAssets>()
+            .init_resource::<MenuDemoHero3DState>()
             .init_resource::<MenuHeroPortraitCache>()
             .init_resource::<MenuItemIconCache>()
             .add_systems(OnEnter(AppScreenState::PreGame), on_enter_pregame)
@@ -436,8 +512,10 @@ impl Plugin for PreGamePlugin {
                     update_menu_backdrop_system,
                     sync_menu_party_soldiers_system,
                     attach_menu_soldier_anim_system,
+                    sync_demo_hero_detail_3d_system,
                     animate_pregame_loaders_system,
                     rebuild_pregame_ui_system,
+                    update_menu_tooltip_system,
                 )
                     .chain()
                     .run_if(in_state(AppScreenState::PreGame)),
@@ -761,6 +839,61 @@ fn on_enter_pregame(
                 },
                 PreGameDynamicRoot,
             ));
+
+            // Floating Dota-style hover pop-up tooltip card (cursor-anchored, never steals hover)
+            root.spawn((
+                MenuTooltipPopup,
+                Pickable::IGNORE,
+                GlobalZIndex(300),
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(20.0),
+                    top: Val::Px(20.0),
+                    width: Val::Px(340.0),
+                    padding: UiRect::all(Val::Px(13.0)),
+                    border: UiRect {
+                        left: Val::Px(1.0),
+                        right: Val::Px(1.0),
+                        top: Val::Px(3.0),
+                        bottom: Val::Px(1.0),
+                    },
+                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(6.0),
+                    ..default()
+                },
+                BorderColor::all(Color::srgb(0.79, 0.64, 0.35)),
+                BackgroundColor(Color::srgba(0.050, 0.068, 0.090, 0.97)),
+            ))
+            .with_children(|tt| {
+                tt.spawn((
+                    MenuTooltipTitle,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(14.0), ..default() },
+                    TextColor(Color::srgb(0.95, 0.97, 0.99)),
+                ));
+                tt.spawn((
+                    MenuTooltipBadge,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(10.5), ..default() },
+                    TextColor(Color::srgb(0.80, 0.66, 0.36)),
+                ));
+                tt.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(1.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.24, 0.30, 0.38, 0.65)),
+                ));
+                tt.spawn((
+                    MenuTooltipBody,
+                    Text::new(""),
+                    TextFont { font_size: FontSize::Px(11.5), ..default() },
+                    TextColor(Color::srgb(0.82, 0.87, 0.92)),
+                ));
+            });
         });
 
     if state.access_token.is_none() {
@@ -789,6 +922,7 @@ fn on_exit_pregame(
     mut commands: Commands,
     mut backend: ResMut<BackendClient>,
     mut showcase: ResMut<MenuShowcaseAssets>,
+    mut demo_3d: ResMut<MenuDemoHero3DState>,
     query: Query<Entity, With<PreGameEntity>>,
     mut hidden_huds: Query<(Entity, &mut Visibility, &PreGameHiddenHud), Without<PreGameHiddenWorld>>,
     mut hidden_worlds: Query<(Entity, &mut Visibility, &PreGameHiddenWorld), Without<PreGameHiddenHud>>,
@@ -798,6 +932,7 @@ fn on_exit_pregame(
     showcase.spawned_squad_count = 0;
     showcase.idle_graph = None;
     showcase.idle_node = None;
+    *demo_3d = MenuDemoHero3DState::default();
     for ent in &query {
         safe_despawn(&mut commands, ent);
     }
@@ -2168,6 +2303,38 @@ fn handle_pregame_buttons_system(
             backend.disconnect_lobby_ws();
             pending_demo.0 = Some(hero_id);
         }
+        PreGameBtnAction::InspectDemoHero(idx) => {
+            if idx < config.heroes.len() {
+                state.selected_demo_hero_idx = Some(idx);
+                state.demo_detail_tab = DemoDetailTab::Arsenal;
+                state.ui_dirty = true;
+            }
+        }
+        PreGameBtnAction::CloseDemoHeroDetail => {
+            state.selected_demo_hero_idx = None;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::CycleDemoHero(delta) => {
+            let n = config.heroes.len();
+            if n > 0 {
+                let cur = state.selected_demo_hero_idx.unwrap_or(0) as isize;
+                let next = (cur + delta as isize).rem_euclid(n as isize) as usize;
+                state.selected_demo_hero_idx = Some(next);
+                state.ui_dirty = true;
+            }
+        }
+        PreGameBtnAction::SetDemoDetailTab(tab) => {
+            state.demo_detail_tab = tab;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::ToggleDemoEnvNight(is_night) => {
+            state.demo_env_preview_night = is_night;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::SetDemoEnvWeather(w) => {
+            state.demo_env_preview_weather = w;
+            state.ui_dirty = true;
+        }
         PreGameBtnAction::RefreshLiveMatches => {
             if let Some(tok) = state.access_token.clone() {
                 state.watch_loading = true;
@@ -2349,6 +2516,10 @@ fn handle_pregame_buttons_system(
                     state.is_loading = true;
                     state.loading_label = "LOADING MATCH HISTORY".to_string();
                     backend.fetch_match_history(tok);
+                }
+                PreGameTab::DemoHero => {
+                    state.tab = PreGameTab::DemoHero;
+                    state.selected_demo_hero_idx = None;
                 }
                 _ => {
                     state.tab = target_tab;
@@ -3086,6 +3257,7 @@ fn rebuild_pregame_ui_system(
     backend: Res<BackendClient>,
     hero_portraits: Res<MenuHeroPortraitCache>,
     item_icons: Res<MenuItemIconCache>,
+    demo_3d: Res<MenuDemoHero3DState>,
     mut state: ResMut<PreGameSessionState>,
     root_q: Query<(Entity, Option<&Children>), With<PreGameDynamicRoot>>,
 ) {
@@ -3104,7 +3276,8 @@ fn rebuild_pregame_ui_system(
     }
 
     let is_auth = matches!(state.tab, PreGameTab::AuthEmail | PreGameTab::AuthOtp);
-    let has_dim_backdrop = !matches!(state.tab, PreGameTab::Hub | PreGameTab::FindingMatch);
+    let in_demo_detail = state.tab == PreGameTab::DemoHero && state.selected_demo_hero_idx.is_some();
+    let has_dim_backdrop = !matches!(state.tab, PreGameTab::Hub | PreGameTab::FindingMatch) && !in_demo_detail;
 
     commands.entity(root_ent).with_children(|parent| {
         if has_dim_backdrop {
@@ -3144,7 +3317,20 @@ fn rebuild_pregame_ui_system(
                 &hero_portraits,
                 &item_icons,
             ),
-            PreGameTab::DemoHero => spawn_demo_hero_screen(parent, &config, &hero_portraits),
+            PreGameTab::DemoHero => {
+                if let Some(hero_idx) = state.selected_demo_hero_idx {
+                    spawn_demo_hero_detail_screen(
+                        parent,
+                        &state,
+                        &config,
+                        &hero_portraits,
+                        &demo_3d,
+                        hero_idx,
+                    );
+                } else {
+                    spawn_demo_hero_screen(parent, &config, &hero_portraits);
+                }
+            }
         }
 
         if state.create_lobby_modal_open || state.edit_lobby_settings_open {
@@ -8452,44 +8638,691 @@ fn safe_despawn(commands: &mut Commands, entity: Entity) {
     });
 }
 // =============================================================================
-// صفحه انتخاب هیرو برای ورود به محیط Demo Hero (در دسترس همه بازیکنان از منوی اصلی)
+// صفحه HEROES & DEMO HERO (الهام‌گرفته از Dota 2: گرید دسته‌بندی‌شده + صفحه جزئیات سه‌بعدی)
 // =============================================================================
 
+const DOTA_BG_PANEL: Color = Color::srgba(0.055, 0.075, 0.098, 0.93);
+const DOTA_BG_CARD: Color = Color::srgba(0.082, 0.110, 0.144, 0.94);
+const DOTA_BG_ELEV: Color = Color::srgba(0.110, 0.145, 0.188, 0.96);
+const DOTA_BORDER: Color = Color::srgba(0.21, 0.27, 0.34, 0.86);
+const DOTA_TEXT: Color = Color::srgb(0.93, 0.95, 0.97);
+const DOTA_MUTED: Color = Color::srgb(0.56, 0.63, 0.70);
+const DOTA_GOLD: Color = Color::srgb(0.80, 0.66, 0.36);
+const DOTA_STEEL: Color = Color::srgb(0.55, 0.72, 0.86);
+const DOTA_HP_GREEN: Color = Color::srgb(0.22, 0.50, 0.25);
+const DOTA_STM_BLUE: Color = Color::srgb(0.16, 0.40, 0.62);
+const DOTA_DEMO_BTN: Color = Color::srgb(0.20, 0.45, 0.25);
+const DOTA_BUFF_GREEN: Color = Color::srgb(0.32, 0.82, 0.52);
+const DOTA_NERF_RED: Color = Color::srgb(0.88, 0.38, 0.38);
+
+fn demo_hero_category(wk: WeaponKind) -> usize {
+    match wk {
+        WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
+        WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
+        WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::Pistol => 3,
+    }
+}
+
+fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static str) {
+    match wk {
+        WeaponKind::AutomaticRifle => ("ASSAULT  |  BALANCED DPS", 1, "AUTO RIFLE"),
+        WeaponKind::Sniper => ("MARKSMAN  |  LONG RANGE", 2, "RAIL SNIPER"),
+        WeaponKind::Shotgun => ("VANGUARD  |  CLOSE BURST", 1, "SHOTGUN"),
+        WeaponKind::Throwable => ("ORDNANCE  |  AREA DENIAL", 2, "THROWABLE"),
+        WeaponKind::ElectricBeam => ("SPECIALIST  |  CHAIN ARC", 2, "ARC BEAM"),
+        WeaponKind::FlameBeam => ("BREAKER  |  ARMOR SHRED", 2, "FLAMETHROWER"),
+        WeaponKind::SpinningBlade => ("SKIRMISHER  |  PIERCING", 2, "RAZOR DISC"),
+        WeaponKind::RicochetRail => ("TACTICIAN  |  RICOCHET", 3, "RICOCHET RAIL"),
+        WeaponKind::FractureBoulder => ("TANK  |  FRONTLINE", 2, "BOULDER"),
+        WeaponKind::DualImpactDart => ("SUPPORT  |  MEDIC", 3, "BIO DART"),
+        WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
+    }
+}
+
+fn demo_primary_summary(h: &HeroDef) -> (String, String) {
+    let w = &h.weapon;
+    match w.weapon_kind {
+        WeaponKind::AutomaticRifle => (
+            "PRECISION ASSAULT RIFLE".to_string(),
+            format!(
+                "Reliable automatic rifle dealing {:.0} dmg up to {:.0}m.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Speed: {:.0} m/s",
+                w.damage, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.projectile_speed
+            ),
+        ),
+        WeaponKind::Sniper => (
+            "FROST RAIL SNIPER".to_string(),
+            format!(
+                "High-velocity ({:.0} m/s) precision rounds dealing {:.0} dmg up to {:.0}m.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s\nSynergizes with Frost Vision Steal to snipe out of Fog of War.",
+                w.projectile_speed, w.damage, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::Shotgun => (
+            format!("SCATTER SHOTGUN ({} PELLETS)", w.pellets_per_shot),
+            format!(
+                "Fires {} pellets ({:.0} dmg each, {:.0} total) up to {:.0}m.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Spread: {:.2} rad",
+                w.pellets_per_shot, w.damage, w.damage * w.pellets_per_shot as f32, w.max_range, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.spread_rad
+            ),
+        ),
+        WeaponKind::Throwable => {
+            if w.toxic_pool_duration_secs > 0.0 {
+                (
+                    "TOXIC ALCHEMY FLASK".to_string(),
+                    format!(
+                        "Lobs acid creating a {:.1}m pool for {:.1}s ({:.0} DPS & -{:.0}% move slow).\nImpact: {:.0} dmg | Mag: {} | Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                        w.aoe_radius, w.toxic_pool_duration_secs, w.toxic_pool_dps, w.toxic_slow_ratio * 100.0, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+                    ),
+                )
+            } else {
+                (
+                    "EXPLOSIVE MORTAR LAUNCHER".to_string(),
+                    format!(
+                        "Arcing {:.1}m AoE blast ({:.0} dmg). Detonates active Blast Mark stacks for chain AoE burst.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                        w.aoe_radius, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+                    ),
+                )
+            }
+        }
+        WeaponKind::ElectricBeam => (
+            "CONTINUOUS ARC BEAM".to_string(),
+            format!(
+                "{:.0} DPS beam ({:.0} max charge, {:.0}/s drain) slowing enemy fire rate by {:.0}% ({:.1}s).\nRange: {:.0}m | Reload: {:.1}s\nConducts through Static Conduit marks for bonus DPS & chain lightning.",
+                w.beam_dps, w.beam_max_charge, w.beam_drain_per_sec, w.beam_attack_speed_slow * 100.0, w.beam_slow_duration_secs, w.max_range, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::FlameBeam => (
+            "ARMOR-MELTING FLAMETHROWER".to_string(),
+            format!(
+                "{:.0} DPS flame stream ({:.0} fuel, {:.0}/s drain) shredding -{:.1} Armor for {:.1}s.\nRange: {:.0}m | Reload: {:.1}s\nBurning enemies fuel your Pistol Cauterize Siphon.",
+                w.beam_dps, w.beam_max_charge, w.beam_drain_per_sec, w.beam_armor_reduction, w.beam_slow_duration_secs, w.max_range, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::SpinningBlade => (
+            "PIERCING RAZOR DISC".to_string(),
+            format!(
+                "Piercing disc slicing straight through all enemies in a {:.0}m line ({:.0} dmg).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s\nEmpowered by Razor Momentum pistol stacks.",
+                w.max_range, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs
+            ),
+        ),
+        WeaponKind::RicochetRail => (
+            format!("RICOCHET RAILGUN ({} BOUNCES)", w.max_bounces),
+            format!(
+                "Bounces off walls/ground ({}x, {:+.0}%/bounce) & skips water (+{:.0}m).\nDamage: {:.0} | Mag: {} | Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nBounced shots home onto Magnetic Lock targets.",
+                w.max_bounces, w.bounce_damage_bonus_pct * 100.0, w.water_skip_range_bonus, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::FractureBoulder => (
+            format!("FRACTURE BOULDER ({} SHRAPNEL)", w.shrapnel_count),
+            format!(
+                "Shatters into {} shards ({:.0}% dmg, {:.1}m range) & grants +{:.1} Armor ({:.1}s).\nImpact: {:.0} dmg | Mag: {} | Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.shrapnel_count, w.shrapnel_damage_ratio * 100.0, w.shrapnel_range, w.on_hit_self_armor_bonus, w.on_hit_self_armor_duration_secs, w.damage, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::DualImpactDart => (
+            "DUAL-IMPACT BIO DART".to_string(),
+            format!(
+                "Damages enemies ({:.0} dmg) OR heals injured allies (+{:.0} HP, {:.0}% on creeps).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.ally_heal_amount, w.ally_heal_creep_ratio * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::Pistol => (
+            "STANDARD SIDEARM".to_string(),
+            format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
+        ),
+    }
+}
+
+fn demo_pistol_summary(h: &HeroDef) -> (&'static str, &'static str, String, String) {
+    let p = &h.pistol;
+    let g = &h.level_growth;
+    let max_gain = 24.0_f32;
+    if p.on_hit_reveal_duration_secs > 0.0 {
+        let l25 = p.on_hit_reveal_duration_secs + g.pistol_reveal_duration_per_level * max_gain;
+        (
+            "TRK",
+            "TARGET TRACKER",
+            format!("Hero hits reveal enemy through Fog of War for {:.1}s (counters stealth).", p.on_hit_reveal_duration_secs),
+            format!("Lvl 1 -> 25: {:.1}s -> {:.1}s Reveal | Cleansable", p.on_hit_reveal_duration_secs, l25),
+        )
+    } else if p.on_hit_vision_steal_per_stack > 0.0 {
+        let l1 = p.on_hit_vision_steal_per_stack * p.on_hit_vision_steal_max_stacks as f32;
+        let l25 = (p.on_hit_vision_steal_per_stack + g.pistol_vision_steal_per_level * max_gain) * p.on_hit_vision_steal_max_stacks as f32;
+        let d25 = p.on_hit_vision_steal_duration_secs + g.pistol_vision_steal_duration_per_level * max_gain;
+        (
+            "EYE",
+            "FROST VISION STEAL",
+            format!("Steals {:.1}m vision per hit (up to x{}): shrinks enemy sight & expands yours.", p.on_hit_vision_steal_per_stack, p.on_hit_vision_steal_max_stacks),
+            format!("Lvl 1 -> 25: +/-{:.1}m -> +/-{:.1}m (x{}) | {:.1}s -> {:.1}s", l1, l25, p.on_hit_vision_steal_max_stacks, p.on_hit_vision_steal_duration_secs, d25),
+        )
+    } else if p.on_hit_stamina_drain > 0.0 {
+        let l25 = (p.on_hit_stamina_drain + g.pistol_stamina_drain_per_level * max_gain).min(p.on_hit_stamina_drain_max);
+        (
+            "STM",
+            "STAMINA BREAKER",
+            format!("Burns {:.0} enemy stamina per hit, forcing EXHAUSTED slowdown at 0.", p.on_hit_stamina_drain),
+            format!("Lvl 1 -> 25: -{:.0} -> -{:.0} Stamina/Hit (Cap {:.0})", p.on_hit_stamina_drain, l25, p.on_hit_stamina_drain_max),
+        )
+    } else if p.on_hit_blast_mark_damage_per_stack > 0.0 {
+        let l1 = p.on_hit_blast_mark_damage_per_stack * p.on_hit_blast_mark_max_stacks as f32;
+        let l25 = (p.on_hit_blast_mark_damage_per_stack + g.pistol_blast_mark_damage_per_level * max_gain)
+            .min(p.on_hit_blast_mark_damage_max_per_stack)
+            * p.on_hit_blast_mark_max_stacks as f32;
+        (
+            "BMK",
+            "BLAST MARK (PRIMED)",
+            format!("Marks enemy (up to x{}, {:.1}s). Mortar or Explosive Grenade detonates all marks in {:.1}m AoE.", p.on_hit_blast_mark_max_stacks, p.on_hit_blast_mark_duration_secs, p.on_hit_blast_mark_detonate_radius),
+            format!("Lvl 1 -> 25: +{:.0} -> +{:.0} Burst (x{}) | {:.1}m AoE", l1, l25, p.on_hit_blast_mark_max_stacks, p.on_hit_blast_mark_detonate_radius),
+        )
+    } else if p.on_hit_slow_per_stack > 0.0 {
+        let l1 = (p.on_hit_slow_per_stack * p.on_hit_slow_max_stacks as f32).min(p.on_hit_slow_max_total_ratio) * 100.0;
+        let l25 = p.on_hit_slow_max_total_ratio * 100.0;
+        (
+            "VSL",
+            "VENOM SLOW",
+            format!("Stacks -{:.0}% move speed per hit (up to x{}, {:.1}s) across land & water.", p.on_hit_slow_per_stack * 100.0, p.on_hit_slow_max_stacks, p.on_hit_slow_duration_secs),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Max Slow (x{})", l1, l25, p.on_hit_slow_max_stacks),
+        )
+    } else if p.on_hit_static_bonus_dps_pct_per_stack > 0.0 {
+        let l1 = p.on_hit_static_bonus_dps_pct_per_stack * p.on_hit_static_max_stacks as f32 * 100.0;
+        let l25 = p.on_hit_static_bonus_dps_pct_max_total * 100.0;
+        let ch = p.on_hit_static_chain_ratio_max_total * 100.0;
+        (
+            "ARC",
+            "STATIC CONDUIT",
+            format!("Stacks Static (x{}). Electric Beam gains bonus DPS & chains live arcs to {} enemies ({:.1}m).", p.on_hit_static_max_stacks, p.on_hit_static_chain_max_targets, p.on_hit_static_chain_radius),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Beam | Up to {:.0}% Chain", l1, l25, ch),
+        )
+    } else if p.on_hit_cauterize_per_stack > 0.0 {
+        let l1 = p.on_hit_cauterize_per_stack * p.on_hit_cauterize_max_stacks as f32 * 100.0;
+        let l25 = p.on_hit_cauterize_max_total_ratio * 100.0;
+        (
+            "CAT",
+            "CAUTERIZE & FUEL SIPHON",
+            format!("Stacks Anti-Heal (x{}) & siphons +{:.0} FlameBeam fuel when hitting burning enemies.", p.on_hit_cauterize_max_stacks, p.on_hit_burning_fuel_siphon),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Heal | +{:.0}->{:.0} Fuel", l1, l25, p.on_hit_burning_fuel_siphon, p.on_hit_burning_fuel_siphon_max),
+        )
+    } else if p.on_hit_momentum_move_speed_pct_per_stack > 0.0 {
+        let l1 = p.on_hit_momentum_move_speed_pct_per_stack * p.on_hit_momentum_max_stacks as f32 * 100.0;
+        let l25 = p.on_hit_momentum_move_speed_pct_max_total * 100.0;
+        let dmg = p.on_hit_momentum_primary_dmg_pct_max_total * 100.0;
+        (
+            "RSH",
+            "RAZOR MOMENTUM",
+            format!("Hero hits stack self Move Speed & Primary Blade Damage (x{}, {:.1}s).", p.on_hit_momentum_max_stacks, p.on_hit_momentum_duration_secs),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Speed | Up to +{:.0}% Blade", l1, l25, dmg),
+        )
+    } else if p.on_hit_magnetic_bounce_dmg_pct_per_stack > 0.0 {
+        let l1 = p.on_hit_magnetic_bounce_dmg_pct_per_stack * p.on_hit_magnetic_max_stacks as f32 * 100.0;
+        let l25 = p.on_hit_magnetic_bounce_dmg_pct_max_total * 100.0;
+        (
+            "MAG",
+            "MAGNETIC LOCK",
+            format!("Marks enemy (x{}). Bounced RicochetRail shots home within {:.0}m with zero bounce penalty.", p.on_hit_magnetic_max_stacks, p.on_hit_magnetic_seek_radius),
+            format!("Lvl 1 -> 25: +{:.0}% -> +{:.0}% Bounce Dmg | {:.0}m Seek", l1, l25, p.on_hit_magnetic_seek_radius),
+        )
+    } else if p.on_hit_tremor_dmg_reduction_per_stack > 0.0 {
+        let l1 = p.on_hit_tremor_dmg_reduction_per_stack * p.on_hit_tremor_max_stacks as f32 * 100.0;
+        let l25 = p.on_hit_tremor_dmg_reduction_max_total * 100.0;
+        (
+            "TRM",
+            "CONCUSSIVE TREMOR",
+            format!("Heavy rounds weaken enemy Outgoing Damage per hit (up to x{}, {:.1}s).", p.on_hit_tremor_max_stacks, p.on_hit_tremor_duration_secs),
+            format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Enemy Outgoing Dmg", l1, l25),
+        )
+    } else if p.on_hit_triage_cooldown_secs > 0.0 {
+        (
+            "TRG",
+            "TRIAGE CLEANSE (SKILL SHOT)",
+            format!("Shoot an ally needing help to CLEANSE all combat debuffs, heal +{:.0} HP & restore +{:.0} Stamina. Passes through healthy allies. Enemy hits refund -{:.1}s CD.", p.on_hit_triage_heal, p.on_hit_triage_stamina_restore, p.on_hit_triage_enemy_cd_refund_secs),
+            format!("Lvl 1 -> 25: +{:.0}->{:.0} HP | +{:.0}->{:.0} Stm | {:.1}s->{:.1}s CD", p.on_hit_triage_heal, p.on_hit_triage_heal_max, p.on_hit_triage_stamina_restore, p.on_hit_triage_stamina_restore_max, p.on_hit_triage_cooldown_secs, p.on_hit_triage_cooldown_min_secs),
+        )
+    } else {
+        (
+            "PST",
+            "TACTICAL SIDEARM",
+            format!("Backup sidearm dealing {:.0} dmg up to {:.0}m.", p.damage, p.max_range),
+            format!("Mag {} | Fire Rate {:.2}s | Reload {:.1}s", p.magazine_size, p.fire_rate_secs, p.reload_duration_secs),
+        )
+    }
+}
+
+fn demo_grenade_summary(h: &HeroDef) -> String {
+    let g = &h.grenade;
+    match g.kind {
+        GrenadeKind::Explosive => format!("Deals {:.0} AoE damage ({:.1}m radius). Detonates Blast Marks.", g.damage, g.aoe_radius),
+        GrenadeKind::Smoke => format!("Creates a {:.1}m Fog of War cloud for {:.1}s blocking enemy sight.", g.aoe_radius, g.effect_duration_secs),
+        GrenadeKind::Sonic => format!("Reduces enemy vision by {:.0}% & mutes audio for {:.1}s ({:.1}m AoE).", g.effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::Fire => format!("Burns target zone for {:.0} DPS over {:.1}s ({:.1}m AoE).", g.effect_strength, g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::Slow => format!("Slows enemies by -{:.0}% for {:.1}s ({:.1}m AoE).", g.effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::StaminaDrain => format!("Drains enemy stamina to 0 for {:.1}s ({:.1}m AoE).", g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::Disarm => format!("Disarms enemies (prevents firing) for {:.1}s ({:.1}m AoE).", g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::Vision => format!("Grants {:.1}m team vision for {:.1}s.", g.aoe_radius, g.effect_duration_secs),
+        GrenadeKind::GravityVortex => format!("Pulls enemies inward at {:.1}m/s for {:.1}s ({:.1}m AoE).", g.effect_strength, g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::TectonicWall => format!("Raises a {:.0} HP destructible stone wall ({:.1}m wide) for {:.1}s.", g.effect_strength, g.aoe_radius * 2.0, g.effect_duration_secs),
+        GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s ({:.1}m AoE).", g.effect_strength, g.secondary_effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
+    }
+}
+
+fn collect_env_modifier_rows(m: &HeroEnvironmentStatModifier) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    fn push_f(out: &mut Vec<(String, bool)>, val: f32, text: String) {
+        if val.abs() > 1e-4 {
+            out.push((text, val > 0.0));
+        }
+    }
+    fn push_i(out: &mut Vec<(String, bool)>, val: i32, text: String) {
+        if val != 0 {
+            out.push((text, val > 0));
+        }
+    }
+    push_f(&mut out, m.move_speed_pct, format!("{:+.0}% Move Speed", m.move_speed_pct * 100.0));
+    push_f(&mut out, m.primary_fire_rate_pct, format!("{:+.0}% Primary Fire Rate", m.primary_fire_rate_pct * 100.0));
+    push_f(&mut out, m.primary_damage_bonus, format!("{:+.0} Primary Damage", m.primary_damage_bonus));
+    push_f(&mut out, m.primary_reload_speed_pct, format!("{:+.0}% Primary Reload Speed", m.primary_reload_speed_pct * 100.0));
+    push_i(&mut out, m.primary_magazine_bonus, format!("{:+} Primary Magazine", m.primary_magazine_bonus));
+    push_f(&mut out, m.primary_range_bonus, format!("{:+.1}m Primary Range", m.primary_range_bonus));
+    push_f(&mut out, m.pistol_fire_rate_pct, format!("{:+.0}% Pistol Fire Rate", m.pistol_fire_rate_pct * 100.0));
+    push_f(&mut out, m.pistol_damage_bonus, format!("{:+.0} Pistol Damage", m.pistol_damage_bonus));
+    push_f(&mut out, m.pistol_reload_speed_pct, format!("{:+.0}% Pistol Reload Speed", m.pistol_reload_speed_pct * 100.0));
+    push_i(&mut out, m.pistol_magazine_bonus, format!("{:+} Pistol Magazine", m.pistol_magazine_bonus));
+    push_f(&mut out, m.pistol_range_bonus, format!("{:+.1}m Pistol Range", m.pistol_range_bonus));
+    push_f(&mut out, m.max_hp_bonus, format!("{:+.0} Max Health", m.max_hp_bonus));
+    push_f(&mut out, m.hp_regen_bonus, format!("{:+.1}/s HP Regen", m.hp_regen_bonus));
+    push_f(&mut out, m.max_stamina_bonus, format!("{:+.0} Max Stamina", m.max_stamina_bonus));
+    push_f(&mut out, m.stamina_regen_bonus, format!("{:+.1}/s Stamina Regen", m.stamina_regen_bonus));
+    push_f(&mut out, m.armor_bonus, format!("{:+.1} Armor", m.armor_bonus));
+    push_f(&mut out, m.grenade_power_pct, format!("{:+.0}% Grenade Power", m.grenade_power_pct * 100.0));
+    push_f(&mut out, m.grenade_duration_pct, format!("{:+.0}% Grenade Duration", m.grenade_duration_pct * 100.0));
+    push_f(&mut out, m.grenade_aoe_bonus, format!("{:+.1}m Grenade AoE", m.grenade_aoe_bonus));
+    push_i(&mut out, m.grenade_max_charges_bonus, format!("{:+} Grenade Charges", m.grenade_max_charges_bonus));
+    push_f(&mut out, m.grenade_recharge_speed_pct, format!("{:+.0}% Grenade Recharge", m.grenade_recharge_speed_pct * 100.0));
+    push_f(&mut out, m.vision_range_bonus, format!("{:+.1}m Vision Range", m.vision_range_bonus));
+    out
+}
+
+fn format_env_rows_for_tooltip(m: &HeroEnvironmentStatModifier) -> String {
+    let rows = collect_env_modifier_rows(m);
+    if rows.is_empty() {
+        "Neutral (No stat modifiers)".to_string()
+    } else {
+        rows.into_iter().map(|(s, _)| s).collect::<Vec<_>>().join("  |  ")
+    }
+}
+
+#[derive(SystemParam)]
+struct Demo3dAssets<'w> {
+    asset_server: Res<'w, AssetServer>,
+    gltf_assets: Res<'w, Assets<Gltf>>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+    images: ResMut<'w, Assets<Image>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+#[derive(SystemParam)]
+struct Demo3dQueries<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    stage_q: Query<'w, 's, (Entity, &'static mut Transform), (With<DemoHeroStageRoot>, Without<DemoWeaponStudioModel>)>,
+    pedestal_q: Query<'w, 's, Entity, With<DemoHeroStagePedestal>>,
+    cam_q: Query<'w, 's, &'static mut Camera, With<DemoWeaponStudioCamera>>,
+    weapon_q: Query<'w, 's, (Entity, &'static DemoWeaponStudioModel, &'static mut Transform), Without<DemoHeroStageRoot>>,
+    children_q: Query<'w, 's, &'static Children>,
+    player_q: Query<'w, 's, &'static mut AnimationPlayer>,
+}
+
+fn sync_demo_hero_detail_3d_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    state: Res<PreGameSessionState>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut mouse_motion: MessageReader<MouseMotion>,
+    mut demo_3d: ResMut<MenuDemoHero3DState>,
+    mut assets: Demo3dAssets,
+    mut q: Demo3dQueries,
+) {
+    const MENU_PRI_STAGE: Vec3 = Vec3::new(-720.0, 220.0, -720.0);
+    const MENU_PST_STAGE: Vec3 = Vec3::new(-760.0, 220.0, -720.0);
+
+    // Initialize off-screen 3D weapon turntable studio once per PreGame session
+    if !demo_3d.studio_initialized {
+        let make_rt = |imgs: &mut Assets<Image>| -> Handle<Image> {
+            let size = Extent3d {
+                width: 320,
+                height: 180,
+                depth_or_array_layers: 1,
+            };
+            let mut img = Image::new_fill(
+                size,
+                TextureDimension::D2,
+                &[12, 16, 22, 255],
+                TextureFormat::Bgra8UnormSrgb,
+                RenderAssetUsages::default(),
+            );
+            img.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_DST
+                | TextureUsages::RENDER_ATTACHMENT;
+            imgs.add(img)
+        };
+        demo_3d.primary_image = make_rt(&mut assets.images);
+        demo_3d.pistol_image = make_rt(&mut assets.images);
+        demo_3d.studio_initialized = true;
+
+        for (stage, img_h, order, ring_col) in [
+            (MENU_PRI_STAGE, demo_3d.primary_image.clone(), -4, DOTA_STEEL),
+            (MENU_PST_STAGE, demo_3d.pistol_image.clone(), -5, DOTA_GOLD),
+        ] {
+            let cam_pos = stage + Vec3::new(0.0, 0.34, 1.65);
+            commands.spawn((
+                DemoWeaponStudioCamera,
+                PreGameEntity,
+                Camera3d::default(),
+                Camera {
+                    order,
+                    is_active: false,
+                    clear_color: ClearColorConfig::Custom(Color::srgba(0.045, 0.062, 0.084, 1.0)),
+                    ..default()
+                },
+                RenderTarget::Image(img_h.into()),
+                AmbientLight {
+                    color: Color::srgb(0.88, 0.92, 0.98),
+                    brightness: 950.0,
+                    ..default()
+                },
+                Transform::from_translation(cam_pos).looking_at(stage + Vec3::new(0.0, 0.06, 0.0), Vec3::Y),
+            ));
+            commands.spawn((
+                PreGameEntity,
+                PointLight {
+                    color: Color::srgb(0.96, 0.97, 1.0),
+                    intensity: 45_000.0,
+                    range: 12.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(stage + Vec3::new(1.5, 1.6, 1.8)),
+            ));
+            commands.spawn((
+                PreGameEntity,
+                PointLight {
+                    color: ring_col,
+                    intensity: 26_000.0,
+                    range: 10.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(stage + Vec3::new(-1.4, 0.8, -1.2)),
+            ));
+            commands.spawn((
+                PreGameEntity,
+                Mesh3d(assets.meshes.add(Torus::new(0.55, 0.58))),
+                MeshMaterial3d(assets.materials.add(StandardMaterial {
+                    base_color: ring_col,
+                    emissive: LinearRgba::from(ring_col) * 1.4,
+                    unlit: true,
+                    ..default()
+                })),
+                Transform::from_translation(stage + Vec3::new(0.0, -0.34, 0.0)),
+            ));
+        }
+    }
+
+    let active_idx = if state.tab == PreGameTab::DemoHero {
+        state.selected_demo_hero_idx
+    } else {
+        None
+    };
+
+    for mut cam in &mut q.cam_q {
+        cam.is_active = active_idx.is_some();
+    }
+
+    let Some(hero_idx) = active_idx else {
+        if demo_3d.spawned_hero_idx.is_some() {
+            for (ent, _) in &q.stage_q {
+                safe_despawn(&mut commands, ent);
+            }
+            for ent in &q.pedestal_q {
+                safe_despawn(&mut commands, ent);
+            }
+            for (ent, _, _) in &q.weapon_q {
+                safe_despawn(&mut commands, ent);
+            }
+            demo_3d.spawned_hero_idx = None;
+            demo_3d.hero_gltf_handle = None;
+            demo_3d.hero_anim_bound = false;
+        }
+        return;
+    };
+
+    // Spawn or switch 3D hero + 3D weapons when hero changes
+    if demo_3d.spawned_hero_idx != Some(hero_idx) {
+        for (ent, _) in &q.stage_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for ent in &q.pedestal_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for (ent, _, _) in &q.weapon_q {
+            safe_despawn(&mut commands, ent);
+        }
+
+        if let Some(hero) = config.heroes.get(hero_idx) {
+            let hero_pos = Vec3::new(0.22, -0.45, 2.30);
+            let scene_h = assets.asset_server.load(format!("{}#Scene0", hero.model_path));
+            demo_3d.hero_gltf_handle = Some(assets.asset_server.load(hero.model_path.clone()));
+            demo_3d.hero_anim_bound = false;
+            demo_3d.hero_yaw_rad = -0.18;
+
+            commands.spawn((
+                DemoHeroStageRoot,
+                PreGameEntity,
+                WorldAssetRoot(scene_h),
+                Transform::from_translation(hero_pos)
+                    .with_rotation(Quat::from_rotation_y(demo_3d.hero_yaw_rad))
+                    .with_scale(Vec3::splat(hero.hero_scale.clamp(0.75, 1.25) * 0.96)),
+                Visibility::Visible,
+            ));
+
+            // Subtle Dota-style stage ring under the hero
+            commands.spawn((
+                DemoHeroStagePedestal,
+                PreGameEntity,
+                Mesh3d(assets.meshes.add(Torus::new(0.68, 0.72))),
+                MeshMaterial3d(assets.materials.add(StandardMaterial {
+                    base_color: DOTA_STEEL,
+                    emissive: LinearRgba::from(DOTA_STEEL) * 0.85,
+                    unlit: true,
+                    ..default()
+                })),
+                Transform::from_translation(hero_pos + Vec3::new(0.0, 0.02, 0.0)),
+            ));
+
+            // Spawn 3D Primary Weapon & Signature Pistol on off-screen turntables
+            let assets_dir = crate::client_assets_dir();
+            for (is_pistol, stage, w_def, base_scale) in [
+                (false, MENU_PRI_STAGE, &hero.weapon_models.primary, 0.95_f32),
+                (true, MENU_PST_STAGE, &hero.weapon_models.pistol, 1.25_f32),
+            ] {
+                if !assets_dir.join(&w_def.model_path).is_file() {
+                    continue;
+                }
+                let w_scene = assets.asset_server.load(format!("{}#Scene0", w_def.model_path));
+                let s = (w_def.model_transform.scale.0.abs()
+                    .max(w_def.model_transform.scale.1.abs())
+                    .max(w_def.model_transform.scale.2.abs()))
+                    .clamp(0.05, 5.0)
+                    * base_scale;
+                commands
+                    .spawn((
+                        DemoWeaponStudioModel {
+                            is_pistol,
+                            base_pos: stage + Vec3::new(0.0, 0.04, 0.0),
+                        },
+                        PreGameEntity,
+                        Transform::from_translation(stage + Vec3::new(0.0, 0.04, 0.0)),
+                        Visibility::Visible,
+                    ))
+                    .with_children(|p| {
+                        p.spawn((
+                            WorldAssetRoot(w_scene),
+                            Transform::from_scale(Vec3::splat(s))
+                                .with_rotation(Quat::from_rotation_x(0.10)),
+                            Visibility::Inherited,
+                        ));
+                    });
+            }
+        }
+        demo_3d.spawned_hero_idx = Some(hero_idx);
+    }
+
+    // Bind idle animation once glTF loads
+    if !demo_3d.hero_anim_bound {
+        if let Some(ref gh) = demo_3d.hero_gltf_handle {
+            if let Some(gltf) = assets.gltf_assets.get(gh) {
+                let clip = gltf
+                    .named_animations
+                    .get(config.main_menu.soldier_idle_animation.as_str())
+                    .cloned()
+                    .or_else(|| gltf.animations.first().cloned());
+                if let Some(clip_h) = clip {
+                    let mut graph = AnimationGraph::new();
+                    let node = graph.add_clip(clip_h, 1.0, graph.root);
+                    let graph_h = assets.graphs.add(graph);
+                    for (root_ent, _) in &q.stage_q {
+                        let mut stack = vec![root_ent];
+                        while let Some(curr) = stack.pop() {
+                            if let Ok(mut player) = q.player_q.get_mut(curr) {
+                                commands
+                                    .entity(curr)
+                                    .insert(AnimationGraphHandle(graph_h.clone()));
+                                player.play(node).set_repeat(RepeatAnimation::Forever);
+                                demo_3d.hero_anim_bound = true;
+                            }
+                            if let Ok(ch) = q.children_q.get(curr) {
+                                for c in ch.iter() {
+                                    stack.push(c);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drag-to-rotate 360 in center viewport + gentle auto-rotate
+    let mut drag_dx = 0.0_f32;
+    for ev in mouse_motion.read() {
+        drag_dx += ev.delta.x;
+    }
+    let pointer_in_center = q.windows
+        .single()
+        .ok()
+        .and_then(|w| w.cursor_position().map(|p| p.x > 370.0 && p.x < (w.width() - 426.0)))
+        .unwrap_or(false);
+    if mouse.pressed(MouseButton::Left) && pointer_in_center && drag_dx.abs() > 0.01 {
+        demo_3d.hero_yaw_rad += drag_dx * 0.011;
+    } else {
+        demo_3d.hero_yaw_rad += 0.22 * time.delta_secs();
+    }
+    for (_, mut tf) in &mut q.stage_q {
+        tf.rotation = Quat::from_rotation_y(demo_3d.hero_yaw_rad);
+    }
+
+    // Rotate 3D weapon turntables
+    demo_3d.weapon_yaw_rad += 0.85 * time.delta_secs();
+    let bob = (time.elapsed_secs() * 2.1).sin() * 0.024;
+    for (_, wm, mut tf) in &mut q.weapon_q {
+        let phase_off = if wm.is_pistol { 1.1 } else { 0.0 };
+        tf.rotation = Quat::from_rotation_y(demo_3d.weapon_yaw_rad + phase_off);
+        tf.translation = wm.base_pos + Vec3::new(0.0, bob, 0.0);
+    }
+}
+
+fn update_menu_tooltip_system(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    triggers_q: Query<(&Hovered, &MenuTooltipTrigger)>,
+    mut popup_q: Query<(&mut Node, &mut BorderColor), With<MenuTooltipPopup>>,
+    mut title_q: Query<&mut Text, (With<MenuTooltipTitle>, Without<MenuTooltipBadge>, Without<MenuTooltipBody>)>,
+    mut badge_q: Query<(&mut Text, &mut TextColor), (With<MenuTooltipBadge>, Without<MenuTooltipTitle>, Without<MenuTooltipBody>)>,
+    mut body_q: Query<&mut Text, (With<MenuTooltipBody>, Without<MenuTooltipTitle>, Without<MenuTooltipBadge>)>,
+) {
+    let Ok((mut pop_node, mut pop_border)) = popup_q.single_mut() else {
+        return;
+    };
+    let hovered_trig = triggers_q.iter().find(|(h, _)| h.get()).map(|(_, t)| t);
+    let Some(trig) = hovered_trig else {
+        if pop_node.display != Display::None {
+            pop_node.display = Display::None;
+        }
+        return;
+    };
+
+    if pop_node.display != Display::Flex {
+        pop_node.display = Display::Flex;
+    }
+    *pop_border = BorderColor::all(trig.accent);
+
+    if let Ok(win) = windows.single() {
+        if let Some(pos) = win.cursor_position() {
+            let tt_w = 340.0_f32;
+            let tt_h = 190.0_f32;
+            let x = if pos.x + 18.0 + tt_w > win.width() - 12.0 {
+                (pos.x - tt_w - 18.0).max(12.0)
+            } else {
+                pos.x + 18.0
+            };
+            let y = (pos.y - 24.0).clamp(72.0, (win.height() - tt_h - 14.0).max(72.0));
+            pop_node.left = Val::Px(x);
+            pop_node.top = Val::Px(y);
+        }
+    }
+
+    if let Ok(mut t) = title_q.single_mut() {
+        if **t != trig.title { **t = trig.title.clone(); }
+    }
+    if let Ok((mut b, mut bc)) = badge_q.single_mut() {
+        if **b != trig.badge { **b = trig.badge.clone(); }
+        *bc = TextColor(trig.accent);
+    }
+    if let Ok(mut body) = body_q.single_mut() {
+        if **body != trig.body { **body = trig.body.clone(); }
+    }
+}
+
+/// Sub-view 1: Dota 2-style Heroes Roster Grid (4 clean archetype columns)
 fn spawn_demo_hero_screen(
     parent: &mut ChildSpawnerCommands,
     config: &GameConfig,
     hero_portraits: &MenuHeroPortraitCache,
 ) {
-    let gold = Color::srgb(0.98, 0.84, 0.34);
-    let teal = Color::srgb(0.28, 0.94, 0.82);
-    let mm = &config.main_menu;
+    let categories: [(&str, Color); 4] = [
+        ("ASSAULT & PRECISION", Color::srgb(0.82, 0.44, 0.36)),
+        ("HEAVY & BREAKER", Color::srgb(0.42, 0.76, 0.48)),
+        ("ELEMENTAL & ORDNANCE", Color::srgb(0.42, 0.68, 0.88)),
+        ("TACTICAL & SUPPORT", Color::srgb(0.76, 0.62, 0.42)),
+    ];
 
     parent
         .spawn(Node {
             width: Val::Percent(100.0),
             flex_grow: 1.0,
             min_height: Val::Px(0.0),
-            padding: UiRect::axes(Val::Px(26.0), Val::Px(18.0)),
+            padding: UiRect::axes(Val::Px(34.0), Val::Px(22.0)),
             flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::SpaceBetween,
-            row_gap: Val::Px(14.0),
+            row_gap: Val::Px(18.0),
             ..default()
         })
         .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.025, 0.088, 0.105, 0.92)),
-                BorderColor::all(Color::srgba(0.26, 0.78, 0.74, 0.70)),
-            ))
+            // Clean minimal header
+            wrap.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
             .with_children(|hdr| {
                 hdr.spawn(Node {
                     flex_direction: FlexDirection::Column,
@@ -8498,14 +9331,17 @@ fn spawn_demo_hero_screen(
                 })
                 .with_children(|col| {
                     col.spawn((
-                        Text::new("DEMO HERO // TACTICAL SANDBOX"),
-                        TextFont { font_size: FontSize::Px(20.0), ..default() },
-                        TextColor(gold),
+                        Text::new("HEROES"),
+                        TextFont { font_size: FontSize::Px(26.0), ..default() },
+                        TextColor(DOTA_TEXT),
                     ));
                     col.spawn((
-                        Text::new("Test any hero, weapon, item counter, weather, day/night, turrets, creeps, and enemy dummies locally with zero latency."),
-                        TextFont { font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(Color::srgb(0.76, 0.90, 0.90)),
+                        Text::new(format!(
+                            "{} OPERATIVES  |  CLICK ANY HERO TO INSPECT FULL SPECS, WEAPONS, WEATHER & DEMO",
+                            config.heroes.len()
+                        )),
+                        TextFont { font_size: FontSize::Px(11.0), ..default() },
+                        TextColor(DOTA_MUTED),
                     ));
                 });
 
@@ -8513,23 +9349,22 @@ fn spawn_demo_hero_screen(
                     hdr,
                     "BACK TO MENU",
                     PreGameBtnAction::SwitchTab(PreGameTab::Hub),
-                    Color::srgba(0.06, 0.16, 0.19, 0.94),
-                    Color::srgb(0.32, 0.78, 0.76),
-                    156.0,
-                    40.0,
+                    DOTA_BG_ELEV,
+                    DOTA_BORDER,
+                    148.0,
+                    36.0,
                 );
             });
 
+            // 4-Column Dota 2 Roster Grid
             wrap.spawn((
                 Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
                     min_height: Val::Px(0.0),
                     flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    align_content: AlignContent::FlexStart,
-                    column_gap: Val::Px(14.0),
-                    row_gap: Val::Px(14.0),
+                    column_gap: Val::Px(24.0),
+                    align_items: AlignItems::FlexStart,
                     overflow: Overflow::scroll_y(),
                     ..default()
                 },
@@ -8537,80 +9372,1300 @@ fn spawn_demo_hero_screen(
                 RelativeCursorPosition::default(),
                 PreGameScrollableList,
             ))
-            .with_children(|grid| {
-                for hero in &config.heroes {
-                    grid.spawn((
-                        Node {
-                            width: Val::Px(312.0),
-                            padding: UiRect::all(Val::Px(14.0)),
-                            flex_direction: FlexDirection::Column,
-                            justify_content: JustifyContent::SpaceBetween,
-                            row_gap: Val::Px(12.0),
-                            border: UiRect::all(Val::Px(1.5)),
-                            border_radius: BorderRadius::all(Val::Px(6.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.025, 0.082, 0.098, 0.92)),
-                        BorderColor::all(Color::srgba(0.26, 0.68, 0.68, 0.65)),
-                    ))
-                    .with_children(|card| {
-                        card.spawn(Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(12.0),
-                            ..default()
-                        })
-                        .with_children(|header| {
-                            spawn_hero_portrait_frame(
-                                header,
-                                Some(hero),
-                                hero_portraits,
-                                mm.demo_hero_icon_size_px,
-                                mm.hero_icon_border_radius_px,
-                                teal.with_alpha(0.85),
-                                1.8,
-                                None,
-                            );
-                            header
-                                .spawn(Node {
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: Val::Px(4.0),
+            .with_children(|cols| {
+                for (cat_idx, (cat_title, cat_accent)) in categories.iter().enumerate() {
+                    let group: Vec<(usize, &HeroDef)> = config
+                        .heroes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, h)| demo_hero_category(h.weapon.weapon_kind) == cat_idx)
+                        .collect();
+
+                    cols.spawn(Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(12.0),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        // Category header with subtle colored dot (Dota 2 Strength/Agility/Int/Univ style)
+                        col.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                padding: UiRect::bottom(Val::Px(6.0)),
+                                border: UiRect::bottom(Val::Px(1.0)),
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(8.0),
+                                ..default()
+                            },
+                            BorderColor::all(DOTA_BORDER),
+                        ))
+                        .with_children(|ch| {
+                            ch.spawn((
+                                Node {
+                                    width: Val::Px(8.0),
+                                    height: Val::Px(8.0),
+                                    border_radius: BorderRadius::all(Val::Px(4.0)),
                                     ..default()
-                                })
-                                .with_children(|info| {
-                                    info.spawn((
-                                        Text::new(hero.display_name.to_uppercase()),
-                                        TextFont { font_size: FontSize::Px(15.5), ..default() },
-                                        TextColor(Color::WHITE),
-                                    ));
-                                    info.spawn((
-                                        Text::new(format!("WEAPON: {:?}", hero.weapon.weapon_kind)),
-                                        TextFont { font_size: FontSize::Px(11.0), ..default() },
-                                        TextColor(teal),
-                                    ));
-                                    info.spawn((
-                                        Text::new(format!(
-                                            "HP {:.0}  |  ARMOR {:.1}  |  DMG {:.0}",
-                                            hero.max_hp, hero.armor, hero.weapon.damage
-                                        )),
-                                        TextFont { font_size: FontSize::Px(10.5), ..default() },
-                                        TextColor(Color::srgb(0.82, 0.92, 0.92)),
-                                    ));
-                                });
+                                },
+                                BackgroundColor(*cat_accent),
+                            ));
+                            ch.spawn((
+                                Text::new(*cat_title),
+                                TextFont { font_size: FontSize::Px(12.0), ..default() },
+                                TextColor(DOTA_MUTED),
+                            ));
                         });
 
-                        spawn_sized_button(
-                            card,
-                            "LAUNCH DEMO HERO",
-                            PreGameBtnAction::LaunchDemoHero(hero.id.clone()),
-                            Color::srgba(0.64, 0.46, 0.10, 0.95),
-                            gold,
-                            282.0,
-                            38.0,
-                        );
+                        // Portrait grid inside category
+                        col.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(10.0),
+                            row_gap: Val::Px(10.0),
+                            ..default()
+                        })
+                        .with_children(|grid| {
+                            for (hero_idx, hero) in group {
+                                let (role_lbl, _, w_short) = demo_hero_role_and_complexity(hero.weapon.weapon_kind);
+                                let (_, pst_name, pst_desc, _) = demo_pistol_summary(hero);
+                                let tt_body = format!(
+                                    "HP {:.0} (+{:.1}/s)  |  Armor {:.1}  |  Speed {:.2}x\nVision: {:.0}m Day / {:.0}m Night\nSignature Pistol: {} - {}\nClick to inspect 3D model, weapons & weather modifiers.",
+                                    hero.max_hp, hero.hp_regen_per_sec, hero.armor, hero.move_speed_multiplier,
+                                    hero.vision_range, hero.night_vision_range, pst_name, pst_desc
+                                );
+
+                                grid.spawn((
+                                    UiButton,
+                                    Hovered::default(),
+                                    MenuTooltipTrigger {
+                                        title: hero.display_name.to_uppercase(),
+                                        badge: role_lbl.to_string(),
+                                        body: tt_body,
+                                        accent: *cat_accent,
+                                    },
+                                    Node {
+                                        width: Val::Px(118.0),
+                                        height: Val::Px(156.0),
+                                        flex_direction: FlexDirection::Column,
+                                        justify_content: JustifyContent::FlexEnd,
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                                        overflow: Overflow::clip(),
+                                        ..default()
+                                    },
+                                    BackgroundColor(DOTA_BG_CARD),
+                                    BorderColor::all(DOTA_BORDER),
+                                    PreGameBtnAction::InspectDemoHero(hero_idx),
+                                ))
+                                .with_children(|card| {
+                                    if let Some(handle) = hero_portraits.handles.get(&hero.portrait_path) {
+                                        card.spawn((
+                                            ImageNode::new(handle.clone()),
+                                            Node {
+                                                position_type: PositionType::Absolute,
+                                                left: Val::Px(0.0),
+                                                top: Val::Px(0.0),
+                                                width: Val::Percent(100.0),
+                                                height: Val::Percent(100.0),
+                                                ..default()
+                                            },
+                                        ));
+                                    }
+                                    // Clean bottom dark caption strip
+                                    card.spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(1.5),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.04, 0.055, 0.075, 0.88)),
+                                    ))
+                                    .with_children(|cap| {
+                                        cap.spawn((
+                                            Text::new(hero.display_name.to_uppercase()),
+                                            TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                            TextColor(DOTA_TEXT),
+                                        ));
+                                        cap.spawn((
+                                            Text::new(w_short),
+                                            TextFont { font_size: FontSize::Px(8.5), ..default() },
+                                            TextColor(*cat_accent),
+                                        ));
+                                    });
+                                });
+                            }
+                        });
                     });
                 }
             });
+        });
+}
+
+fn spawn_dota_bar_in_menu(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    val_text: String,
+    regen_text: String,
+    fill_col: Color,
+) {
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn((
+                Text::new(label),
+                TextFont { font_size: FontSize::Px(9.0), ..default() },
+                TextColor(DOTA_MUTED),
+            ));
+            col.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(22.0),
+                    padding: UiRect::axes(Val::Px(9.0), Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(fill_col),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Text::new(val_text),
+                    TextFont { font_size: FontSize::Px(12.5), ..default() },
+                    TextColor(Color::WHITE),
+                ));
+                bar.spawn((
+                    Text::new(regen_text),
+                    TextFont { font_size: FontSize::Px(10.5), ..default() },
+                    TextColor(Color::srgba(0.92, 0.98, 0.94, 0.92)),
+                ));
+            });
+        });
+}
+
+fn spawn_env_condition_card(
+    parent: &mut ChildSpawnerCommands,
+    title: &str,
+    subtitle: &str,
+    mods: &HeroEnvironmentStatModifier,
+    accent: Color,
+) {
+    let rows = collect_env_modifier_rows(mods);
+    let tt_body = if rows.is_empty() {
+        format!("{} has no special stat modifiers for this hero.", title)
+    } else {
+        rows.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join("\n")
+    };
+
+    parent
+        .spawn((
+            Hovered::default(),
+            MenuTooltipTrigger {
+                title: format!("ENVIRONMENT // {}", title),
+                badge: subtitle.to_string(),
+                body: tt_body,
+                accent,
+            },
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                border: UiRect {
+                    left: Val::Px(3.0),
+                    right: Val::Px(1.0),
+                    top: Val::Px(1.0),
+                    bottom: Val::Px(1.0),
+                },
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(5.0),
+                ..default()
+            },
+            BackgroundColor(DOTA_BG_CARD),
+            BorderColor::all(accent.with_alpha(0.60)),
+        ))
+        .with_children(|card| {
+            card.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new(title),
+                    TextFont { font_size: FontSize::Px(11.5), ..default() },
+                    TextColor(accent),
+                ));
+                hdr.spawn((
+                    Text::new(subtitle),
+                    TextFont { font_size: FontSize::Px(9.5), ..default() },
+                    TextColor(DOTA_MUTED),
+                ));
+            });
+
+            if rows.is_empty() {
+                card.spawn((
+                    Text::new("Neutral (no stat changes)"),
+                    TextFont { font_size: FontSize::Px(10.5), ..default() },
+                    TextColor(DOTA_MUTED),
+                ));
+            } else {
+                card.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: Val::Px(6.0),
+                    row_gap: Val::Px(4.0),
+                    ..default()
+                })
+                .with_children(|pills| {
+                    for (txt, is_pos) in rows {
+                        let col = if is_pos { DOTA_BUFF_GREEN } else { DOTA_NERF_RED };
+                        pills
+                            .spawn((
+                                Node {
+                                    padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(col.with_alpha(0.12)),
+                                BorderColor::all(col.with_alpha(0.45)),
+                            ))
+                            .with_children(|p| {
+                                p.spawn((
+                                    Text::new(txt),
+                                    TextFont { font_size: FontSize::Px(10.0), ..default() },
+                                    TextColor(col),
+                                ));
+                            });
+                    }
+                });
+            }
+        });
+}
+
+fn spawn_spec_kv_row(parent: &mut ChildSpawnerCommands, label: &str, value: String) {
+    parent
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|r| {
+            r.spawn((
+                Text::new(label),
+                TextFont { font_size: FontSize::Px(10.5), ..default() },
+                TextColor(DOTA_MUTED),
+            ));
+            r.spawn((
+                Text::new(value),
+                TextFont { font_size: FontSize::Px(11.0), ..default() },
+                TextColor(DOTA_TEXT),
+            ));
+        });
+}
+
+/// Sub-view 2: Dota 2-style Hero Detail Showcase (Left Overview | Center 3D Hero | Right Deep-Dive)
+fn spawn_demo_hero_detail_screen(
+    parent: &mut ChildSpawnerCommands,
+    state: &PreGameSessionState,
+    config: &GameConfig,
+    _hero_portraits: &MenuHeroPortraitCache,
+    demo_3d: &MenuDemoHero3DState,
+    hero_idx: usize,
+) {
+    let Some(h) = config.heroes.get(hero_idx) else {
+        return;
+    };
+    let (role_lbl, complexity, w_short) = demo_hero_role_and_complexity(h.weapon.weapon_kind);
+    let (pri_title, pri_desc) = demo_primary_summary(h);
+    let (pst_code, pst_title, pst_desc, pst_scale) = demo_pistol_summary(h);
+    let grn_desc = demo_grenade_summary(h);
+    let pri_dmg_short = if h.weapon.beam_dps > 0.0 {
+        format!("{:.0}/s", h.weapon.beam_dps)
+    } else if h.weapon.pellets_per_shot > 1 {
+        format!("{:.0}x{}", h.weapon.damage, h.weapon.pellets_per_shot)
+    } else {
+        format!("{:.0}", h.weapon.damage)
+    };
+    let complexity_str = match complexity {
+        1 => "* o o",
+        2 => "* * o",
+        _ => "* * *",
+    };
+
+    let env_all_summary = format!(
+        "Vision: {:.0}m Day / {:.0}m Night (+{:.0}m High Ground)\nDAY: {}\nNIGHT: {}\nCLEAR: {}\nRAINY: {}\nSNOWY: {}",
+        h.vision_range,
+        h.night_vision_range,
+        h.high_ground_vision_bonus,
+        format_env_rows_for_tooltip(&h.environment.day),
+        format_env_rows_for_tooltip(&h.environment.night),
+        format_env_rows_for_tooltip(&h.environment.clear),
+        format_env_rows_for_tooltip(&h.environment.rainy),
+        format_env_rows_for_tooltip(&h.environment.snowy),
+    );
+    let mob_summary = format!(
+        "Move Speed: {:.2}x | Shallow Water: {:.2}x | Deep Water: {:.2}x\nStamina Costs: Slide {:.0} | Vault {:.0} | Run {:.0}/s | Swim {:.0}/s | Climb {:.0}/s\nWall Climb: Up {:.1}m/s | Down {:.1}m/s | Swing: {:.1}m/s ({:.0} Stm)",
+        h.move_speed_multiplier,
+        h.shallow_water_speed_multiplier,
+        h.deep_water_speed_multiplier,
+        h.slide_stamina_cost,
+        h.jump_over_stamina_cost,
+        h.run_stamina_drain_per_sec,
+        h.swim_stamina_drain_per_sec,
+        h.climb_stamina_drain_per_sec,
+        h.wall_climb.climb_up_speed,
+        h.wall_climb.climb_down_speed,
+        h.swing.swing_speed,
+        h.swing.stamina_cost
+    );
+
+    parent
+        .spawn((
+            Pickable::IGNORE,
+            Node {
+                width: Val::Percent(100.0),
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                padding: UiRect::axes(Val::Px(28.0), Val::Px(18.0)),
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Stretch,
+                column_gap: Val::Px(16.0),
+                ..default()
+            },
+        ))
+        .with_children(|stage| {
+            // =================================================================
+            // LEFT COLUMN (Dota 2 Hero Overview: Name, Abilities, Stats, Demo CTA)
+            // =================================================================
+            stage
+                .spawn((
+                    Node {
+                        width: Val::Px(360.0),
+                        padding: UiRect::all(Val::Px(18.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::SpaceBetween,
+                        row_gap: Val::Px(14.0),
+                        ..default()
+                    },
+                    BackgroundColor(DOTA_BG_PANEL),
+                    BorderColor::all(DOTA_BORDER),
+                ))
+                .with_children(|left| {
+                    left.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(14.0),
+                        ..default()
+                    })
+                    .with_children(|top_body| {
+                        // Top bar: < ALL HEROES  |  02/11  < >
+                        top_body
+                            .spawn(Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            })
+                            .with_children(|nav| {
+                                spawn_sized_button(
+                                    nav,
+                                    "< ALL HEROES",
+                                    PreGameBtnAction::CloseDemoHeroDetail,
+                                    DOTA_BG_ELEV,
+                                    DOTA_BORDER,
+                                    118.0,
+                                    28.0,
+                                );
+                                nav.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(6.0),
+                                    ..default()
+                                })
+                                .with_children(|cyc| {
+                                    cyc.spawn((
+                                        Text::new(format!("{:02} / {:02}", hero_idx + 1, config.heroes.len())),
+                                        TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                        TextColor(DOTA_MUTED),
+                                    ));
+                                    spawn_sized_button(
+                                        cyc,
+                                        "<",
+                                        PreGameBtnAction::CycleDemoHero(-1),
+                                        DOTA_BG_ELEV,
+                                        DOTA_BORDER,
+                                        28.0,
+                                        26.0,
+                                    );
+                                    spawn_sized_button(
+                                        cyc,
+                                        ">",
+                                        PreGameBtnAction::CycleDemoHero(1),
+                                        DOTA_BG_ELEV,
+                                        DOTA_BORDER,
+                                        28.0,
+                                        26.0,
+                                    );
+                                });
+                            });
+
+                        // Hero Name + Role + Complexity
+                        top_body
+                            .spawn(Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                ..default()
+                            })
+                            .with_children(|hdr| {
+                                hdr.spawn((
+                                    Text::new(h.display_name.to_uppercase()),
+                                    TextFont { font_size: FontSize::Px(28.0), ..default() },
+                                    TextColor(DOTA_TEXT),
+                                ));
+                                hdr.spawn((
+                                    Text::new(format!("{}  |  COMPLEXITY {}", role_lbl, complexity_str)),
+                                    TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                    TextColor(DOTA_MUTED),
+                                ));
+                                hdr.spawn((
+                                    Text::new(format!(
+                                        "WEAPON: {}  |  START GOLD: {}G  |  XP RAD: {:.0}m",
+                                        w_short, h.starting_gold, h.xp_gain_radius
+                                    )),
+                                    TextFont { font_size: FontSize::Px(10.0), ..default() },
+                                    TextColor(DOTA_STEEL),
+                                ));
+                            });
+
+                        // 5 Interactive Ability / Trait Tiles (Dota 2 Ability Bar with Hover Pop-Ups!)
+                        top_body
+                            .spawn(Node {
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(5.0),
+                                ..default()
+                            })
+                            .with_children(|ab_wrap| {
+                                ab_wrap.spawn((
+                                    Text::new("LOADOUT & TRAITS  (HOVER FOR TOOLTIP)"),
+                                    TextFont { font_size: FontSize::Px(9.0), ..default() },
+                                    TextColor(DOTA_MUTED),
+                                ));
+                                ab_wrap
+                                    .spawn(Node {
+                                        width: Val::Percent(100.0),
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(7.0),
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        let tiles = [
+                                            (
+                                                "PRI",
+                                                "PRIMARY",
+                                                DOTA_STEEL,
+                                                format!("PRIMARY // {}", pri_title),
+                                                format!("Mag {} | Rel {:.1}s | +{:.1} Dmg/Lvl", h.weapon.magazine_size, h.weapon.reload_duration_secs, h.level_growth.damage_per_level),
+                                                pri_desc.clone(),
+                                            ),
+                                            (
+                                                pst_code,
+                                                "PISTOL",
+                                                DOTA_GOLD,
+                                                format!("PISTOL // {}", pst_title),
+                                                pst_scale.clone(),
+                                                format!("{}\nBase: {:.0} Dmg | Mag {} | {:.2}s ROF | {:.0}m", pst_desc, h.pistol.damage, h.pistol.magazine_size, h.pistol.fire_rate_secs, h.pistol.max_range),
+                                            ),
+                                            (
+                                                h.grenade.kind.short_label(),
+                                                "GRENADE",
+                                                Color::srgb(0.80, 0.56, 0.40),
+                                                format!("GRENADE // {}", h.grenade.kind.display_name()),
+                                                format!("Charges x{} | CD {:.0}s | Fuse {:.1}s", h.grenade.max_charges, h.grenade.recharge_secs, h.grenade.fuse_secs),
+                                                grn_desc.clone(),
+                                            ),
+                                            (
+                                                "ENV",
+                                                "WEATHER",
+                                                Color::srgb(0.42, 0.76, 0.64),
+                                                "DAY / NIGHT & WEATHER".to_string(),
+                                                format!("Day {:.0}m | Night {:.0}m", h.vision_range, h.night_vision_range),
+                                                env_all_summary,
+                                            ),
+                                            (
+                                                "MOB",
+                                                "MOBILITY",
+                                                Color::srgb(0.62, 0.72, 0.84),
+                                                "MOBILITY, WATER & CLIMB".to_string(),
+                                                format!("Speed {:.2}x | Scale {:.2}", h.move_speed_multiplier, h.hero_scale),
+                                                mob_summary,
+                                            ),
+                                        ];
+                                        for (code, lbl, accent, tt_t, tt_b, tt_body) in tiles {
+                                            row.spawn((
+                                                Hovered::default(),
+                                                MenuTooltipTrigger {
+                                                    title: tt_t,
+                                                    badge: tt_b,
+                                                    body: tt_body,
+                                                    accent,
+                                                },
+                                                Node {
+                                                    flex_grow: 1.0,
+                                                    flex_basis: Val::Px(0.0),
+                                                    height: Val::Px(56.0),
+                                                    border: UiRect::all(Val::Px(1.2)),
+                                                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                                                    flex_direction: FlexDirection::Column,
+                                                    justify_content: JustifyContent::Center,
+                                                    align_items: AlignItems::Center,
+                                                    row_gap: Val::Px(3.0),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(DOTA_BG_CARD),
+                                                BorderColor::all(accent.with_alpha(0.55)),
+                                            ))
+                                            .with_children(|t| {
+                                                t.spawn((
+                                                    Text::new(code),
+                                                    TextFont { font_size: FontSize::Px(13.5), ..default() },
+                                                    TextColor(accent),
+                                                ));
+                                                t.spawn((
+                                                    Text::new(lbl),
+                                                    TextFont { font_size: FontSize::Px(8.0), ..default() },
+                                                    TextColor(DOTA_MUTED),
+                                                ));
+                                            });
+                                        }
+                                    });
+                            });
+
+                        // Dota 2 Attributes + Vitals Split Block
+                        top_body
+                            .spawn((
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    padding: UiRect::all(Val::Px(12.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(10.0),
+                                    ..default()
+                                },
+                                BackgroundColor(DOTA_BG_CARD),
+                                BorderColor::all(DOTA_BORDER),
+                            ))
+                            .with_children(|blk| {
+                                // Compact 5-stat strip (DMG, ARM, SPD, ROF, VIS)
+                                blk.spawn(Node {
+                                    width: Val::Percent(100.0),
+                                    flex_direction: FlexDirection::Row,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    for (lbl, val) in [
+                                        ("DMG", pri_dmg_short.clone()),
+                                        ("ARM", format!("{:.1}", h.armor)),
+                                        ("SPD", format!("{:.2}x", h.move_speed_multiplier)),
+                                        ("RNG", format!("{:.0}m", h.weapon.max_range)),
+                                        ("VIS", format!("{:.0}/{:.0}", h.vision_range, h.night_vision_range)),
+                                    ] {
+                                        row.spawn(Node {
+                                            flex_direction: FlexDirection::Column,
+                                            align_items: AlignItems::Center,
+                                            row_gap: Val::Px(1.0),
+                                            ..default()
+                                        })
+                                        .with_children(|c| {
+                                            c.spawn((
+                                                Text::new(val),
+                                                TextFont { font_size: FontSize::Px(13.0), ..default() },
+                                                TextColor(DOTA_TEXT),
+                                            ));
+                                            c.spawn((
+                                                Text::new(lbl),
+                                                TextFont { font_size: FontSize::Px(9.0), ..default() },
+                                                TextColor(DOTA_MUTED),
+                                            ));
+                                        });
+                                    }
+                                });
+
+                                // Green Health & Blue Stamina Bars
+                                spawn_dota_bar_in_menu(
+                                    blk,
+                                    "MAX HEALTH",
+                                    format!("{:.0}", h.max_hp),
+                                    format!("+{:.1}/s", h.hp_regen_per_sec),
+                                    DOTA_HP_GREEN,
+                                );
+                                spawn_dota_bar_in_menu(
+                                    blk,
+                                    "MAX STAMINA",
+                                    format!("{:.0}", h.max_stamina),
+                                    format!("+{:.1}/s", h.stamina_regen_per_sec),
+                                    DOTA_STM_BLUE,
+                                );
+
+                                // Per-Level Growth Strip (like Dota 2 Str/Agi/Int gain)
+                                blk.spawn((
+                                    Node {
+                                        width: Val::Percent(100.0),
+                                        padding: UiRect::top(Val::Px(6.0)),
+                                        border: UiRect::top(Val::Px(1.0)),
+                                        flex_direction: FlexDirection::Row,
+                                        justify_content: JustifyContent::SpaceBetween,
+                                        ..default()
+                                    },
+                                    BorderColor::all(DOTA_BORDER),
+                                ))
+                                .with_children(|g_row| {
+                                    for (lbl, val, col) in [
+                                        ("HP / LVL", format!("+{:.0}", h.level_growth.max_hp_per_level), DOTA_BUFF_GREEN),
+                                        ("DMG / LVL", format!("+{:.1}", h.level_growth.damage_per_level), DOTA_GOLD),
+                                        ("ARM / LVL", format!("+{:.2}", h.level_growth.armor_per_level), DOTA_STEEL),
+                                    ] {
+                                        g_row
+                                            .spawn(Node {
+                                                flex_direction: FlexDirection::Column,
+                                                row_gap: Val::Px(1.0),
+                                                ..default()
+                                            })
+                                            .with_children(|gc| {
+                                                gc.spawn((
+                                                    Text::new(lbl),
+                                                    TextFont { font_size: FontSize::Px(8.5), ..default() },
+                                                    TextColor(DOTA_MUTED),
+                                                ));
+                                                gc.spawn((
+                                                    Text::new(val),
+                                                    TextFont { font_size: FontSize::Px(12.0), ..default() },
+                                                    TextColor(col),
+                                                ));
+                                            });
+                                    }
+                                });
+                            });
+                    });
+
+                    // Bottom Dota 2 Green "DEMO HERO ->" CTA Button
+                    spawn_sized_button(
+                        left,
+                        "DEMO HERO  ->",
+                        PreGameBtnAction::LaunchDemoHero(h.id.clone()),
+                        DOTA_DEMO_BTN,
+                        Color::srgb(0.36, 0.72, 0.42),
+                        322.0,
+                        44.0,
+                    );
+                });
+
+            // =================================================================
+            // CENTER STAGE (Open transparent area showing live 3D Hero Model!)
+            // =================================================================
+            stage
+                .spawn((
+                    Pickable::IGNORE,
+                    Node {
+                        flex_grow: 1.0,
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::FlexEnd,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::bottom(Val::Px(10.0)),
+                        ..default()
+                    },
+                ))
+                .with_children(|mid| {
+                    mid.spawn((
+                        Pickable::IGNORE,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(14.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.05, 0.07, 0.095, 0.78)),
+                        BorderColor::all(DOTA_BORDER),
+                    ))
+                    .with_children(|pill| {
+                        pill.spawn((
+                            Text::new("HOLD LEFT MOUSE & DRAG TO ROTATE 360"),
+                            TextFont { font_size: FontSize::Px(10.5), ..default() },
+                            TextColor(DOTA_MUTED),
+                        ));
+                    });
+                });
+
+            // =================================================================
+            // RIGHT COLUMN (Dota 2 Deep-Dive Panel: ARSENAL | ENVIRONMENT | SPECS)
+            // =================================================================
+            stage
+                .spawn((
+                    Node {
+                        width: Val::Px(420.0),
+                        padding: UiRect::all(Val::Px(16.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(12.0),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(DOTA_BG_PANEL),
+                    BorderColor::all(DOTA_BORDER),
+                ))
+                .with_children(|right| {
+                    // 3 Clean Tabs
+                    right
+                        .spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_shrink: 0.0,
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|tabs| {
+                            for (tab, lbl) in [
+                                (DemoDetailTab::Arsenal, "ARSENAL"),
+                                (DemoDetailTab::Environment, "WEATHER & DAY"),
+                                (DemoDetailTab::Specs, "ALL SPECS"),
+                            ] {
+                                let active = state.demo_detail_tab == tab;
+                                spawn_sized_button(
+                                    tabs,
+                                    lbl,
+                                    PreGameBtnAction::SetDemoDetailTab(tab),
+                                    if active { DOTA_BG_ELEV } else { DOTA_BG_CARD },
+                                    if active { DOTA_GOLD } else { DOTA_BORDER },
+                                    124.0,
+                                    32.0,
+                                );
+                            }
+                        });
+
+                    // Scrollable Tab Content Area
+                    right
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_grow: 1.0,
+                                min_height: Val::Px(0.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(10.0),
+                                overflow: Overflow::scroll_y(),
+                                ..default()
+                            },
+                            ScrollPosition::default(),
+                            RelativeCursorPosition::default(),
+                            PreGameScrollableList,
+                        ))
+                        .with_children(|content| match state.demo_detail_tab {
+                            DemoDetailTab::Arsenal => {
+                                // Dual 3D Rotating Weapon Turntables
+                                content
+                                    .spawn(Node {
+                                        width: Val::Percent(100.0),
+                                        flex_shrink: 0.0,
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(10.0),
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        for (lbl, img_h, accent, tt_t, tt_b, tt_body) in [
+                                            (
+                                                "PRIMARY 3D",
+                                                demo_3d.primary_image.clone(),
+                                                DOTA_STEEL,
+                                                format!("PRIMARY // {}", pri_title),
+                                                format!("{:?}", h.weapon.weapon_kind),
+                                                pri_desc.clone(),
+                                            ),
+                                            (
+                                                "PISTOL 3D",
+                                                demo_3d.pistol_image.clone(),
+                                                DOTA_GOLD,
+                                                format!("PISTOL // {}", pst_title),
+                                                pst_scale.clone(),
+                                                pst_desc.clone(),
+                                            ),
+                                        ] {
+                                            row.spawn((
+                                                Hovered::default(),
+                                                MenuTooltipTrigger {
+                                                    title: tt_t,
+                                                    badge: tt_b,
+                                                    body: tt_body,
+                                                    accent,
+                                                },
+                                                Node {
+                                                    flex_grow: 1.0,
+                                                    flex_basis: Val::Px(0.0),
+                                                    height: Val::Px(118.0),
+                                                    border: UiRect::all(Val::Px(1.0)),
+                                                    border_radius: BorderRadius::all(Val::Px(5.0)),
+                                                    overflow: Overflow::clip(),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(Color::srgba(0.045, 0.062, 0.084, 1.0)),
+                                                BorderColor::all(accent.with_alpha(0.55)),
+                                            ))
+                                            .with_children(|vp| {
+                                                vp.spawn((
+                                                    ImageNode::new(img_h),
+                                                    Node {
+                                                        width: Val::Percent(100.0),
+                                                        height: Val::Percent(100.0),
+                                                        ..default()
+                                                    },
+                                                ));
+                                                vp.spawn((
+                                                    Node {
+                                                        position_type: PositionType::Absolute,
+                                                        left: Val::Px(6.0),
+                                                        top: Val::Px(5.0),
+                                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
+                                                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(Color::srgba(0.04, 0.06, 0.08, 0.85)),
+                                                ))
+                                                .with_children(|tag| {
+                                                    tag.spawn((
+                                                        Text::new(lbl),
+                                                        TextFont { font_size: FontSize::Px(9.0), ..default() },
+                                                        TextColor(accent),
+                                                    ));
+                                                });
+                                            });
+                                        }
+                                    });
+
+                                // Primary Weapon Card
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(11.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(5.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|pc| {
+                                        pc.spawn((
+                                            Text::new(format!("PRIMARY  //  {}", pri_title)),
+                                            TextFont { font_size: FontSize::Px(12.0), ..default() },
+                                            TextColor(DOTA_STEEL),
+                                        ));
+                                        pc.spawn((
+                                            Text::new(pri_desc.clone()),
+                                            TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                            TextColor(DOTA_TEXT),
+                                        ));
+                                    });
+
+                                // Custom Signature Pistol Card
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(11.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(5.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_GOLD.with_alpha(0.60)),
+                                    ))
+                                    .with_children(|sc| {
+                                        sc.spawn((
+                                            Text::new(format!("PISTOL [{}]  //  {}", pst_code, pst_title)),
+                                            TextFont { font_size: FontSize::Px(12.0), ..default() },
+                                            TextColor(DOTA_GOLD),
+                                        ));
+                                        sc.spawn((
+                                            Text::new(pst_desc.clone()),
+                                            TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                            TextColor(DOTA_TEXT),
+                                        ));
+                                        sc.spawn((
+                                            Text::new(pst_scale.clone()),
+                                            TextFont { font_size: FontSize::Px(10.0), ..default() },
+                                            TextColor(DOTA_GOLD),
+                                        ));
+                                        sc.spawn((
+                                            Text::new(format!(
+                                                "Base: {:.0} Dmg (+{:.1}/lvl)  |  Mag {}  |  ROF {:.2}s  |  Rel {:.1}s  |  Rng {:.0}m",
+                                                h.pistol.damage,
+                                                h.level_growth.pistol_damage_per_level,
+                                                h.pistol.magazine_size,
+                                                h.pistol.fire_rate_secs,
+                                                h.pistol.reload_duration_secs,
+                                                h.pistol.max_range
+                                            )),
+                                            TextFont { font_size: FontSize::Px(9.5), ..default() },
+                                            TextColor(DOTA_MUTED),
+                                        ));
+                                    });
+
+                                // Tactical Grenade Card
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(11.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|gc| {
+                                        gc.spawn((
+                                            Text::new(format!(
+                                                "GRENADE [{}]  //  {}",
+                                                h.grenade.kind.short_label(),
+                                                h.grenade.kind.display_name().to_uppercase()
+                                            )),
+                                            TextFont { font_size: FontSize::Px(11.5), ..default() },
+                                            TextColor(Color::srgb(0.84, 0.62, 0.44)),
+                                        ));
+                                        gc.spawn((
+                                            Text::new(grn_desc.clone()),
+                                            TextFont { font_size: FontSize::Px(10.5), ..default() },
+                                            TextColor(DOTA_TEXT),
+                                        ));
+                                        gc.spawn((
+                                            Text::new(format!(
+                                                "Charges: x{}  |  CD: {:.0}s  |  Fuse: {:.1}s  |  AoE: {:.1}m (+{:.2}/lvl)",
+                                                h.grenade.max_charges,
+                                                h.grenade.recharge_secs,
+                                                h.grenade.fuse_secs,
+                                                h.grenade.aoe_radius,
+                                                h.level_growth.grenade_aoe_per_level
+                                            )),
+                                            TextFont { font_size: FontSize::Px(9.5), ..default() },
+                                            TextColor(DOTA_MUTED),
+                                        ));
+                                    });
+                            }
+
+                            DemoDetailTab::Environment => {
+                                // Vision Profile Strip
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Row,
+                                            justify_content: JustifyContent::SpaceBetween,
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|vis| {
+                                        for (lbl, val) in [
+                                            ("DAY VISION", format!("{:.0}m", h.vision_range)),
+                                            ("NIGHT VISION", format!("{:.0}m", h.night_vision_range)),
+                                            ("HIGH GROUND", format!("+{:.0}m", h.high_ground_vision_bonus)),
+                                            ("MIN FLOOR", format!("{:.0}m", config.map.min_vision_range)),
+                                        ] {
+                                            vis.spawn(Node {
+                                                flex_direction: FlexDirection::Column,
+                                                align_items: AlignItems::Center,
+                                                row_gap: Val::Px(2.0),
+                                                ..default()
+                                            })
+                                            .with_children(|c| {
+                                                c.spawn((
+                                                    Text::new(val),
+                                                    TextFont { font_size: FontSize::Px(13.0), ..default() },
+                                                    TextColor(DOTA_TEXT),
+                                                ));
+                                                c.spawn((
+                                                    Text::new(lbl),
+                                                    TextFont { font_size: FontSize::Px(8.5), ..default() },
+                                                    TextColor(DOTA_MUTED),
+                                                ));
+                                            });
+                                        }
+                                    });
+
+                                // Interactive Combined Environment Simulator
+                                let combined = h
+                                    .environment
+                                    .combined(state.demo_env_preview_night, state.demo_env_preview_weather);
+                                let sim_title = format!(
+                                    "LIVE SIMULATOR: {} + {:?}",
+                                    if state.demo_env_preview_night { "NIGHT" } else { "DAY" },
+                                    state.demo_env_preview_weather
+                                );
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(7.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_ELEV),
+                                        BorderColor::all(DOTA_GOLD.with_alpha(0.55)),
+                                    ))
+                                    .with_children(|sim| {
+                                        sim.spawn((
+                                            Text::new("INTERACTIVE COMBINED EFFECT PREVIEW"),
+                                            TextFont { font_size: FontSize::Px(10.0), ..default() },
+                                            TextColor(DOTA_GOLD),
+                                        ));
+                                        sim.spawn(Node {
+                                            width: Val::Percent(100.0),
+                                            flex_direction: FlexDirection::Row,
+                                            column_gap: Val::Px(5.0),
+                                            ..default()
+                                        })
+                                        .with_children(|row| {
+                                            spawn_sized_button(
+                                                row,
+                                                "DAY",
+                                                PreGameBtnAction::ToggleDemoEnvNight(false),
+                                                if !state.demo_env_preview_night { DOTA_GOLD.with_alpha(0.28) } else { DOTA_BG_CARD },
+                                                if !state.demo_env_preview_night { DOTA_GOLD } else { DOTA_BORDER },
+                                                62.0,
+                                                24.0,
+                                            );
+                                            spawn_sized_button(
+                                                row,
+                                                "NIGHT",
+                                                PreGameBtnAction::ToggleDemoEnvNight(true),
+                                                if state.demo_env_preview_night { DOTA_STEEL.with_alpha(0.28) } else { DOTA_BG_CARD },
+                                                if state.demo_env_preview_night { DOTA_STEEL } else { DOTA_BORDER },
+                                                66.0,
+                                                24.0,
+                                            );
+                                            for (w, lbl) in [
+                                                (WeatherKind::Clear, "CLEAR"),
+                                                (WeatherKind::Rainy, "RAIN"),
+                                                (WeatherKind::Snowy, "SNOW"),
+                                            ] {
+                                                let act = state.demo_env_preview_weather == w;
+                                                spawn_sized_button(
+                                                    row,
+                                                    lbl,
+                                                    PreGameBtnAction::SetDemoEnvWeather(w),
+                                                    if act { DOTA_STEEL.with_alpha(0.28) } else { DOTA_BG_CARD },
+                                                    if act { DOTA_STEEL } else { DOTA_BORDER },
+                                                    68.0,
+                                                    24.0,
+                                                );
+                                            }
+                                        });
+                                        spawn_env_condition_card(
+                                            sim,
+                                            &sim_title,
+                                            "COMBINED ACTIVE MODIFIERS",
+                                            &combined,
+                                            DOTA_GOLD,
+                                        );
+                                    });
+
+                                // All 5 Individual Environment Condition Cards from config.ron
+                                spawn_env_condition_card(content, "DAYTIME", "Active during Day phase", &h.environment.day, Color::srgb(0.88, 0.74, 0.36));
+                                spawn_env_condition_card(content, "NIGHTTIME", "Active during Night phase", &h.environment.night, Color::srgb(0.46, 0.62, 0.90));
+                                spawn_env_condition_card(content, "CLEAR WEATHER", "Baseline weather", &h.environment.clear, Color::srgb(0.56, 0.78, 0.72));
+                                spawn_env_condition_card(content, "RAINY WEATHER", "Storm & wet ground", &h.environment.rainy, Color::srgb(0.38, 0.72, 0.92));
+                                spawn_env_condition_card(content, "SNOWY WEATHER", "Freezing snowfall", &h.environment.snowy, Color::srgb(0.76, 0.86, 0.96));
+                            }
+
+                            DemoDetailTab::Specs => {
+                                // 1. Movement & Water
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|sec| {
+                                        sec.spawn((
+                                            Text::new("MOVEMENT & TERRAIN"),
+                                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                            TextColor(DOTA_GOLD),
+                                        ));
+                                        spawn_spec_kv_row(sec, "Move Speed Mult", format!("{:.2}x", h.move_speed_multiplier));
+                                        spawn_spec_kv_row(sec, "Shallow Water Mult", format!("{:.2}x", h.shallow_water_speed_multiplier));
+                                        spawn_spec_kv_row(sec, "Deep Water Mult", format!("{:.2}x", h.deep_water_speed_multiplier));
+                                        spawn_spec_kv_row(sec, "Hero Model Scale", format!("{:.2}x", h.hero_scale));
+                                        spawn_spec_kv_row(sec, "XP Gain Radius", format!("{:.1}m", h.xp_gain_radius));
+                                    });
+
+                                // 2. Stamina & Exhaustion
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|sec| {
+                                        sec.spawn((
+                                            Text::new("STAMINA & EXHAUSTION"),
+                                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                            TextColor(DOTA_STEEL),
+                                        ));
+                                        spawn_spec_kv_row(sec, "Slide / Vault Cost", format!("{:.0} / {:.0}", h.slide_stamina_cost, h.jump_over_stamina_cost));
+                                        spawn_spec_kv_row(sec, "Run / Swim / Climb Drain", format!("{:.1} / {:.1} / {:.1} /s", h.run_stamina_drain_per_sec, h.swim_stamina_drain_per_sec, h.climb_stamina_drain_per_sec));
+                                        spawn_spec_kv_row(sec, "Exhausted Resume Min", format!("{:.0} Stamina", h.stamina_exhausted_resume_min));
+                                        spawn_spec_kv_row(sec, "Exhausted Run / Swim / Climb", format!("{:.2}x / {:.2}x / {:.2}x", h.exhausted_run_speed_multiplier, h.exhausted_swim_speed_multiplier, h.exhausted_climb_speed_multiplier));
+                                    });
+
+                                // 3. Wall Climb & Swing
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|sec| {
+                                        sec.spawn((
+                                            Text::new("CLIMB & GRAPPLE SWING"),
+                                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                            TextColor(DOTA_STEEL),
+                                        ));
+                                        spawn_spec_kv_row(sec, "Wall Attach Distance", format!("{:.2}m", h.wall_climb.attach_distance));
+                                        spawn_spec_kv_row(sec, "Climb Up / Down Speed", format!("{:.1} / {:.1} m/s", h.wall_climb.climb_up_speed, h.wall_climb.climb_down_speed));
+                                        spawn_spec_kv_row(sec, "Swing Speed / Cost", format!("{:.1} m/s  |  {:.0} Stm", h.swing.swing_speed, h.swing.stamina_cost));
+                                    });
+
+                                // 4. Complete Per-Level Growth
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|sec| {
+                                        sec.spawn((
+                                            Text::new("PER-LEVEL GROWTH (LVL 1 -> 25)"),
+                                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                            TextColor(DOTA_BUFF_GREEN),
+                                        ));
+                                        let g = &h.level_growth;
+                                        spawn_spec_kv_row(sec, "HP / HP Regen", format!("+{:.0} HP  |  +{:.2}/s", g.max_hp_per_level, g.hp_regen_per_level));
+                                        spawn_spec_kv_row(sec, "Stamina Regen / Armor", format!("+{:.2}/s  |  +{:.2} Arm", g.stamina_regen_per_level, g.armor_per_level));
+                                        spawn_spec_kv_row(sec, "Primary Dmg / Range", format!("+{:.1} Dmg  |  +{:.2}m", g.damage_per_level, g.max_range_per_level));
+                                        spawn_spec_kv_row(sec, "Primary ROF / Reload", format!("-{:.4}s  |  -{:.3}s", g.fire_rate_reduction_per_level, g.reload_time_reduction_per_level));
+                                        spawn_spec_kv_row(sec, "Pistol Dmg / ROF", format!("+{:.1} Dmg  |  -{:.4}s", g.pistol_damage_per_level, g.pistol_fire_rate_reduction_per_level));
+                                        spawn_spec_kv_row(sec, "Grenade Pwr / Dur / AoE", format!("+{:.1}  |  +{:.2}s  |  +{:.2}m", g.grenade_power_per_level, g.grenade_duration_per_level, g.grenade_aoe_per_level));
+                                    });
+
+                                // 5. Courier Stats
+                                content
+                                    .spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(4.0),
+                                            ..default()
+                                        },
+                                        BackgroundColor(DOTA_BG_CARD),
+                                        BorderColor::all(DOTA_BORDER),
+                                    ))
+                                    .with_children(|sec| {
+                                        sec.spawn((
+                                            Text::new("PERSONAL COURIER"),
+                                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                            TextColor(DOTA_MUTED),
+                                        ));
+                                        spawn_spec_kv_row(sec, "HP / Speed / Vision", format!("{:.0} HP  |  {:.1} m/s  |  {:.0}m", h.courier.max_hp, h.courier.move_speed, h.courier.vision_range));
+                                        spawn_spec_kv_row(sec, "Slots / Respawn", format!("{} Slots  |  {:.0}s Respawn", h.courier.inventory_slots, h.courier.respawn_secs));
+                                    });
+                            }
+                        });
+                });
         });
 }
 

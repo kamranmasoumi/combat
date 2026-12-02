@@ -931,6 +931,7 @@ struct HanabiEffectHandles {
     flame_beam_embers: Handle<EffectAsset>,
     flame_beam_smoke: Handle<EffectAsset>,
     toxic_splash_sparks: Handle<EffectAsset>,
+    target_tracker_smoke: Handle<EffectAsset>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1043,10 +1044,12 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<WeatherRainMaterial>::default())
             .add_plugins(MaterialPlugin::<WeatherSnowMaterial>::default())
             .add_plugins(MaterialPlugin::<TacticalAuraMaterial>::default())
+            .add_plugins(MaterialPlugin::<TargetTrackerMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
             .init_resource::<TacticalAuraSyncState>()
+            .init_resource::<TargetTrackerSmokeTrailState>()
             .init_resource::<BiomeWalkersState>()
             .init_resource::<SnowAccumulationState>()
             .init_resource::<VfxMaterialPool>()
@@ -1074,6 +1077,7 @@ impl Plugin for MobaVfxPlugin {
                     update_weather_vfx_system,
                     update_snow_accumulation_system,
                     update_tactical_auras_vfx_system,
+                    update_target_tracker_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1379,10 +1383,63 @@ fn build_burst_effect(
 
 fn init_hanabi_vfx_assets_system(
     mut commands: Commands,
+    config: Res<GameConfig>,
     mut effects: ResMut<Assets<EffectAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let tt_cfg = &config.fx.target_tracker_vfx;
+    assert_eq!(
+        tt_cfg.shader_path.as_str(),
+        "shaders/vfx_target_tracker.wesl",
+        "fx.target_tracker_vfx.shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let target_tracker_smoke = effects.add(build_burst_effect(
+        "target_tracker_smoke",
+        tt_cfg.smoke_trail_capacity,
+        tt_cfg.smoke_trail_burst_count,
+        tt_cfg.smoke_trail_spawn_radius,
+        tt_cfg.smoke_trail_speed_min,
+        tt_cfg.smoke_trail_speed_max,
+        tt_cfg.smoke_trail_lifetime_min_secs,
+        tt_cfg.smoke_trail_lifetime_max_secs,
+        Vec3::new(0.0, tt_cfg.smoke_trail_rise_accel, 0.0),
+        tt_cfg.smoke_trail_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    tt_cfg.smoke_trail_color_start_rgba.0,
+                    tt_cfg.smoke_trail_color_start_rgba.1,
+                    tt_cfg.smoke_trail_color_start_rgba.2,
+                    tt_cfg.smoke_trail_color_start_rgba.3,
+                ),
+            ),
+            (
+                0.45,
+                Vec4::new(
+                    tt_cfg.smoke_trail_color_mid_rgba.0,
+                    tt_cfg.smoke_trail_color_mid_rgba.1,
+                    tt_cfg.smoke_trail_color_mid_rgba.2,
+                    tt_cfg.smoke_trail_color_mid_rgba.3,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    tt_cfg.smoke_trail_color_end_rgba.0,
+                    tt_cfg.smoke_trail_color_end_rgba.1,
+                    tt_cfg.smoke_trail_color_end_rgba.2,
+                    tt_cfg.smoke_trail_color_end_rgba.3,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(tt_cfg.smoke_trail_size_start)),
+            (0.45, Vec3::splat(tt_cfg.smoke_trail_size_mid)),
+            (1.0, Vec3::splat(tt_cfg.smoke_trail_size_end)),
+        ],
+    ));
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
     let muzzle_smoke = effects.add(build_burst_effect(
         "muzzle_smoke",
@@ -1769,6 +1826,7 @@ fn init_hanabi_vfx_assets_system(
                 (1.0, Vec3::splat(0.02)),
             ],
         )),
+        target_tracker_smoke,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -2738,9 +2796,15 @@ struct VfxLifetimeQueries<'w, 's> {
 fn cleanup_ingame_vfx_on_exit_system(
     mut commands: Commands,
     mut queue: ResMut<VfxEventQueue>,
+    mut tracker_smoke: ResMut<TargetTrackerSmokeTrailState>,
+    tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
+    tracker_smoke.last_emit_pos.clear();
+    for ent in &tracker_q {
+        safe_despawn(&mut commands, ent);
+    }
     let mut to_despawn = std::collections::HashSet::new();
     for (ent, _) in &q.one_shot_q {
         to_despawn.insert(ent);
@@ -3743,12 +3807,14 @@ impl Material for TacticalAuraMaterial {
 pub struct HeroTacticalAuraSnapshot {
     pub slot_index: usize,
     pub pos: Vec3,
+    pub hero_scale: f32,
     pub is_dead: bool,
     pub is_reflect_armor_active: bool,
     pub is_bullet_immune: bool,
     pub is_cryo_debuffed: bool,
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
+    pub is_target_tracked: bool,
 }
 
 #[derive(Resource, Default)]
@@ -4023,6 +4089,250 @@ fn update_tactical_auras_vfx_system(
             mat.uniforms.params.y = fade;
         }
     }
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای ویژگی Target Tracker پیستول هیروی اول
+// (دایره قرمز چشمک‌زن زیر پا + فلش قرمز بالا و پایین‌رونده بالای سر + خط دود خاکستری هنگام حرکت)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct TargetTrackerUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub mode_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TargetTrackerMaterial {
+    #[uniform(0)]
+    pub uniforms: TargetTrackerUniforms,
+}
+
+impl Material for TargetTrackerMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_target_tracker.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct TargetTrackerVfxEntity {
+    slot_index: usize,
+    /// 0 = دایره قرمز چشمک‌زن زیر پا، 1 = فلش قرمز بالای سر
+    part: u8,
+}
+
+#[derive(Resource, Default)]
+struct TargetTrackerSmokeTrailState {
+    last_emit_pos: std::collections::HashMap<usize, Vec3>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_target_tracker_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut smoke_state: ResMut<TargetTrackerSmokeTrailState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut tracker_mats: ResMut<Assets<TargetTrackerMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut tracker_q: Query<(
+        Entity,
+        &TargetTrackerVfxEntity,
+        &mut Transform,
+        &MeshMaterial3d<TargetTrackerMaterial>,
+    )>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.target_tracker_vfx;
+    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+
+    // ۱. همگام‌سازی و حذف افکت‌های دایره زیر پا و فلش بالای سر برای هیروهای Track شده
+    let mut existing_keys: Vec<(usize, u8)> = Vec::new();
+    for (ent, vfx, mut tf, mat_h) in &mut tracker_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let still_active = hero_opt.is_some_and(|h| !h.is_dead && h.is_target_tracked);
+        if !still_active {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_keys.push((vfx.slot_index, vfx.part));
+
+        if vfx.part == 0 {
+            tf.translation = h.pos + Vec3::Y * cfg.foot_ring_y_offset;
+            tf.rotation = Quat::IDENTITY;
+            if let Some(mut mat) = tracker_mats.get_mut(&mat_h.0) {
+                mat.uniforms.params.x = t;
+            }
+        } else {
+            let bob = (t * cfg.arrow_bob_speed).sin() * cfg.arrow_bob_amplitude;
+            let arrow_y = cfg.arrow_base_height * h.hero_scale + bob;
+            let arrow_pos = h.pos + Vec3::Y * arrow_y;
+            tf.translation = arrow_pos;
+            if let Some(cp) = cam_pos {
+                // بیلبورد عمودی رو به دوربین ایزومتریک (نرمال +Z مستطیل به سمت دوربین)
+                let to_cam = Vec3::new(cp.x - arrow_pos.x, 0.0, cp.z - arrow_pos.z);
+                if to_cam.length_squared() > 1e-4 {
+                    tf.look_to(-to_cam.normalize(), Vec3::Y);
+                }
+            }
+            if let Some(mut mat) = tracker_mats.get_mut(&mat_h.0) {
+                mat.uniforms.params.x = t;
+            }
+        }
+    }
+
+    // ۲. ساخت دایره قرمز زیر پا و فلش قرمز بالای سر برای اهداف Track شده جدید
+    for h in &sync.heroes {
+        if h.is_dead || !h.is_target_tracked {
+            smoke_state.last_emit_pos.remove(&h.slot_index);
+            continue;
+        }
+
+        // پارت 0: دایره قرمز زیر پا با چشمک‌زدن آرام
+        if !existing_keys.contains(&(h.slot_index, 0)) {
+            let ring_mesh = meshes.add(
+                Plane3d::default()
+                    .mesh()
+                    .size(cfg.foot_ring_diameter, cfg.foot_ring_diameter),
+            );
+            let ring_mat = tracker_mats.add(TargetTrackerMaterial {
+                uniforms: TargetTrackerUniforms {
+                    core_color: Vec4::new(
+                        cfg.foot_ring_core_rgb.0,
+                        cfg.foot_ring_core_rgb.1,
+                        cfg.foot_ring_core_rgb.2,
+                        cfg.foot_ring_bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.foot_ring_edge_rgb.0,
+                        cfg.foot_ring_edge_rgb.1,
+                        cfg.foot_ring_edge_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(
+                        t,
+                        cfg.foot_ring_pulse_speed,
+                        cfg.foot_ring_min_alpha,
+                        cfg.foot_ring_max_alpha,
+                    ),
+                    mode_params: Vec4::new(0.0, 0.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                TargetTrackerVfxEntity {
+                    slot_index: h.slot_index,
+                    part: 0,
+                },
+                Mesh3d(ring_mesh),
+                MeshMaterial3d(ring_mat),
+                Transform::from_translation(h.pos + Vec3::Y * cfg.foot_ring_y_offset),
+                NotShadowCaster,
+            ));
+        }
+
+        // پارت 1: فلش قرمز رو به پایین بالای سر هدف با حرکت آرام بالا و پایین
+        if !existing_keys.contains(&(h.slot_index, 1)) {
+            let arrow_mesh = meshes.add(Rectangle::new(cfg.arrow_width, cfg.arrow_height));
+            let arrow_mat = tracker_mats.add(TargetTrackerMaterial {
+                uniforms: TargetTrackerUniforms {
+                    core_color: Vec4::new(
+                        cfg.arrow_core_rgb.0,
+                        cfg.arrow_core_rgb.1,
+                        cfg.arrow_core_rgb.2,
+                        cfg.arrow_bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.arrow_edge_rgb.0,
+                        cfg.arrow_edge_rgb.1,
+                        cfg.arrow_edge_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(
+                        t,
+                        cfg.arrow_pulse_speed,
+                        cfg.arrow_min_alpha,
+                        cfg.arrow_max_alpha,
+                    ),
+                    mode_params: Vec4::new(1.0, 0.0, 0.0, 0.0),
+                },
+            });
+            let bob = (t * cfg.arrow_bob_speed).sin() * cfg.arrow_bob_amplitude;
+            let arrow_pos = h.pos + Vec3::Y * (cfg.arrow_base_height * h.hero_scale + bob);
+            let mut tf = Transform::from_translation(arrow_pos);
+            if let Some(cp) = cam_pos {
+                let to_cam = Vec3::new(cp.x - arrow_pos.x, 0.0, cp.z - arrow_pos.z);
+                if to_cam.length_squared() > 1e-4 {
+                    tf.look_to(-to_cam.normalize(), Vec3::Y);
+                }
+            }
+            commands.spawn((
+                TargetTrackerVfxEntity {
+                    slot_index: h.slot_index,
+                    part: 1,
+                },
+                Mesh3d(arrow_mesh),
+                MeshMaterial3d(arrow_mat),
+                tf,
+                NotShadowCaster,
+            ));
+        }
+
+        // ۳. خط دود خاکستری با Hanabi پشت سر هدف هنگام راه‌رفتن
+        match smoke_state.last_emit_pos.get(&h.slot_index).copied() {
+            None => {
+                smoke_state.last_emit_pos.insert(h.slot_index, h.pos);
+            }
+            Some(prev_pos) => {
+                let delta_xz = Vec2::new(h.pos.x - prev_pos.x, h.pos.z - prev_pos.z);
+                if delta_xz.length() >= cfg.smoke_trail_spawn_distance {
+                    let move_dir = Vec3::new(delta_xz.x, 0.0, delta_xz.y).normalize_or_zero();
+                    let spawn_pos = h.pos
+                        - move_dir * cfg.smoke_trail_spawn_radius
+                        + Vec3::Y * cfg.smoke_trail_y_offset;
+                    commands.spawn((
+                        ParticleEffect::new(hanabi.target_tracker_smoke.clone()),
+                        Transform::from_translation(spawn_pos),
+                        OneShotVfxDespawn {
+                            timer: Timer::from_seconds(
+                                cfg.smoke_trail_lifetime_max_secs
+                                    + cfg.smoke_trail_despawn_margin_secs,
+                                TimerMode::Once,
+                            ),
+                        },
+                    ));
+                    smoke_state.last_emit_pos.insert(h.slot_index, h.pos);
+                }
+            }
+        }
+    }
+
+    // پاکسازی اسلات‌هایی که دیگر در لیست هیروهای همگام‌سازی‌شده نیستند
+    smoke_state
+        .last_emit_pos
+        .retain(|slot, _| sync.heroes.iter().any(|h| h.slot_index == *slot && !h.is_dead && h.is_target_tracked));
 }
 
 // =============================================================================

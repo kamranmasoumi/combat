@@ -4229,6 +4229,12 @@ pub fn step_shadow_blade_system(
         if p.sonar_revealed_remaining > 0.0 {
             p.sonar_revealed_remaining = (p.sonar_revealed_remaining - dt).max(0.0);
         }
+        if p.target_tracked_remaining > 0.0 {
+            p.target_tracked_remaining = (p.target_tracked_remaining - dt).max(0.0);
+            if p.target_tracked_remaining <= 0.0 {
+                p.target_tracked_total_secs = 0.0;
+            }
+        }
         if p.popup_throttle_remaining > 0.0 {
             p.popup_throttle_remaining = (p.popup_throttle_remaining - dt).max(0.0);
         }
@@ -4247,8 +4253,10 @@ pub fn step_shadow_blade_system(
                     && Vec2::new(p.soldier_pos.x - fpos.x, p.soldier_pos.z - fpos.z).length()
                         <= ftn.true_sight_radius
             });
-            p.is_revealed_by_turret =
-                revealed_by_turret || revealed_by_fountain || p.sonar_revealed_remaining > 0.0;
+            p.is_revealed_by_turret = revealed_by_turret
+                || revealed_by_fountain
+                || p.sonar_revealed_remaining > 0.0
+                || p.target_tracked_remaining > 0.0;
             p.invisibility_remaining = (p.invisibility_remaining - dt).max(0.0);
             if p.invisibility_remaining <= 0.0 {
                 p.invisibility_total_secs = 0.0;

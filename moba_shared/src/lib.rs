@@ -698,6 +698,32 @@ impl GameConfig {
         assert!(ge.shockwave_duration_secs > 0.0, "grenade_explosion_vfx.shockwave_duration_secs باید بزرگ‌تر از صفر باشد");
         assert!(ge.smoke_alpha > 0.0 && ge.smoke_alpha <= 1.0, "grenade_explosion_vfx.smoke_alpha نامعتبر است");
         assert!(ge.sonic_vignette_max_alpha >= 0.0 && ge.sonic_vignette_max_alpha <= 1.0, "grenade_explosion_vfx.sonic_vignette_max_alpha نامعتبر است");
+        let tt = &self.fx.target_tracker_vfx;
+        assert!(!tt.shader_path.trim().is_empty(), "target_tracker_vfx.shader_path نمی‌تواند خالی باشد");
+        assert!(tt.foot_ring_bloom_intensity.is_finite() && tt.foot_ring_bloom_intensity > 0.0, "target_tracker_vfx.foot_ring_bloom_intensity باید مثبت باشد");
+        assert!(tt.foot_ring_diameter.is_finite() && tt.foot_ring_diameter > 0.0, "target_tracker_vfx.foot_ring_diameter باید مثبت باشد");
+        assert!(tt.foot_ring_y_offset.is_finite() && tt.foot_ring_y_offset >= 0.0, "target_tracker_vfx.foot_ring_y_offset نامعتبر است");
+        assert!(tt.foot_ring_pulse_speed.is_finite() && tt.foot_ring_pulse_speed > 0.0, "target_tracker_vfx.foot_ring_pulse_speed باید مثبت باشد");
+        assert!(tt.foot_ring_min_alpha.is_finite() && tt.foot_ring_max_alpha.is_finite() && tt.foot_ring_min_alpha >= 0.0 && tt.foot_ring_max_alpha <= 1.0 && tt.foot_ring_max_alpha >= tt.foot_ring_min_alpha, "target_tracker_vfx.foot_ring_alpha نامعتبر است");
+        assert!(tt.arrow_bloom_intensity.is_finite() && tt.arrow_bloom_intensity > 0.0, "target_tracker_vfx.arrow_bloom_intensity باید مثبت باشد");
+        assert!(tt.arrow_width.is_finite() && tt.arrow_width > 0.0, "target_tracker_vfx.arrow_width باید مثبت باشد");
+        assert!(tt.arrow_height.is_finite() && tt.arrow_height > 0.0, "target_tracker_vfx.arrow_height باید مثبت باشد");
+        assert!(tt.arrow_base_height.is_finite() && tt.arrow_base_height > 0.0, "target_tracker_vfx.arrow_base_height باید مثبت باشد");
+        assert!(tt.arrow_bob_amplitude.is_finite() && tt.arrow_bob_amplitude >= 0.0, "target_tracker_vfx.arrow_bob_amplitude نامعتبر است");
+        assert!(tt.arrow_bob_speed.is_finite() && tt.arrow_bob_speed > 0.0, "target_tracker_vfx.arrow_bob_speed باید مثبت باشد");
+        assert!(tt.arrow_pulse_speed.is_finite() && tt.arrow_pulse_speed > 0.0, "target_tracker_vfx.arrow_pulse_speed باید مثبت باشد");
+        assert!(tt.arrow_min_alpha.is_finite() && tt.arrow_max_alpha.is_finite() && tt.arrow_min_alpha >= 0.0 && tt.arrow_max_alpha <= 1.0 && tt.arrow_max_alpha >= tt.arrow_min_alpha, "target_tracker_vfx.arrow_alpha نامعتبر است");
+        assert!(tt.smoke_trail_capacity > 0, "target_tracker_vfx.smoke_trail_capacity باید مثبت باشد");
+        assert!(tt.smoke_trail_burst_count.is_finite() && tt.smoke_trail_burst_count > 0.0, "target_tracker_vfx.smoke_trail_burst_count باید مثبت باشد");
+        assert!(tt.smoke_trail_spawn_distance.is_finite() && tt.smoke_trail_spawn_distance > 0.0, "target_tracker_vfx.smoke_trail_spawn_distance باید مثبت باشد");
+        assert!(tt.smoke_trail_y_offset.is_finite() && tt.smoke_trail_y_offset >= 0.0, "target_tracker_vfx.smoke_trail_y_offset نامعتبر است");
+        assert!(tt.smoke_trail_spawn_radius.is_finite() && tt.smoke_trail_spawn_radius > 0.0, "target_tracker_vfx.smoke_trail_spawn_radius باید مثبت باشد");
+        assert!(tt.smoke_trail_speed_min.is_finite() && tt.smoke_trail_speed_max.is_finite() && tt.smoke_trail_speed_min >= 0.0 && tt.smoke_trail_speed_max >= tt.smoke_trail_speed_min, "target_tracker_vfx.smoke_trail_speed نامعتبر است");
+        assert!(tt.smoke_trail_lifetime_min_secs.is_finite() && tt.smoke_trail_lifetime_max_secs.is_finite() && tt.smoke_trail_lifetime_min_secs > 0.0 && tt.smoke_trail_lifetime_max_secs >= tt.smoke_trail_lifetime_min_secs, "target_tracker_vfx.smoke_trail_lifetime نامعتبر است");
+        assert!(tt.smoke_trail_rise_accel.is_finite(), "target_tracker_vfx.smoke_trail_rise_accel نامعتبر است");
+        assert!(tt.smoke_trail_drag.is_finite() && tt.smoke_trail_drag >= 0.0, "target_tracker_vfx.smoke_trail_drag نامعتبر است");
+        assert!(tt.smoke_trail_despawn_margin_secs.is_finite() && tt.smoke_trail_despawn_margin_secs >= 0.0, "target_tracker_vfx.smoke_trail_despawn_margin_secs نامعتبر است");
+        assert!(tt.smoke_trail_size_start.is_finite() && tt.smoke_trail_size_start > 0.0 && tt.smoke_trail_size_mid.is_finite() && tt.smoke_trail_size_mid > 0.0 && tt.smoke_trail_size_end.is_finite() && tt.smoke_trail_size_end > 0.0, "target_tracker_vfx.smoke_trail_size نامعتبر است");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3332,6 +3358,50 @@ pub struct GrenadeExplosionVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TargetTrackerVfxConfig {
+    pub shader_path: String,
+    pub debuff_bar_color_rgb: (f32, f32, f32),
+    pub popup_color_rgb: (f32, f32, f32),
+    pub foot_ring_core_rgb: (f32, f32, f32),
+    pub foot_ring_edge_rgb: (f32, f32, f32),
+    pub foot_ring_bloom_intensity: f32,
+    pub foot_ring_diameter: f32,
+    pub foot_ring_y_offset: f32,
+    pub foot_ring_pulse_speed: f32,
+    pub foot_ring_min_alpha: f32,
+    pub foot_ring_max_alpha: f32,
+    pub arrow_core_rgb: (f32, f32, f32),
+    pub arrow_edge_rgb: (f32, f32, f32),
+    pub arrow_bloom_intensity: f32,
+    pub arrow_width: f32,
+    pub arrow_height: f32,
+    pub arrow_base_height: f32,
+    pub arrow_bob_amplitude: f32,
+    pub arrow_bob_speed: f32,
+    pub arrow_pulse_speed: f32,
+    pub arrow_min_alpha: f32,
+    pub arrow_max_alpha: f32,
+    pub smoke_trail_capacity: u32,
+    pub smoke_trail_burst_count: f32,
+    pub smoke_trail_spawn_distance: f32,
+    pub smoke_trail_y_offset: f32,
+    pub smoke_trail_spawn_radius: f32,
+    pub smoke_trail_speed_min: f32,
+    pub smoke_trail_speed_max: f32,
+    pub smoke_trail_lifetime_min_secs: f32,
+    pub smoke_trail_lifetime_max_secs: f32,
+    pub smoke_trail_rise_accel: f32,
+    pub smoke_trail_drag: f32,
+    pub smoke_trail_despawn_margin_secs: f32,
+    pub smoke_trail_color_start_rgba: (f32, f32, f32, f32),
+    pub smoke_trail_color_mid_rgba: (f32, f32, f32, f32),
+    pub smoke_trail_color_end_rgba: (f32, f32, f32, f32),
+    pub smoke_trail_size_start: f32,
+    pub smoke_trail_size_mid: f32,
+    pub smoke_trail_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3366,6 +3436,7 @@ pub struct FxConfig {
     pub turret_bullet_vfx: WeaponVfxProfile,
     pub blood_splatter_vfx: BloodSplatterVfxConfig,
     pub grenade_explosion_vfx: GrenadeExplosionVfxConfig,
+    pub target_tracker_vfx: TargetTrackerVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4833,6 +4904,7 @@ pub struct HeroSnapshot {
     pub is_cryo_debuffed: bool,
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
+    pub is_target_tracked: bool,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -4949,6 +5021,7 @@ pub struct RemotePlayerSnapshot {
     pub is_cryo_debuffed: bool,
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
+    pub is_target_tracked: bool,
     pub is_visible: bool,
 }
 
@@ -5488,7 +5561,7 @@ pub fn is_swimming_hero_revealed_to_team(
     if target.hero_team == viewer_team {
         return true;
     }
-    if target.sonar_revealed_remaining > 0.0 {
+    if target.sonar_revealed_remaining > 0.0 || target.target_tracked_remaining > 0.0 {
         return true;
     }
     if !is_pos_in_deep_water(config, target.soldier_pos) {
@@ -9492,6 +9565,8 @@ pub struct PlayerSlotState {
     pub null_mute_total_secs: f32,
     pub sonar_revealed_remaining: f32,
     pub sonar_revealed_total_secs: f32,
+    pub target_tracked_remaining: f32,
+    pub target_tracked_total_secs: f32,
     pub kinetic_dash_remaining: f32,
     pub kinetic_dash_dir: Vec3,
     pub popup_throttle_remaining: f32,
@@ -9709,6 +9784,8 @@ pub struct AuthoritativeWorldState {
     pub null_mute_total_secs: f32,
     pub sonar_revealed_remaining: f32,
     pub sonar_revealed_total_secs: f32,
+    pub target_tracked_remaining: f32,
+    pub target_tracked_total_secs: f32,
     pub kinetic_dash_remaining: f32,
     pub kinetic_dash_dir: Vec3,
     pub popup_throttle_remaining: f32,
@@ -9863,6 +9940,9 @@ impl PlayerSlotState {
         self.blast_mark_remaining = 0.0;
         self.blast_mark_total = 0.0;
         self.blast_mark_owner_slot = None;
+        if self.target_tracked_remaining > 0.0 { count += 1; }
+        self.target_tracked_remaining = 0.0;
+        self.target_tracked_total_secs = 0.0;
         if self.pistol_slow_remaining > 0.0 { count += 1; }
         self.pistol_slow_stacks = 0;
         self.pistol_slow_max_stacks = 0;
@@ -10179,6 +10259,8 @@ impl AuthoritativeWorldState {
             null_mute_total_secs: 0.0,
             sonar_revealed_remaining: 0.0,
             sonar_revealed_total_secs: 0.0,
+            target_tracked_remaining: 0.0,
+            target_tracked_total_secs: 0.0,
             kinetic_dash_remaining: 0.0,
             kinetic_dash_dir: Vec3::ZERO,
             popup_throttle_remaining: 0.0,
@@ -10371,6 +10453,8 @@ impl AuthoritativeWorldState {
     }
 
     pub fn cleanse_all_combat_debuffs(&mut self) {
+        self.target_tracked_remaining = 0.0;
+        self.target_tracked_total_secs = 0.0;
         self.cryo_debuff_remaining = 0.0;
         self.cryo_slow_ratio = 0.0;
         self.cryo_heal_reduction_ratio = 0.0;
@@ -10641,6 +10725,8 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.null_mute_total_secs, &mut p.null_mute_total_secs);
         std::mem::swap(&mut self.sonar_revealed_remaining, &mut p.sonar_revealed_remaining);
         std::mem::swap(&mut self.sonar_revealed_total_secs, &mut p.sonar_revealed_total_secs);
+        std::mem::swap(&mut self.target_tracked_remaining, &mut p.target_tracked_remaining);
+        std::mem::swap(&mut self.target_tracked_total_secs, &mut p.target_tracked_total_secs);
         std::mem::swap(&mut self.kinetic_dash_remaining, &mut p.kinetic_dash_remaining);
         std::mem::swap(&mut self.kinetic_dash_dir, &mut p.kinetic_dash_dir);
         std::mem::swap(&mut self.popup_throttle_remaining, &mut p.popup_throttle_remaining);
@@ -11235,6 +11321,8 @@ impl AuthoritativeWorldState {
                 null_mute_total_secs: 0.0,
                 sonar_revealed_remaining: 0.0,
                 sonar_revealed_total_secs: 0.0,
+                target_tracked_remaining: 0.0,
+                target_tracked_total_secs: 0.0,
                 kinetic_dash_remaining: 0.0,
                 kinetic_dash_dir: Vec3::ZERO,
                 popup_throttle_remaining: 0.0,
@@ -11516,6 +11604,8 @@ impl AuthoritativeWorldState {
                 null_mute_total_secs: 0.0,
                 sonar_revealed_remaining: 0.0,
                 sonar_revealed_total_secs: 0.0,
+                target_tracked_remaining: 0.0,
+                target_tracked_total_secs: 0.0,
                 kinetic_dash_remaining: 0.0,
                 kinetic_dash_dir: Vec3::ZERO,
                 popup_throttle_remaining: 0.0,
@@ -11712,6 +11802,7 @@ impl AuthoritativeWorldState {
                     is_cryo_debuffed: p.cryo_debuff_remaining > 0.0,
                     is_null_muted: p.null_mute_remaining > 0.0,
                     is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
+                    is_target_tracked: p.target_tracked_remaining > 0.0,
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12141,9 +12232,11 @@ impl AuthoritativeWorldState {
             let hidden_by_invis = p.hero_team != self.hero_team
                 && p.invisibility_remaining > 0.0
                 && !p.is_revealed_by_turret
-                && p.sonar_revealed_remaining <= 0.0;
+                && p.sonar_revealed_remaining <= 0.0
+                && p.target_tracked_remaining <= 0.0;
             let hidden_by_water = water_hidden_slots.contains(&p.slot_index)
-                && p.sonar_revealed_remaining <= 0.0;
+                && p.sonar_revealed_remaining <= 0.0
+                && p.target_tracked_remaining <= 0.0;
             let target_vis_h =
                 SharedFogOfWar::hero_visible_height(config, p.effective_stance, p.hero_scale);
             let is_vis = !hidden_by_invis
@@ -12151,6 +12244,7 @@ impl AuthoritativeWorldState {
                 && (p.hero_team == self.hero_team
                     || self.demo_reveal_full_map
                     || p.sonar_revealed_remaining > 0.0
+                    || p.target_tracked_remaining > 0.0
                     || (self.is_slot_los_visible_to_team(viewer_team, p.slot_index)
                         && self
                             .fog_of_war
@@ -12237,6 +12331,7 @@ impl AuthoritativeWorldState {
                 is_cryo_debuffed: p.cryo_debuff_remaining > 0.0,
                 is_null_muted: p.null_mute_remaining > 0.0,
                 is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
+                is_target_tracked: p.target_tracked_remaining > 0.0,
                 is_visible: true,
             });
         }
@@ -12372,7 +12467,11 @@ impl AuthoritativeWorldState {
             if p.hero_team == viewer_team {
                 return false;
             }
-            if p.invisibility_remaining > 0.0 && !p.is_revealed_by_turret && p.sonar_revealed_remaining <= 0.0 {
+            if p.invisibility_remaining > 0.0
+                && !p.is_revealed_by_turret
+                && p.sonar_revealed_remaining <= 0.0
+                && p.target_tracked_remaining <= 0.0
+            {
                 return true;
             }
             !is_swimming_hero_revealed_to_team(
@@ -12822,6 +12921,7 @@ impl AuthoritativeWorldState {
                 is_cryo_debuffed: self.cryo_debuff_remaining > 0.0,
                 is_null_muted: self.null_mute_remaining > 0.0,
                 is_sonar_revealed: self.sonar_revealed_remaining > 0.0,
+                is_target_tracked: self.target_tracked_remaining > 0.0,
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -13359,6 +13459,20 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.sonar_revealed_remaining.max(0.0),
                             total_secs: self.sonar_revealed_total_secs.max(0.01),
                             color_rgb: items_cfg.stat_limits.sonar_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.target_tracked_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "target_tracked".to_string(),
+                            item_id: String::new(),
+                            label: "TARGET TRACKED".to_string(),
+                            short_tag: "TRK".to_string(),
+                            details: vec!["-Revealed Through Fog & Invisibility (Target Tracker)".to_string()],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.target_tracked_remaining.max(0.0),
+                            total_secs: self.target_tracked_total_secs.max(0.01),
+                            color_rgb: config.fx.target_tracker_vfx.debuff_bar_color_rgb,
                         });
                     }
                     buffs
@@ -14116,6 +14230,8 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.cryo_heal_reduction_ratio = 0.0;
     world.null_mute_remaining = 0.0;
     world.sonar_revealed_remaining = 0.0;
+    world.target_tracked_remaining = 0.0;
+    world.target_tracked_total_secs = 0.0;
     world.kinetic_dash_remaining = 0.0;
 }
 
@@ -14942,6 +15058,8 @@ fn shared_drive_single_player(
             world.cryo_heal_reduction_ratio = 0.0;
             world.null_mute_remaining = 0.0;
             world.sonar_revealed_remaining = 0.0;
+            world.target_tracked_remaining = 0.0;
+            world.target_tracked_total_secs = 0.0;
             world.kinetic_dash_remaining = 0.0;
             world.active_weapon = ActiveWeaponSlot::Primary;
             world.beam_charge = world.hero_weapon.beam_max_charge;
@@ -15259,7 +15377,7 @@ fn shared_drive_single_player(
                         .players
                         .iter()
                         .find(|p| p.slot_index == e_slot)
-                        .is_some_and(|p| p.sonar_revealed_remaining > 0.0);
+                        .is_some_and(|p| p.sonar_revealed_remaining > 0.0 || p.target_tracked_remaining > 0.0);
                     let e_vis_h = SharedFogOfWar::hero_visible_height(config, e_stance, e_scale);
                     if !world.demo_reveal_full_map
                         && !e_sonar_rev
@@ -19440,21 +19558,13 @@ fn shared_authoritative_react_system(
             );
             if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_reveal_duration_secs > 0.0 {
                 let dur = bullet.on_hit_reveal_duration_secs;
-                let was_already_revealed = world.players[enemy_idx].sonar_revealed_remaining > 0.25;
-                world.players[enemy_idx].sonar_revealed_remaining =
-                    world.players[enemy_idx].sonar_revealed_remaining.max(dur);
-                world.players[enemy_idx].sonar_revealed_total_secs =
-                    world.players[enemy_idx].sonar_revealed_total_secs.max(dur);
+                world.players[enemy_idx].target_tracked_remaining =
+                    world.players[enemy_idx].target_tracked_remaining.max(dur);
+                world.players[enemy_idx].target_tracked_total_secs =
+                    world.players[enemy_idx].target_tracked_total_secs.max(dur);
                 if world.players[enemy_idx].slot_index == world.active_slot {
-                    world.sonar_revealed_remaining = world.sonar_revealed_remaining.max(dur);
-                    world.sonar_revealed_total_secs = world.sonar_revealed_total_secs.max(dur);
-                }
-                if !was_already_revealed {
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: impact_pos + Vec3::Y * 1.9,
-                        text: "TRACKED!".to_string(),
-                        color_rgb: items_cfg.stat_limits.sonar_debuff_bar_color_rgb,
-                    });
+                    world.target_tracked_remaining = world.target_tracked_remaining.max(dur);
+                    world.target_tracked_total_secs = world.target_tracked_total_secs.max(dur);
                 }
             }
             if dealt_dmg > 0.0

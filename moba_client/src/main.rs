@@ -233,6 +233,7 @@ fn main() {
             is_cryo_debuffed: false,
             is_null_muted: false,
             is_sonar_revealed: false,
+            is_target_tracked: false,
             active_buffs: Vec::new(),
         }
     };
@@ -20087,12 +20088,14 @@ fn sync_tactical_aura_snapshots_system(
         aura_sync.heroes.push(vfx_client::HeroTacticalAuraSnapshot {
             slot_index: my_slot,
             pos: render_state.soldier_pos,
+            hero_scale: hero_hud.0.hero_scale,
             is_dead: render_state.is_dead,
             is_reflect_armor_active: hero_hud.0.is_reflect_armor_active,
             is_bullet_immune: hero_hud.0.is_bullet_immune,
             is_cryo_debuffed: hero_hud.0.is_cryo_debuffed,
             is_null_muted: hero_hud.0.is_null_muted,
             is_sonar_revealed: hero_hud.0.is_sonar_revealed,
+            is_target_tracked: hero_hud.0.is_target_tracked,
         });
     }
     for rp in &remote_players.0 {
@@ -20102,12 +20105,14 @@ fn sync_tactical_aura_snapshots_system(
         aura_sync.heroes.push(vfx_client::HeroTacticalAuraSnapshot {
             slot_index: rp.slot_index,
             pos: rp.pos,
+            hero_scale: rp.hero_scale,
             is_dead: rp.is_dead,
             is_reflect_armor_active: rp.is_reflect_armor_active,
             is_bullet_immune: rp.is_bullet_immune,
             is_cryo_debuffed: rp.is_cryo_debuffed,
             is_null_muted: rp.is_null_muted,
             is_sonar_revealed: rp.is_sonar_revealed,
+            is_target_tracked: rp.is_target_tracked,
         });
     }
 }

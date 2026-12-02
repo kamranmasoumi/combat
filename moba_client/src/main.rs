@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use bevy::animation::AnimatedBy;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseMotion, MouseWheel};
@@ -294,6 +296,7 @@ fn main() {
                 }),
         )
         .insert_resource(gpu_guard)
+        .add_systems(Startup, set_window_icon_system)
         .add_systems(Update, gpu_startup_guard_system)
         .insert_resource(DirectionalLightShadowMap {
             size: config.lighting.shadow_map_size,
@@ -22075,4 +22078,30 @@ fn on_exit_boot_loading_system(
     for ent in &boot_q {
         safe_despawn(&mut commands, ent);
     }
+}
+
+
+fn set_window_icon_system(
+    config: Res<GameConfig>,
+    _main_thread: bevy::ecs::system::NonSendMarker,
+) {
+    let icon_full_path = client_assets_dir().join(&config.window.icon_path);
+    let img = image::open(&icon_full_path)
+        .unwrap_or_else(|e| {
+            panic!(
+                "خطای بحرانی: فایل آیکون پنجره '{}' خوانده نشد: {}",
+                icon_full_path.display(),
+                e
+            )
+        })
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+    let icon = winit::window::Icon::from_rgba(img.into_raw(), width, height)
+        .expect("خطای بحرانی: ساخت آیکون پنجره نامعتبر بود");
+
+    bevy::winit::WINIT_WINDOWS.with_borrow(|winit_windows| {
+        for window in winit_windows.windows.values() {
+            window.set_window_icon(Some(icon.clone()));
+        }
+    });
 }

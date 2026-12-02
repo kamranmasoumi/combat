@@ -932,6 +932,8 @@ struct HanabiEffectHandles {
     flame_beam_smoke: Handle<EffectAsset>,
     toxic_splash_sparks: Handle<EffectAsset>,
     target_tracker_smoke: Handle<EffectAsset>,
+    vision_steal_debuff_burst: Handle<EffectAsset>,
+    vision_steal_buff_burst: Handle<EffectAsset>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1045,6 +1047,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<WeatherSnowMaterial>::default())
             .add_plugins(MaterialPlugin::<TacticalAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<TargetTrackerMaterial>::default())
+            .add_plugins(MaterialPlugin::<VisionStealMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
@@ -1078,6 +1081,7 @@ impl Plugin for MobaVfxPlugin {
                     update_snow_accumulation_system,
                     update_tactical_auras_vfx_system,
                     update_target_tracker_vfx_system,
+                    update_vision_steal_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1438,6 +1442,86 @@ fn init_hanabi_vfx_assets_system(
             (0.0, Vec3::splat(tt_cfg.smoke_trail_size_start)),
             (0.45, Vec3::splat(tt_cfg.smoke_trail_size_mid)),
             (1.0, Vec3::splat(tt_cfg.smoke_trail_size_end)),
+        ],
+    ));
+    let vs_cfg = &config.fx.vision_steal_vfx;
+    assert_eq!(
+        vs_cfg.shader_path.as_str(),
+        "shaders/vfx_vision_steal.wesl",
+        "fx.vision_steal_vfx.shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let vision_steal_debuff_burst = effects.add(build_burst_effect(
+        "vision_steal_debuff_burst",
+        vs_cfg.stack_burst_capacity,
+        vs_cfg.stack_burst_count,
+        vs_cfg.stack_burst_spawn_radius,
+        vs_cfg.stack_burst_speed_min,
+        vs_cfg.stack_burst_speed_max,
+        vs_cfg.stack_burst_lifetime_min_secs,
+        vs_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        vs_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    vs_cfg.debuff_core_rgb.0 * vs_cfg.debuff_bloom_intensity,
+                    vs_cfg.debuff_core_rgb.1 * vs_cfg.debuff_bloom_intensity,
+                    vs_cfg.debuff_core_rgb.2 * vs_cfg.debuff_bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    vs_cfg.debuff_edge_rgb.0 * vs_cfg.debuff_bloom_intensity,
+                    vs_cfg.debuff_edge_rgb.1 * vs_cfg.debuff_bloom_intensity,
+                    vs_cfg.debuff_edge_rgb.2 * vs_cfg.debuff_bloom_intensity,
+                    0.7,
+                ),
+            ),
+            (1.0, Vec4::new(vs_cfg.debuff_edge_rgb.0, vs_cfg.debuff_edge_rgb.1, vs_cfg.debuff_edge_rgb.2, 0.0)),
+        ],
+        &[
+            (0.0, Vec3::splat(vs_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(vs_cfg.stack_burst_size_end)),
+        ],
+    ));
+    let vision_steal_buff_burst = effects.add(build_burst_effect(
+        "vision_steal_buff_burst",
+        vs_cfg.stack_burst_capacity,
+        vs_cfg.stack_burst_count,
+        vs_cfg.stack_burst_spawn_radius,
+        vs_cfg.stack_burst_speed_min,
+        vs_cfg.stack_burst_speed_max,
+        vs_cfg.stack_burst_lifetime_min_secs,
+        vs_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        vs_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    vs_cfg.buff_core_rgb.0 * vs_cfg.buff_bloom_intensity,
+                    vs_cfg.buff_core_rgb.1 * vs_cfg.buff_bloom_intensity,
+                    vs_cfg.buff_core_rgb.2 * vs_cfg.buff_bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    vs_cfg.buff_edge_rgb.0 * vs_cfg.buff_bloom_intensity,
+                    vs_cfg.buff_edge_rgb.1 * vs_cfg.buff_bloom_intensity,
+                    vs_cfg.buff_edge_rgb.2 * vs_cfg.buff_bloom_intensity,
+                    0.7,
+                ),
+            ),
+            (1.0, Vec4::new(vs_cfg.buff_edge_rgb.0, vs_cfg.buff_edge_rgb.1, vs_cfg.buff_edge_rgb.2, 0.0)),
+        ],
+        &[
+            (0.0, Vec3::splat(vs_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(vs_cfg.stack_burst_size_end)),
         ],
     ));
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
@@ -1827,6 +1911,8 @@ fn init_hanabi_vfx_assets_system(
             ],
         )),
         target_tracker_smoke,
+        vision_steal_debuff_burst,
+        vision_steal_buff_burst,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -2798,11 +2884,15 @@ fn cleanup_ingame_vfx_on_exit_system(
     mut queue: ResMut<VfxEventQueue>,
     mut tracker_smoke: ResMut<TargetTrackerSmokeTrailState>,
     tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
+    vision_q: Query<Entity, With<VisionStealVfxEntity>>,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
     tracker_smoke.last_emit_pos.clear();
     for ent in &tracker_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &vision_q {
         safe_despawn(&mut commands, ent);
     }
     let mut to_despawn = std::collections::HashSet::new();
@@ -3815,6 +3905,8 @@ pub struct HeroTacticalAuraSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    pub vision_steal_debuff_stacks: u32,
+    pub vision_steal_buff_stacks: u32,
 }
 
 #[derive(Resource, Default)]
@@ -4333,6 +4425,251 @@ fn update_target_tracker_vfx_system(
     smoke_state
         .last_emit_pos
         .retain(|slot, _| sync.heroes.iter().any(|h| h.slot_index == *slot && !h.is_dead && h.is_target_tracked));
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای ویژگی Vision Steal پیستول هیروی دوم (hero_frost_sniper)
+// (آیکون چشم قرمز خط‌خورده چشمک‌زن روی حریف + آیکون چشم سبز روی خود هیرو + عدد استک + لرزش هنگام افزایش استک)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct VisionStealUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct VisionStealMaterial {
+    #[uniform(0)]
+    pub uniforms: VisionStealUniforms,
+}
+
+impl Material for VisionStealMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_vision_steal.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct VisionStealVfxEntity {
+    slot_index: usize,
+    /// false = دیباف (چشم قرمز خط‌خورده روی حریف)، true = باف (چشم سبز روی خود هیرو)
+    is_buff: bool,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_vision_steal_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut vision_mats: ResMut<Assets<VisionStealMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut vision_q: Query<(
+        Entity,
+        &mut VisionStealVfxEntity,
+        &mut Transform,
+        &MeshMaterial3d<VisionStealMaterial>,
+    )>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.vision_steal_vfx;
+    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+
+    let mut existing_keys: Vec<(usize, bool)> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut vision_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| {
+                if vfx.is_buff {
+                    h.vision_steal_buff_stacks
+                } else {
+                    h.vision_steal_debuff_stacks
+                }
+            })
+            .unwrap_or(0);
+
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+
+        let h = hero_opt.unwrap();
+        existing_keys.push((vfx.slot_index, vfx.is_buff));
+
+        // محاسبه ارتفاع پایه (اگر همزمان باف و دیباف روی یک هیرو باشد، با فاصله عمودی نمایش داده می‌شوند)
+        let both_active = h.vision_steal_debuff_stacks > 0 && h.vision_steal_buff_stacks > 0;
+        let extra_y = if both_active && vfx.is_buff {
+            cfg.dual_stack_y_offset
+        } else {
+            0.0
+        };
+        let base_pos = h.pos + Vec3::Y * (cfg.base_height * h.hero_scale + extra_y);
+
+        // تشخیص افزایش استک -> فعال‌سازی لرزش و ذرات Hanabi
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            let burst_handle = if vfx.is_buff {
+                hanabi.vision_steal_buff_burst.clone()
+            } else {
+                hanabi.vision_steal_debuff_burst.clone()
+            };
+            commands.spawn((
+                ParticleEffect::new(burst_handle),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        // چرخش بیلبورد رو به دوربین ایزومتریک
+        if let Some(cp) = cam_pos {
+            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
+            if to_cam.length_squared() > 1e-4 {
+                tf.look_to(-to_cam.normalize(), Vec3::Y);
+            }
+        }
+
+        // اعمال افکت لرزش و پمپاژ مقیاس همزمان روی آیکون چشم و عدد استک
+        let right = tf.right().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y = (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + Vec3::Y * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = vision_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.y = active_stacks as f32;
+            mat.uniforms.state_params.z = shake_frac;
+        }
+    }
+
+    // ساخت بیلبوردهای جدید برای هیروهایی که به‌تازگی استک Vision Steal گرفته‌اند
+    for h in &sync.heroes {
+        if h.is_dead {
+            continue;
+        }
+        let both_active = h.vision_steal_debuff_stacks > 0 && h.vision_steal_buff_stacks > 0;
+        let entries = [
+            (false, h.vision_steal_debuff_stacks),
+            (true, h.vision_steal_buff_stacks),
+        ];
+
+        for (is_buff, stacks) in entries {
+            if stacks == 0 || existing_keys.contains(&(h.slot_index, is_buff)) {
+                continue;
+            }
+            let extra_y = if both_active && is_buff {
+                cfg.dual_stack_y_offset
+            } else {
+                0.0
+            };
+            let base_pos = h.pos + Vec3::Y * (cfg.base_height * h.hero_scale + extra_y);
+            let mut tf = Transform::from_translation(base_pos);
+            if let Some(cp) = cam_pos {
+                let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
+                if to_cam.length_squared() > 1e-4 {
+                    tf.look_to(-to_cam.normalize(), Vec3::Y);
+                }
+            }
+
+            let (core_rgb, edge_rgb, bloom, speed, min_a, max_a, mode_f) = if is_buff {
+                (
+                    cfg.buff_core_rgb,
+                    cfg.buff_edge_rgb,
+                    cfg.buff_bloom_intensity,
+                    cfg.buff_pulse_speed,
+                    cfg.buff_min_alpha,
+                    cfg.buff_max_alpha,
+                    1.0_f32,
+                )
+            } else {
+                (
+                    cfg.debuff_core_rgb,
+                    cfg.debuff_edge_rgb,
+                    cfg.debuff_bloom_intensity,
+                    cfg.debuff_blink_speed,
+                    cfg.debuff_min_alpha,
+                    cfg.debuff_max_alpha,
+                    0.0_f32,
+                )
+            };
+
+            let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+            let mat = vision_mats.add(VisionStealMaterial {
+                uniforms: VisionStealUniforms {
+                    core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, bloom),
+                    edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
+                    params: Vec4::new(t, speed, min_a, max_a),
+                    state_params: Vec4::new(mode_f, stacks as f32, 1.0, 0.0),
+                },
+            });
+
+            commands.spawn((
+                VisionStealVfxEntity {
+                    slot_index: h.slot_index,
+                    is_buff,
+                    last_stacks: stacks,
+                    shake_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(quad_mesh),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+
+            // جرقه اولیه Hanabi هنگام اعمال اولین استک
+            let burst_handle = if is_buff {
+                hanabi.vision_steal_buff_burst.clone()
+            } else {
+                hanabi.vision_steal_debuff_burst.clone()
+            };
+            commands.spawn((
+                ParticleEffect::new(burst_handle),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+    }
 }
 
 // =============================================================================

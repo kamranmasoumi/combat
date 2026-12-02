@@ -724,6 +724,29 @@ impl GameConfig {
         assert!(tt.smoke_trail_drag.is_finite() && tt.smoke_trail_drag >= 0.0, "target_tracker_vfx.smoke_trail_drag نامعتبر است");
         assert!(tt.smoke_trail_despawn_margin_secs.is_finite() && tt.smoke_trail_despawn_margin_secs >= 0.0, "target_tracker_vfx.smoke_trail_despawn_margin_secs نامعتبر است");
         assert!(tt.smoke_trail_size_start.is_finite() && tt.smoke_trail_size_start > 0.0 && tt.smoke_trail_size_mid.is_finite() && tt.smoke_trail_size_mid > 0.0 && tt.smoke_trail_size_end.is_finite() && tt.smoke_trail_size_end > 0.0, "target_tracker_vfx.smoke_trail_size نامعتبر است");
+        let vs = &self.fx.vision_steal_vfx;
+        assert!(!vs.shader_path.trim().is_empty(), "vision_steal_vfx.shader_path نمی‌تواند خالی باشد");
+        assert!(vs.debuff_bloom_intensity.is_finite() && vs.debuff_bloom_intensity > 0.0, "vision_steal_vfx.debuff_bloom_intensity باید مثبت باشد");
+        assert!(vs.debuff_blink_speed.is_finite() && vs.debuff_blink_speed > 0.0, "vision_steal_vfx.debuff_blink_speed باید مثبت باشد");
+        assert!(vs.debuff_min_alpha.is_finite() && vs.debuff_max_alpha.is_finite() && vs.debuff_min_alpha >= 0.0 && vs.debuff_max_alpha <= 1.0 && vs.debuff_max_alpha >= vs.debuff_min_alpha, "vision_steal_vfx.debuff_alpha نامعتبر است");
+        assert!(vs.buff_bloom_intensity.is_finite() && vs.buff_bloom_intensity > 0.0, "vision_steal_vfx.buff_bloom_intensity باید مثبت باشد");
+        assert!(vs.buff_pulse_speed.is_finite() && vs.buff_pulse_speed > 0.0, "vision_steal_vfx.buff_pulse_speed باید مثبت باشد");
+        assert!(vs.buff_min_alpha.is_finite() && vs.buff_max_alpha.is_finite() && vs.buff_min_alpha >= 0.0 && vs.buff_max_alpha <= 1.0 && vs.buff_max_alpha >= vs.buff_min_alpha, "vision_steal_vfx.buff_alpha نامعتبر است");
+        assert!(vs.quad_width.is_finite() && vs.quad_width > 0.0 && vs.quad_height.is_finite() && vs.quad_height > 0.0, "vision_steal_vfx.quad_size باید مثبت باشد");
+        assert!(vs.base_height.is_finite() && vs.base_height > 0.0, "vision_steal_vfx.base_height باید مثبت باشد");
+        assert!(vs.dual_stack_y_offset.is_finite() && vs.dual_stack_y_offset > 0.0, "vision_steal_vfx.dual_stack_y_offset باید مثبت باشد");
+        assert!(vs.shake_duration_secs.is_finite() && vs.shake_duration_secs > 0.0, "vision_steal_vfx.shake_duration_secs باید مثبت باشد");
+        assert!(vs.shake_amplitude.is_finite() && vs.shake_amplitude >= 0.0, "vision_steal_vfx.shake_amplitude نامعتبر است");
+        assert!(vs.shake_frequency.is_finite() && vs.shake_frequency > 0.0, "vision_steal_vfx.shake_frequency باید مثبت باشد");
+        assert!(vs.shake_scale_punch.is_finite() && vs.shake_scale_punch >= 0.0, "vision_steal_vfx.shake_scale_punch نامعتبر است");
+        assert!(vs.stack_burst_capacity > 0, "vision_steal_vfx.stack_burst_capacity باید مثبت باشد");
+        assert!(vs.stack_burst_count.is_finite() && vs.stack_burst_count > 0.0, "vision_steal_vfx.stack_burst_count باید مثبت باشد");
+        assert!(vs.stack_burst_spawn_radius.is_finite() && vs.stack_burst_spawn_radius > 0.0, "vision_steal_vfx.stack_burst_spawn_radius باید مثبت باشد");
+        assert!(vs.stack_burst_speed_min.is_finite() && vs.stack_burst_speed_max.is_finite() && vs.stack_burst_speed_min >= 0.0 && vs.stack_burst_speed_max >= vs.stack_burst_speed_min, "vision_steal_vfx.stack_burst_speed نامعتبر است");
+        assert!(vs.stack_burst_lifetime_min_secs.is_finite() && vs.stack_burst_lifetime_max_secs.is_finite() && vs.stack_burst_lifetime_min_secs > 0.0 && vs.stack_burst_lifetime_max_secs >= vs.stack_burst_lifetime_min_secs, "vision_steal_vfx.stack_burst_lifetime نامعتبر است");
+        assert!(vs.stack_burst_drag.is_finite() && vs.stack_burst_drag >= 0.0, "vision_steal_vfx.stack_burst_drag نامعتبر است");
+        assert!(vs.stack_burst_despawn_margin_secs.is_finite() && vs.stack_burst_despawn_margin_secs >= 0.0, "vision_steal_vfx.stack_burst_despawn_margin_secs نامعتبر است");
+        assert!(vs.stack_burst_size_start.is_finite() && vs.stack_burst_size_start > 0.0 && vs.stack_burst_size_end.is_finite() && vs.stack_burst_size_end > 0.0, "vision_steal_vfx.stack_burst_size باید مثبت باشد");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3402,6 +3425,42 @@ pub struct TargetTrackerVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VisionStealVfxConfig {
+    pub shader_path: String,
+    pub debuff_core_rgb: (f32, f32, f32),
+    pub debuff_edge_rgb: (f32, f32, f32),
+    pub debuff_bloom_intensity: f32,
+    pub debuff_blink_speed: f32,
+    pub debuff_min_alpha: f32,
+    pub debuff_max_alpha: f32,
+    pub buff_core_rgb: (f32, f32, f32),
+    pub buff_edge_rgb: (f32, f32, f32),
+    pub buff_bloom_intensity: f32,
+    pub buff_pulse_speed: f32,
+    pub buff_min_alpha: f32,
+    pub buff_max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub dual_stack_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3437,6 +3496,7 @@ pub struct FxConfig {
     pub blood_splatter_vfx: BloodSplatterVfxConfig,
     pub grenade_explosion_vfx: GrenadeExplosionVfxConfig,
     pub target_tracker_vfx: TargetTrackerVfxConfig,
+    pub vision_steal_vfx: VisionStealVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4905,6 +4965,8 @@ pub struct HeroSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    pub vision_steal_debuff_stacks: u32,
+    pub vision_steal_buff_stacks: u32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -5022,6 +5084,8 @@ pub struct RemotePlayerSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    pub vision_steal_debuff_stacks: u32,
+    pub vision_steal_buff_stacks: u32,
     pub is_visible: bool,
 }
 
@@ -11803,6 +11867,8 @@ impl AuthoritativeWorldState {
                     is_null_muted: p.null_mute_remaining > 0.0,
                     is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
                     is_target_tracked: p.target_tracked_remaining > 0.0,
+                    vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
+                    vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12332,6 +12398,8 @@ impl AuthoritativeWorldState {
                 is_null_muted: p.null_mute_remaining > 0.0,
                 is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
                 is_target_tracked: p.target_tracked_remaining > 0.0,
+                vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
+                vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 is_visible: true,
             });
         }
@@ -12922,6 +12990,8 @@ impl AuthoritativeWorldState {
                 is_null_muted: self.null_mute_remaining > 0.0,
                 is_sonar_revealed: self.sonar_revealed_remaining > 0.0,
                 is_target_tracked: self.target_tracked_remaining > 0.0,
+                vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
+                vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -19600,12 +19670,6 @@ fn shared_authoritative_react_system(
                         world.vision_steal_debuff_remaining = v_rem;
                         world.vision_steal_debuff_total = v_tot;
                     }
-                    let victim_loss = v_stacks as f32 * v_per;
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: impact_pos + Vec3::Y * 1.9,
-                        text: format!("BLIND -{:.1}m ({}/{})", victim_loss, v_stacks, cap),
-                        color_rgb: items_cfg.stat_limits.vision_steal_debuff_bar_color_rgb,
-                    });
                 }
                 if let Some(a_slot) = bullet.owner_slot {
                     let attacker_sync = world
@@ -19621,7 +19685,6 @@ fn shared_authoritative_react_system(
                             attacker.vision_steal_buff_total = attacker.vision_steal_buff_total.max(dur);
                             (
                                 attacker.slot_index,
-                                attacker.soldier_pos,
                                 attacker.vision_steal_buff_stacks,
                                 attacker.vision_steal_buff_max_stacks,
                                 attacker.vision_steal_buff_per_stack,
@@ -19629,7 +19692,7 @@ fn shared_authoritative_react_system(
                                 attacker.vision_steal_buff_total,
                             )
                         });
-                    if let Some((slot_i, a_pos, a_stacks, a_max, a_per, a_rem, a_tot)) = attacker_sync {
+                    if let Some((slot_i, a_stacks, a_max, a_per, a_rem, a_tot)) = attacker_sync {
                         if slot_i == world.active_slot {
                             world.vision_steal_buff_stacks = a_stacks;
                             world.vision_steal_buff_max_stacks = a_max;
@@ -19637,12 +19700,6 @@ fn shared_authoritative_react_system(
                             world.vision_steal_buff_remaining = a_rem;
                             world.vision_steal_buff_total = a_tot;
                         }
-                        let attacker_gain = a_stacks as f32 * a_per;
-                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                            pos: a_pos + Vec3::Y * 2.15,
-                            text: format!("SIGHT +{:.1}m ({}/{})", attacker_gain, a_stacks, cap),
-                            color_rgb: items_cfg.stat_limits.vision_steal_buff_bar_color_rgb,
-                        });
                     }
                 }
             }

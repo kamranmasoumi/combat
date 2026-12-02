@@ -234,6 +234,8 @@ fn main() {
             is_null_muted: false,
             is_sonar_revealed: false,
             is_target_tracked: false,
+            vision_steal_debuff_stacks: 0,
+            vision_steal_buff_stacks: 0,
             active_buffs: Vec::new(),
         }
     };
@@ -20096,6 +20098,8 @@ fn sync_tactical_aura_snapshots_system(
             is_null_muted: hero_hud.0.is_null_muted,
             is_sonar_revealed: hero_hud.0.is_sonar_revealed,
             is_target_tracked: hero_hud.0.is_target_tracked,
+            vision_steal_debuff_stacks: hero_hud.0.vision_steal_debuff_stacks,
+            vision_steal_buff_stacks: hero_hud.0.vision_steal_buff_stacks,
         });
     }
     for rp in &remote_players.0 {
@@ -20113,6 +20117,8 @@ fn sync_tactical_aura_snapshots_system(
             is_null_muted: rp.is_null_muted,
             is_sonar_revealed: rp.is_sonar_revealed,
             is_target_tracked: rp.is_target_tracked,
+            vision_steal_debuff_stacks: rp.vision_steal_debuff_stacks,
+            vision_steal_buff_stacks: rp.vision_steal_buff_stacks,
         });
     }
 }

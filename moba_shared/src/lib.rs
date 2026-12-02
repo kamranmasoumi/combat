@@ -5628,6 +5628,7 @@ pub struct RemotePlayerSnapshot {
     pub level: u32,
     pub armor: f32,
     pub move_speed: f32,
+    pub vision_range: f32,
     pub weapon_damage: f32,
     pub fire_rate_secs: f32,
     pub weapon_max_range: f32,
@@ -10636,6 +10637,157 @@ impl PlayerSlotState {
         }
     }
 
+    pub fn effective_armor(&self) -> f32 {
+        self.hero_armor
+            + if self.stone_plating_remaining > 0.0 {
+                self.stone_plating_armor_bonus
+            } else {
+                0.0
+            }
+            - if self.flame_armor_debuff_remaining > 0.0 {
+                self.flame_armor_debuff_amount
+            } else {
+                0.0
+            }
+    }
+
+    pub fn momentum_move_speed_bonus(&self) -> f32 {
+        if self.momentum_buff_remaining > 0.0 && self.momentum_buff_stacks > 0 {
+            (self.momentum_buff_stacks as f32 * self.momentum_buff_move_speed_pct_per_stack)
+                .min(self.momentum_buff_move_speed_pct_max_total)
+                .max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn momentum_primary_dmg_bonus(&self) -> f32 {
+        if self.momentum_buff_remaining > 0.0 && self.momentum_buff_stacks > 0 {
+            (self.momentum_buff_stacks as f32 * self.momentum_buff_primary_dmg_pct_per_stack)
+                .min(self.momentum_buff_primary_dmg_pct_max_total)
+                .max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn effective_move_speed(&self, config: &GameConfig, items_cfg: &ItemsConfig) -> f32 {
+        if self.kinetic_dash_remaining > 0.0 {
+            return self.current_move_speed;
+        }
+        let cryo_mult = if self.cryo_debuff_remaining > 0.0 {
+            (1.0 - self.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let gren_mult = if self.grenade_slow_remaining > 0.0 {
+            (1.0 - self.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let pistol_slow_mult = if self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
+            let ratio = (self.pistol_slow_stacks as f32 * self.pistol_slow_per_stack)
+                .min(self.pistol_slow_max_total_ratio);
+            (1.0 - ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let mom_mult = 1.0 + self.momentum_move_speed_bonus();
+        let invis_mult = if self.invisibility_remaining > 0.0 {
+            1.0 + self.invis_move_speed_bonus_pct
+        } else {
+            1.0
+        };
+        let total_mult = (self.hero_move_speed_multiplier
+            * self.toxic_slow_multiplier
+            * cryo_mult
+            * gren_mult
+            * pistol_slow_mult
+            * mom_mult
+            * invis_mult)
+            .clamp(
+                items_cfg.stat_limits.min_move_speed_multiplier,
+                items_cfg.stat_limits.max_move_speed_multiplier,
+            );
+        config.soldier.run_speed * total_mult
+    }
+
+    pub fn effective_weapon_damage(&self, items_cfg: &ItemsConfig) -> f32 {
+        let tremor_mult = self.tremor_outgoing_dmg_multiplier(items_cfg.stat_limits.min_tremor_outgoing_dmg_multiplier);
+        if self.active_weapon == ActiveWeaponSlot::Pistol {
+            self.hero_pistol.damage * tremor_mult
+        } else if self.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
+            || self.hero_weapon.weapon_kind == WeaponKind::FlameBeam
+        {
+            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 {
+                (1.0 - self.electric_fire_rate_slow_ratio)
+                    .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
+            } else {
+                1.0
+            };
+            self.hero_weapon.beam_dps * beam_slow_mult * (1.0 + self.momentum_primary_dmg_bonus()) * tremor_mult
+        } else {
+            self.hero_weapon.damage * (1.0 + self.momentum_primary_dmg_bonus()) * tremor_mult
+        }
+    }
+
+    pub fn effective_fire_rate_secs(&self, items_cfg: &ItemsConfig) -> f32 {
+        let base_rate = if self.active_weapon == ActiveWeaponSlot::Pistol {
+            self.hero_pistol.fire_rate_secs
+        } else {
+            self.hero_weapon.fire_rate_secs
+        };
+        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 {
+            (1.0 - self.electric_fire_rate_slow_ratio)
+                .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
+        } else {
+            1.0
+        };
+        base_rate / slow_div
+    }
+
+    pub fn effective_vision_range(
+        &self,
+        config: &GameConfig,
+        items_cfg: &ItemsConfig,
+        match_elapsed_secs: f32,
+        current_weather: WeatherKind,
+        grenade_zones: &[GrenadeZoneSnapshot],
+    ) -> f32 {
+        if self.is_dead {
+            return 0.0;
+        }
+        let hero_def = config.active_hero(self.hero_index);
+        let sonic_mult = if self.sonic_debuff_remaining > 0.0 {
+            (1.0 - self.sonic_vision_reduction_ratio)
+                .clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let is_night = config.is_night_at(match_elapsed_secs);
+        let env_vis_bonus = hero_def
+            .environment
+            .combined(is_night, current_weather)
+            .vision_range_bonus;
+        let total_flat = self.vision_steal_flat_delta() + env_vis_bonus;
+        let mut vis = config.hero_final_vision_range(
+            hero_def,
+            match_elapsed_secs,
+            current_weather,
+            sonic_mult,
+            total_flat,
+        );
+        let in_smoke = grenade_zones.iter().any(|gz| {
+            gz.kind == GrenadeZoneKind::Smoke
+                && Vec2::new(self.soldier_pos.x - gz.pos.x, self.soldier_pos.z - gz.pos.z).length()
+                    <= gz.radius
+        });
+        if in_smoke {
+            vis = vis.min(config.combat.smoke_inside_vision_radius);
+        }
+        vis
+    }
+
     pub fn vision_steal_flat_delta(&self) -> f32 {
         let gain = if self.vision_steal_buff_remaining > 0.0 && self.vision_steal_buff_stacks > 0 {
             self.vision_steal_buff_stacks as f32 * self.vision_steal_buff_per_stack
@@ -11040,6 +11192,149 @@ impl AuthoritativeWorldState {
         } else {
             UpperBodyAction::None
         }
+    }
+
+    pub fn tremor_outgoing_dmg_multiplier(&self, min_mult: f32) -> f32 {
+        if self.tremor_remaining > 0.0 && self.tremor_stacks > 0 {
+            let red = (self.tremor_stacks as f32 * self.tremor_dmg_reduction_per_stack)
+                .min(self.tremor_dmg_reduction_max_total);
+            (1.0 - red).clamp(min_mult, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    pub fn effective_armor(&self) -> f32 {
+        self.hero_armor
+            + if self.stone_plating_remaining > 0.0 {
+                self.stone_plating_armor_bonus
+            } else {
+                0.0
+            }
+            - if self.flame_armor_debuff_remaining > 0.0 {
+                self.flame_armor_debuff_amount
+            } else {
+                0.0
+            }
+    }
+
+    pub fn effective_stamina_regen_per_sec(&self) -> f32 {
+        let mult = if self.stamina_drain_debuff_remaining > 0.0 {
+            (1.0 - self.stamina_drain_regen_penalty).clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
+        self.hero_stamina_regen_per_sec * mult
+    }
+
+    pub fn effective_move_speed(&self, config: &GameConfig, items_cfg: &ItemsConfig) -> f32 {
+        if self.kinetic_dash_remaining > 0.0 {
+            return self.current_move_speed;
+        }
+        let cryo_mult = if self.cryo_debuff_remaining > 0.0 {
+            (1.0 - self.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let gren_mult = if self.grenade_slow_remaining > 0.0 {
+            (1.0 - self.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let pistol_slow_mult = if self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
+            let ratio = (self.pistol_slow_stacks as f32 * self.pistol_slow_per_stack)
+                .min(self.pistol_slow_max_total_ratio);
+            (1.0 - ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let mom_mult = 1.0 + self.momentum_move_speed_bonus();
+        let invis_mult = if self.invisibility_remaining > 0.0 {
+            1.0 + self.invis_move_speed_bonus_pct
+        } else {
+            1.0
+        };
+        let total_mult = (self.hero_move_speed_multiplier
+            * self.toxic_slow_multiplier
+            * cryo_mult
+            * gren_mult
+            * pistol_slow_mult
+            * mom_mult
+            * invis_mult)
+            .clamp(
+                items_cfg.stat_limits.min_move_speed_multiplier,
+                items_cfg.stat_limits.max_move_speed_multiplier,
+            );
+        config.soldier.run_speed * total_mult
+    }
+
+    pub fn effective_weapon_damage(&self, items_cfg: &ItemsConfig) -> f32 {
+        let tremor_mult = self.tremor_outgoing_dmg_multiplier(items_cfg.stat_limits.min_tremor_outgoing_dmg_multiplier);
+        if self.active_weapon == ActiveWeaponSlot::Pistol {
+            self.hero_pistol.damage * tremor_mult
+        } else if self.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
+            || self.hero_weapon.weapon_kind == WeaponKind::FlameBeam
+        {
+            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 {
+                (1.0 - self.electric_fire_rate_slow_ratio)
+                    .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
+            } else {
+                1.0
+            };
+            self.hero_weapon.beam_dps * beam_slow_mult * (1.0 + self.momentum_primary_dmg_bonus()) * tremor_mult
+        } else {
+            self.hero_weapon.damage * (1.0 + self.momentum_primary_dmg_bonus()) * tremor_mult
+        }
+    }
+
+    pub fn effective_fire_rate_secs(&self, items_cfg: &ItemsConfig) -> f32 {
+        let base_rate = if self.active_weapon == ActiveWeaponSlot::Pistol {
+            self.hero_pistol.fire_rate_secs
+        } else {
+            self.hero_weapon.fire_rate_secs
+        };
+        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 {
+            (1.0 - self.electric_fire_rate_slow_ratio)
+                .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
+        } else {
+            1.0
+        };
+        base_rate / slow_div
+    }
+
+    pub fn effective_vision_range(&self, config: &GameConfig, items_cfg: &ItemsConfig) -> f32 {
+        if self.is_dead {
+            return 0.0;
+        }
+        let hero_def = config.active_hero(self.hero_index);
+        let sonic_mult = if self.sonic_debuff_remaining > 0.0 {
+            (1.0 - self.sonic_vision_reduction_ratio)
+                .clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
+        } else {
+            1.0
+        };
+        let is_night = config.is_night_at(self.match_elapsed_secs);
+        let env_vis_bonus = hero_def
+            .environment
+            .combined(is_night, self.current_weather)
+            .vision_range_bonus;
+        let total_flat = self.vision_steal_flat_delta() + env_vis_bonus;
+        let mut vis = config.hero_final_vision_range(
+            hero_def,
+            self.match_elapsed_secs,
+            self.current_weather,
+            sonic_mult,
+            total_flat,
+        );
+        let in_smoke = self.grenade_zones_snapshot.iter().any(|gz| {
+            gz.kind == GrenadeZoneKind::Smoke
+                && Vec2::new(self.soldier_pos.x - gz.pos.x, self.soldier_pos.z - gz.pos.z).length()
+                    <= gz.radius
+        });
+        if in_smoke {
+            vis = vis.min(config.combat.smoke_inside_vision_radius);
+        }
+        vis
     }
 
     pub fn momentum_move_speed_bonus(&self) -> f32 {
@@ -12407,18 +12702,17 @@ impl AuthoritativeWorldState {
                         p.hero_weapon.magazine_size
                     },
                     level: p.hero_level,
-                    armor: p.hero_armor,
-                    move_speed: p.current_move_speed,
-                    weapon_damage: if p.active_weapon == ActiveWeaponSlot::Pistol {
-                        p.hero_pistol.damage
-                    } else {
-                        p.hero_weapon.damage
-                    },
-                    fire_rate_secs: if p.active_weapon == ActiveWeaponSlot::Pistol {
-                        p.hero_pistol.fire_rate_secs
-                    } else {
-                        p.hero_weapon.fire_rate_secs
-                    },
+                    armor: p.effective_armor(),
+                    move_speed: p.effective_move_speed(config, items_cfg),
+                    vision_range: p.effective_vision_range(
+                        config,
+                        items_cfg,
+                        self.match_elapsed_secs,
+                        self.current_weather,
+                        &self.grenade_zones_snapshot,
+                    ),
+                    weapon_damage: p.effective_weapon_damage(items_cfg),
+                    fire_rate_secs: p.effective_fire_rate_secs(items_cfg),
                     weapon_max_range: if p.active_weapon == ActiveWeaponSlot::Pistol {
                         p.hero_pistol.max_range
                     } else {
@@ -12946,18 +13240,17 @@ impl AuthoritativeWorldState {
                     p.hero_weapon.magazine_size
                 },
                 level: p.hero_level,
-                armor: p.hero_armor,
-                move_speed: p.current_move_speed,
-                weapon_damage: if p.active_weapon == ActiveWeaponSlot::Pistol {
-                    p.hero_pistol.damage
-                } else {
-                    p.hero_weapon.damage
-                },
-                fire_rate_secs: if p.active_weapon == ActiveWeaponSlot::Pistol {
-                    p.hero_pistol.fire_rate_secs
-                } else {
-                    p.hero_weapon.fire_rate_secs
-                },
+                armor: p.effective_armor(),
+                move_speed: p.effective_move_speed(config, items_cfg),
+                vision_range: p.effective_vision_range(
+                    config,
+                    items_cfg,
+                    self.match_elapsed_secs,
+                    self.current_weather,
+                    &self.grenade_zones_snapshot,
+                ),
+                weapon_damage: p.effective_weapon_damage(items_cfg),
+                fire_rate_secs: p.effective_fire_rate_secs(items_cfg),
                 weapon_max_range: if p.active_weapon == ActiveWeaponSlot::Pistol {
                     p.hero_pistol.max_range
                 } else {
@@ -13468,21 +13761,11 @@ impl AuthoritativeWorldState {
                     && fountain_regen_bonus_for_pos(config, self.hero_team, self.soldier_pos) > 0.0,
                 stamina: self.hero_stamina,
                 max_stamina: self.hero_max_stamina,
-                stamina_regen_per_sec: self.hero_stamina_regen_per_sec,
-                armor: self.hero_armor
-                    + if self.stone_plating_remaining > 0.0 {
-                        self.stone_plating_armor_bonus
-                    } else {
-                        0.0
-                    }
-                    - if self.flame_armor_debuff_remaining > 0.0 {
-                        self.flame_armor_debuff_amount
-                    } else {
-                        0.0
-                    },
+                stamina_regen_per_sec: self.effective_stamina_regen_per_sec(),
+                armor: self.effective_armor(),
                 hero_scale: self.hero_scale,
-                move_speed: self.current_move_speed,
-                vision_range: self.hero_vision_range,
+                move_speed: self.effective_move_speed(config, items_cfg),
+                vision_range: self.effective_vision_range(config, items_cfg),
                 active_weapon: self.active_weapon,
                 weapon_kind: if self.active_weapon == ActiveWeaponSlot::Pistol {
                     self.hero_pistol.weapon_kind
@@ -13495,25 +13778,13 @@ impl AuthoritativeWorldState {
                 } else {
                     self.hero_weapon.magazine_size
                 },
-                fire_rate_secs: if self.active_weapon == ActiveWeaponSlot::Pistol {
-                    self.hero_pistol.fire_rate_secs
-                } else {
-                    self.hero_weapon.fire_rate_secs
-                },
+                fire_rate_secs: self.effective_fire_rate_secs(items_cfg),
                 reload_duration_secs: if self.active_weapon == ActiveWeaponSlot::Pistol {
                     self.hero_pistol.reload_duration_secs
                 } else {
                     self.hero_weapon.reload_duration_secs
                 },
-                weapon_damage: if self.active_weapon == ActiveWeaponSlot::Pistol {
-                    self.hero_pistol.damage
-                } else if self.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
-                    || self.hero_weapon.weapon_kind == WeaponKind::FlameBeam
-                {
-                    self.hero_weapon.beam_dps
-                } else {
-                    self.hero_weapon.damage
-                },
+                weapon_damage: self.effective_weapon_damage(items_cfg),
                 projectile_speed: if self.active_weapon == ActiveWeaponSlot::Pistol {
                     self.hero_pistol.projectile_speed
                 } else {

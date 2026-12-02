@@ -9214,7 +9214,6 @@ fn update_hero_hud_system(
                 if let Ok(mut t) = hp_txt_q.single_mut() { **t = format!("{:.0} / {:.0}", rp.hp, rp.max_hp); }
                 if let Ok(mut t) = kda_q.single_mut() { **t = format!("Weapon: {:?}", rp.weapon_kind); }
                 clear_bonuses(&mut extra_stats);
-                let vis_r = config.heroes.iter().find(|hd| hd.id == rp.hero_id).map(|hd| hd.vision_range).unwrap_or(36.0);
                 set_unit_extra_stats(
                     &mut extra_stats,
                     &mut lvl_q,
@@ -9226,7 +9225,7 @@ fn update_hero_hud_system(
                     rp.weapon_max_range,
                     rp.armor,
                     rp.move_speed,
-                    vis_r,
+                    rp.vision_range,
                     &format!("{}/{}", rp.ammo_in_mag, rp.magazine_size),
                 );
                 return;
@@ -9371,31 +9370,61 @@ fn update_hero_hud_system(
             **t = format!("{:.0} / {:.0} (+{:.1}/s)", h.hp, h.max_hp, h.hp_regen_per_sec);
         }
     }
-    let mut mods = items_cfg.sum_inventory_modifiers(&h.inventory);
-    let cur_weather = top_bar.current_weather.unwrap_or(config.weather.initial_weather);
-    let is_night = config.is_night_at(top_bar.match_elapsed_secs);
-    let env_mod = config
+    let hero_def = config
         .heroes
         .iter()
         .find(|hd| hd.id == h.hero_id)
-        .unwrap_or_else(|| config.active_hero(0))
+        .unwrap_or_else(|| config.active_hero(0));
+    let mut mods = items_cfg.sum_inventory_modifiers(&h.inventory);
+    let cur_weather = top_bar.current_weather.unwrap_or(config.weather.initial_weather);
+    let is_night = config.is_night_at(top_bar.match_elapsed_secs);
+    let env_mod = hero_def
         .environment
         .combined(is_night, cur_weather)
         .to_item_stats_modifier();
     mods.add(&env_mod);
-    let is_pistol = h.active_weapon == ActiveWeaponSlot::Pistol;
-    let item_dmg = if is_pistol { mods.pistol_damage_bonus } else { mods.primary_damage_bonus };
-    let item_rate_pct = if is_pistol { mods.pistol_fire_rate_pct } else { mods.primary_fire_rate_pct };
-    let item_rng = if is_pistol { mods.pistol_range_bonus } else { mods.primary_range_bonus };
-    let item_arm = mods.armor_bonus;
-    let item_spd = config.soldier.run_speed * mods.move_speed_pct;
-    let item_mag = if is_pistol { mods.pistol_magazine_bonus } else { mods.primary_magazine_bonus };
 
-    let base_dmg = h.weapon_damage - item_dmg;
-    let base_rng = h.weapon_max_range - item_rng;
-    let base_arm = h.armor - item_arm;
-    let base_spd = h.move_speed - item_spd;
+    let levels_gained = h.level.saturating_sub(1) as f32;
+    let growth = &hero_def.level_growth;
+    let is_pistol = h.active_weapon == ActiveWeaponSlot::Pistol;
+    let base_dmg = if is_pistol {
+        hero_def.pistol.damage + growth.pistol_damage_per_level * levels_gained
+    } else if hero_def.weapon.weapon_kind == WeaponKind::ElectricBeam
+        || hero_def.weapon.weapon_kind == WeaponKind::FlameBeam
+    {
+        hero_def.weapon.beam_dps + growth.beam_dps_per_level * levels_gained
+    } else {
+        hero_def.weapon.damage + growth.damage_per_level * levels_gained
+    };
+    let base_rate = if is_pistol {
+        (hero_def.pistol.fire_rate_secs - growth.pistol_fire_rate_reduction_per_level * levels_gained)
+            .max(config.combat.min_fire_rate_secs)
+    } else {
+        (hero_def.weapon.fire_rate_secs - growth.fire_rate_reduction_per_level * levels_gained)
+            .max(config.combat.min_fire_rate_secs)
+    };
+    let base_rng = if is_pistol {
+        hero_def.pistol.max_range
+    } else {
+        hero_def.weapon.max_range + growth.max_range_per_level * levels_gained
+    };
+    let base_arm = hero_def.armor + growth.armor_per_level * levels_gained;
+    let base_spd = config.soldier.run_speed * hero_def.move_speed_multiplier;
+    let base_vis = hero_def.vision_range;
+    let item_mag = if is_pistol { mods.pistol_magazine_bonus } else { mods.primary_magazine_bonus };
     let base_mag = ((h.magazine_size as i32) - item_mag).max(1);
+
+    // اختلاف زنده و کامل تمام تغییرات (آیتم‌ها + شب/آب‌وهوا + باف‌ها و دیباف‌های پیستول، سلاح اصلی و نارنجک‌ها)
+    let delta_dmg = h.weapon_damage - base_dmg;
+    let delta_rate_pct = if h.fire_rate_secs > 1e-4 && base_rate > 1e-4 {
+        ((base_rate / h.fire_rate_secs) - 1.0) * 100.0
+    } else {
+        0.0
+    };
+    let delta_rng = h.weapon_max_range - base_rng;
+    let delta_arm = h.armor - base_arm;
+    let delta_spd = h.move_speed - base_spd;
+    let delta_vis = h.vision_range - base_vis;
 
     if let Ok(mut t) = extra_stats.dmg_q.single_mut() {
         **t = format!("DMG {:.0}", base_dmg);
@@ -9413,7 +9442,7 @@ fn update_hero_hud_system(
         **t = format!("Spd {:.1}", base_spd);
     }
     if let Ok(mut t) = extra_stats.vision_q.single_mut() {
-        **t = format!("Vis {:.0}m", h.vision_range);
+        **t = format!("Vis {:.0}m", base_vis);
     }
     if let Ok(mut t) = extra_stats.ammo_q.single_mut() {
         let tag = if is_pistol { "PISTOL" } else { "RIFLE" };
@@ -9439,56 +9468,66 @@ fn update_hero_hud_system(
     for (bkind, mut bt, mut bc) in &mut extra_stats.bonus_q {
         match bkind.0 {
             HeroStatKind::Dmg => {
-                if item_dmg > 0.01 {
-                    **bt = format!("+{:.0}", item_dmg);
+                if delta_dmg > 0.4 {
+                    **bt = format!("+{:.0}", delta_dmg);
                     *bc = TextColor(green);
-                } else if item_dmg < -0.01 {
-                    **bt = format!("{:.0}", item_dmg);
+                } else if delta_dmg < -0.4 {
+                    **bt = format!("{:.0}", delta_dmg);
                     *bc = TextColor(red);
                 } else {
                     bt.clear();
                 }
             }
             HeroStatKind::Rate => {
-                let pct = item_rate_pct * 100.0;
-                if pct > 0.1 {
-                    **bt = format!("+{:.0}%", pct);
+                if delta_rate_pct > 0.5 {
+                    **bt = format!("+{:.0}%", delta_rate_pct);
                     *bc = TextColor(green);
-                } else if pct < -0.1 {
-                    **bt = format!("{:.0}%", pct);
+                } else if delta_rate_pct < -0.5 {
+                    **bt = format!("{:.0}%", delta_rate_pct);
                     *bc = TextColor(red);
                 } else {
                     bt.clear();
                 }
             }
             HeroStatKind::Range => {
-                if item_rng > 0.05 {
-                    **bt = format!("+{:.0}m", item_rng);
+                if delta_rng > 0.05 {
+                    **bt = format!("+{:.0}m", delta_rng);
                     *bc = TextColor(green);
-                } else if item_rng < -0.05 {
-                    **bt = format!("{:.0}m", item_rng);
+                } else if delta_rng < -0.05 {
+                    **bt = format!("{:.0}m", delta_rng);
                     *bc = TextColor(red);
                 } else {
                     bt.clear();
                 }
             }
             HeroStatKind::Armor => {
-                if item_arm > 0.05 {
-                    **bt = format!("+{:.1}", item_arm);
+                if delta_arm > 0.05 {
+                    **bt = format!("+{:.1}", delta_arm);
                     *bc = TextColor(green);
-                } else if item_arm < -0.05 {
-                    **bt = format!("{:.1}", item_arm);
+                } else if delta_arm < -0.05 {
+                    **bt = format!("{:.1}", delta_arm);
                     *bc = TextColor(red);
                 } else {
                     bt.clear();
                 }
             }
             HeroStatKind::Speed => {
-                if item_spd > 0.05 {
-                    **bt = format!("+{:.1}", item_spd);
+                if delta_spd > 0.05 {
+                    **bt = format!("+{:.1}", delta_spd);
                     *bc = TextColor(green);
-                } else if item_spd < -0.05 {
-                    **bt = format!("{:.1}", item_spd);
+                } else if delta_spd < -0.05 {
+                    **bt = format!("{:.1}", delta_spd);
+                    *bc = TextColor(red);
+                } else {
+                    bt.clear();
+                }
+            }
+            HeroStatKind::Vision => {
+                if delta_vis > 0.25 {
+                    **bt = format!("+{:.0}m", delta_vis);
+                    *bc = TextColor(green);
+                } else if delta_vis < -0.25 {
+                    **bt = format!("{:.0}m", delta_vis);
                     *bc = TextColor(red);
                 } else {
                     bt.clear();
@@ -9505,7 +9544,7 @@ fn update_hero_hud_system(
                     bt.clear();
                 }
             }
-            HeroStatKind::Vision | HeroStatKind::Grenade => {
+            HeroStatKind::Grenade => {
                 bt.clear();
             }
         }

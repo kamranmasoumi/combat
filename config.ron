@@ -792,8 +792,8 @@ GameConfig(
             move_speed_multiplier: 0.77,
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.45,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 17.0,
+            night_vision_range: 14.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -1275,8 +1275,8 @@ GameConfig(
             move_speed_multiplier: 0.70,
             shallow_water_speed_multiplier: 0.75,
             deep_water_speed_multiplier: 0.42,
-            vision_range: 46.0,
-            night_vision_range: 28.0,
+            vision_range: 19.0,
+            night_vision_range: 16.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -1758,8 +1758,8 @@ GameConfig(
             move_speed_multiplier: 0.72,
             shallow_water_speed_multiplier: 0.82,
             deep_water_speed_multiplier: 0.50,
-            vision_range: 34.0,
-            night_vision_range: 20.0,
+            vision_range: 16.0,
+            night_vision_range: 14.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -2241,8 +2241,8 @@ GameConfig(
             move_speed_multiplier: 0.78,
             shallow_water_speed_multiplier: 0.80,
             deep_water_speed_multiplier: 0.48,
-            vision_range: 36.0,
-            night_vision_range: 21.0,
+            vision_range: 17.0,
+            night_vision_range: 14.5,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -2723,8 +2723,8 @@ GameConfig(
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.56,
             hero_scale: 1.0,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 18.0,
+            night_vision_range: 15.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -3206,8 +3206,8 @@ GameConfig(
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.56,
             hero_scale: 1.0,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 17.0,
+            night_vision_range: 13.5,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -3689,8 +3689,8 @@ GameConfig(
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.56,
             hero_scale: 1.0,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 17.5,
+            night_vision_range: 14.5,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -4172,8 +4172,8 @@ GameConfig(
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.56,
             hero_scale: 1.0,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 16.5,
+            night_vision_range: 14.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: -0.04,
@@ -4655,8 +4655,8 @@ GameConfig(
             shallow_water_speed_multiplier: 0.78,
             deep_water_speed_multiplier: 0.56,
             hero_scale: 1.0,
-            vision_range: 38.0,
-            night_vision_range: 22.0,
+            vision_range: 17.0,
+            night_vision_range: 15.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: -0.04,
@@ -5139,8 +5139,8 @@ GameConfig(
             move_speed_multiplier: 0.90,
             shallow_water_speed_multiplier: 0.82,
             deep_water_speed_multiplier: 0.55,
-            vision_range: 34.0,
-            night_vision_range: 20.0,
+            vision_range: 16.0,
+            night_vision_range: 14.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.00,
@@ -5622,8 +5622,8 @@ GameConfig(
             move_speed_multiplier: 1.03,
             shallow_water_speed_multiplier: 0.88,
             deep_water_speed_multiplier: 0.64,
-            vision_range: 38.0,
-            night_vision_range: 24.0,
+            vision_range: 15.0,
+            night_vision_range: 13.0,
             environment: HeroEnvironmentModifiers(
                 day: HeroEnvironmentStatModifier(
                     move_speed_pct: 0.02,
@@ -7980,8 +7980,8 @@ GameConfig(
             ObstacleDef(occlusion_fade_enabled: false, id: "obs_dusk_base_cover_south_2", model_path: "models/sandbag.glb", model_transform: ModelTransformConfig(location: (135.0, 2.9, -21.0), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.52, 0.43, 0.42), roughness: 0.82),
             ObstacleDef(occlusion_fade_enabled: false, id: "obs_mid_west_low_wall", model_path: "models/sandbag.glb", model_transform: ModelTransformConfig(location: (-44.0, 0.5, 0.0), rotation: (0.0, -90.0, 0.0), scale: (5.0, 5.0, 5.0)), kind: ConcreteBarrier, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
             ObstacleDef(occlusion_fade_enabled: false, id: "obs_mid_east_low_wall", model_path: "models/sandbag.glb", model_transform: ModelTransformConfig(location: (44.0, 0.5, 0.0), rotation: (0.0, 90.0, 0.0), scale: (5.0, 5.0, 5.0)), kind: ConcreteBarrier, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
-            ObstacleDef(occlusion_fade_enabled: false, id: "obs_sw_pond_stepping_rock", model_path: "models/obs_sw_pond_stepping_rock.glb", model_transform: ModelTransformConfig(location: (-54.0, 0.4, 38.0), rotation: (0.0, -24.0, 0.0), scale: (1.0, 1.0, 1.0)), kind: RockOutcrop, size: (2.8, 1.2, 2.4), can_vault: true, vault_sides: [PosX, NegX, PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.42, 0.44, 0.40), roughness: 0.82),
-            ObstacleDef(occlusion_fade_enabled: false, id: "obs_ne_pond_stepping_rock", model_path: "models/obs_ne_pond_stepping_rock.glb", model_transform: ModelTransformConfig(location: (54.0, 0.4, -38.0), rotation: (0.0, 24.0, 0.0), scale: (1.0, 1.0, 1.0)), kind: RockOutcrop, size: (2.8, 1.2, 2.4), can_vault: true, vault_sides: [PosX, NegX, PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.42, 0.44, 0.40), roughness: 0.82),
+            ObstacleDef(occlusion_fade_enabled: false, id: "obs_sw_pond_stepping_rock", model_path: "models/obs_nexus_pillar_sw.glb", model_transform: ModelTransformConfig(location: (-54.0, 0.4, 38.0), rotation: (0.0, -24.0, 0.0), scale: (2.0, 1.5, 2.0)), kind: RockOutcrop, size: (2.0, 1.5, 2.0), can_vault: true, vault_sides: [PosX, NegX, PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.42, 0.44, 0.40), roughness: 0.82),
+            ObstacleDef(occlusion_fade_enabled: false, id: "obs_ne_pond_stepping_rock", model_path: "models/obs_nexus_pillar_sw.glb", model_transform: ModelTransformConfig(location: (54.0, 0.4, -38.0), rotation: (0.0, 24.0, 0.0), scale: (2.0, 1.5, 2.0)), kind: RockOutcrop, size: (2.0, 1.5, 2.0), can_vault: true, vault_sides: [PosX, NegX, PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.42, 0.44, 0.40), roughness: 0.82),
             ObstacleDef(occlusion_fade_enabled: false, id: "obs_jungle_sw_ruin_wall", model_path: "models/car.glb", model_transform: ModelTransformConfig(location: (-56.0, 1.0, 22.0), rotation: (0.0, -32.0, 0.0), scale: (4.0, 4.0, 4.0)), kind: TallWall, size: (1.5, 0.5, 1.0), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.44, 0.43, 0.40), roughness: 0.82),
             ObstacleDef(occlusion_fade_enabled: false, id: "obs_jungle_ne_ruin_wall", model_path: "models/car.glb", model_transform: ModelTransformConfig(location: (56.0, 1.0, -22.0), rotation: (0.0, -32.0, 0.0), scale: (4.0, 4.0, 4.0)), kind: TallWall, size: (1.5, 0.5, 1.0), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.44, 0.43, 0.40), roughness: 0.82),
             // SHOP

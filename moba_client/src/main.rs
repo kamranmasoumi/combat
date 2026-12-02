@@ -240,6 +240,10 @@ fn main() {
             pistol_slow_stacks: 0,
             static_conduit_stacks: 0,
             cauterize_stacks: 0,
+            momentum_buff_stacks: 0,
+            magnetic_lock_stacks: 0,
+            magnetic_owned_max_stacks: 0,
+            tremor_stacks: 0,
             active_buffs: Vec::new(),
         }
     };
@@ -4791,6 +4795,15 @@ fn client_receive_snapshot_and_sync_system(
                 } else {
                     Quat::from_rotation_arc(Vec3::Y, dir)
                 };
+                tf.scale = Vec3::splat(b_snap.scale_mult.max(0.25));
+                if b_snap.magnetic_charge_ratio > 0.0 {
+                    if let Some(mat_h) = hud_sync
+                        .bullet_vfx_registry
+                        .graviton_charged_material(b_snap.magnetic_charge_ratio)
+                    {
+                        commands.entity(entity).insert(MeshMaterial3d(mat_h));
+                    }
+                }
                 *b_vis = Visibility::Visible;
                 seen_bullets.insert(vis.server_id);
             } else {
@@ -4832,7 +4845,7 @@ fn client_receive_snapshot_and_sync_system(
                 } else {
                     (Vec3::ZERO, 0.0)
                 };
-                hud_sync.bullet_vfx_registry.spawn_bullet_entity(
+                let spawned_b = hud_sync.bullet_vfx_registry.spawn_bullet_entity(
                     &mut commands,
                     &b_snap.vfx_source,
                     Transform {
@@ -4847,6 +4860,14 @@ fn client_receive_snapshot_and_sync_system(
                         visual_offset_blend: vis_blend,
                     },
                 );
+                if b_snap.magnetic_charge_ratio > 0.0 {
+                    if let Some(mat_h) = hud_sync
+                        .bullet_vfx_registry
+                        .graviton_charged_material(b_snap.magnetic_charge_ratio)
+                    {
+                        commands.entity(spawned_b).insert(MeshMaterial3d(mat_h));
+                    }
+                }
             }
         }
 
@@ -20083,17 +20104,30 @@ fn gpu_startup_guard_system(mut guard: ResMut<GpuStartupGuard>) {
     }
 }
 fn sync_tactical_aura_snapshots_system(
+    config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
     render_state: Res<ClientRenderState>,
     hero_hud: Res<LatestHeroSnapshot>,
     remote_players: Res<LatestRemotePlayers>,
+    muzzle_q: Query<&GlobalTransform, With<MuzzlePoint>>,
     mut aura_sync: ResMut<vfx_client::TacticalAuraSyncState>,
 ) {
     aura_sync.heroes.clear();
     if !match_flow.is_in_game() {
         return;
     }
+    let fallback_fwd = config.fx.momentum_vfx.muzzle_fallback_forward;
     if let Some(my_slot) = match_flow.your_slot {
+        let local_muzzle_pos = muzzle_q
+            .single()
+            .ok()
+            .map(|gt| gt.translation())
+            .unwrap_or_else(|| {
+                render_state.soldier_pos
+                    + Vec3::Y * (config.combat.fallback_muzzle_offset_y * hero_hud.0.hero_scale)
+                    + render_state.soldier_facing_dir.normalize_or_zero()
+                        * (fallback_fwd * hero_hud.0.hero_scale)
+            });
         aura_sync.heroes.push(vfx_client::HeroTacticalAuraSnapshot {
             slot_index: my_slot,
             pos: render_state.soldier_pos,
@@ -20111,12 +20145,20 @@ fn sync_tactical_aura_snapshots_system(
             pistol_slow_stacks: hero_hud.0.pistol_slow_stacks,
             static_conduit_stacks: hero_hud.0.static_conduit_stacks,
             cauterize_stacks: hero_hud.0.cauterize_stacks,
+            momentum_buff_stacks: hero_hud.0.momentum_buff_stacks,
+            magnetic_lock_stacks: hero_hud.0.magnetic_lock_stacks,
+            magnetic_owned_max_stacks: hero_hud.0.magnetic_owned_max_stacks,
+            tremor_stacks: hero_hud.0.tremor_stacks,
+            muzzle_pos: local_muzzle_pos,
         });
     }
     for rp in &remote_players.0 {
         if !rp.is_visible {
             continue;
         }
+        let remote_muzzle_pos = rp.pos
+            + Vec3::Y * (config.combat.fallback_muzzle_offset_y * rp.hero_scale)
+            + rp.facing_dir.normalize_or_zero() * (fallback_fwd * rp.hero_scale);
         aura_sync.heroes.push(vfx_client::HeroTacticalAuraSnapshot {
             slot_index: rp.slot_index,
             pos: rp.pos,
@@ -20134,6 +20176,11 @@ fn sync_tactical_aura_snapshots_system(
             pistol_slow_stacks: rp.pistol_slow_stacks,
             static_conduit_stacks: rp.static_conduit_stacks,
             cauterize_stacks: rp.cauterize_stacks,
+            momentum_buff_stacks: rp.momentum_buff_stacks,
+            magnetic_lock_stacks: rp.magnetic_lock_stacks,
+            magnetic_owned_max_stacks: rp.magnetic_owned_max_stacks,
+            tremor_stacks: rp.tremor_stacks,
+            muzzle_pos: remote_muzzle_pos,
         });
     }
 }

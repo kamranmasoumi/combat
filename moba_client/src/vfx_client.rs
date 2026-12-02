@@ -781,9 +781,19 @@ pub struct CachedBulletVisualAsset {
 #[derive(Resource, Default)]
 pub struct BulletVfxRegistry {
     pub entries: HashMap<BulletVfxSource, CachedBulletVisualAsset>,
+    pub graviton_charged_mats: Vec<Handle<GravitonBulletMaterial>>,
 }
 
 impl BulletVfxRegistry {
+    pub fn graviton_charged_material(&self, charge_ratio: f32) -> Option<Handle<GravitonBulletMaterial>> {
+        if charge_ratio <= 0.0 || self.graviton_charged_mats.is_empty() {
+            return None;
+        }
+        let max_idx = self.graviton_charged_mats.len() - 1;
+        let idx = ((charge_ratio.clamp(0.0, 1.0) * max_idx as f32).ceil() as usize).min(max_idx);
+        Some(self.graviton_charged_mats[idx].clone())
+    }
+
     pub fn spawn_bullet_entity(
         &self,
         commands: &mut Commands,
@@ -948,6 +958,11 @@ struct HanabiEffectHandles {
     static_conduit_body_sparks: Handle<EffectAsset>,
     cauterize_stack_burst: Handle<EffectAsset>,
     cauterize_body_sparks: Handle<EffectAsset>,
+    momentum_stack_burst: Handle<EffectAsset>,
+    momentum_wind_streaks: Handle<EffectAsset>,
+    magnetic_lock_stack_burst: Handle<EffectAsset>,
+    tremor_stack_burst: Handle<EffectAsset>,
+    tremor_shadow_smoke: Handle<EffectAsset>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1070,6 +1085,13 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<ElectricShockAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<BlazeBurnMaterial>::default())
             .add_plugins(MaterialPlugin::<BlazeFireAuraMaterial>::default())
+            .add_plugins(MaterialPlugin::<MomentumIconMaterial>::default())
+            .add_plugins(MaterialPlugin::<MomentumWindMaterial>::default())
+            .add_plugins(MaterialPlugin::<MomentumOrbMaterial>::default())
+            .add_plugins(MaterialPlugin::<MagneticLockMaterial>::default())
+            .add_plugins(MaterialPlugin::<MagneticOrbMaterial>::default())
+            .add_plugins(MaterialPlugin::<TremorWeakenMaterial>::default())
+            .add_plugins(MaterialPlugin::<TremorShadowAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
@@ -1078,6 +1100,8 @@ impl Plugin for MobaVfxPlugin {
             .init_resource::<VenomSlowTrailState>()
             .init_resource::<StaticConduitSparkState>()
             .init_resource::<CauterizeSparkState>()
+            .init_resource::<MomentumWindTrailState>()
+            .init_resource::<TremorSmokeState>()
             .init_resource::<BiomeWalkersState>()
             .init_resource::<SnowAccumulationState>()
             .init_resource::<VfxMaterialPool>()
@@ -1112,6 +1136,9 @@ impl Plugin for MobaVfxPlugin {
                     update_venom_slow_vfx_system,
                     update_static_conduit_vfx_system,
                     update_cauterize_vfx_system,
+                    update_momentum_vfx_system,
+                    update_magnetic_lock_vfx_system,
+                    update_tremor_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1262,6 +1289,30 @@ fn init_bullet_vfx_registry_system(
     mut pistol_mats: ResMut<Assets<PistolBulletMaterial>>,
     mut kinetic_mats: ResMut<Assets<KineticBulletMaterial>>,
 ) {
+    registry.graviton_charged_mats.clear();
+    if let Some(grav_hero) = config.heroes.iter().find(|h| h.id == "hero_graviton_warden") {
+        let base_p = &grav_hero.bullet_vfx.primary;
+        let mg = &config.fx.magnetic_lock_vfx;
+        let steps = mg.bullet_color_steps.max(1);
+        for step in 0..=steps {
+            let f = step as f32 / steps as f32;
+            let core_r = base_p.core_color_rgb.0 + (mg.bullet_red_core_rgb.0 - base_p.core_color_rgb.0) * f;
+            let core_g = base_p.core_color_rgb.1 + (mg.bullet_red_core_rgb.1 - base_p.core_color_rgb.1) * f;
+            let core_b = base_p.core_color_rgb.2 + (mg.bullet_red_core_rgb.2 - base_p.core_color_rgb.2) * f;
+            let edge_r = base_p.edge_color_rgb.0 + (mg.bullet_red_edge_rgb.0 - base_p.edge_color_rgb.0) * f;
+            let edge_g = base_p.edge_color_rgb.1 + (mg.bullet_red_edge_rgb.1 - base_p.edge_color_rgb.1) * f;
+            let edge_b = base_p.edge_color_rgb.2 + (mg.bullet_red_edge_rgb.2 - base_p.edge_color_rgb.2) * f;
+            let mat = graviton_mats.add(GravitonBulletMaterial {
+                uniforms: BulletShaderUniforms {
+                    core_color: Vec4::new(core_r, core_g, core_b, 1.0),
+                    edge_color: Vec4::new(edge_r, edge_g, edge_b, 1.0),
+                    params: Vec4::new(0.0, base_p.bloom_intensity, f, 0.0),
+                },
+            });
+            registry.graviton_charged_mats.push(mat);
+        }
+    }
+
     for hero in &config.heroes {
         register_bullet_profile(
             &mut registry,
@@ -1963,6 +2014,263 @@ fn init_hanabi_vfx_assets_system(
         ],
     ));
 
+    let mm_cfg = &config.fx.momentum_vfx;
+    assert_eq!(
+        mm_cfg.icon_shader_path.as_str(),
+        "shaders/vfx_momentum_icon.wesl",
+        "fx.momentum_vfx.icon_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    assert_eq!(
+        mm_cfg.wind_shader_path.as_str(),
+        "shaders/vfx_momentum_wind.wesl",
+        "fx.momentum_vfx.wind_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    assert_eq!(
+        mm_cfg.orb_shader_path.as_str(),
+        "shaders/vfx_momentum_orb.wesl",
+        "fx.momentum_vfx.orb_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let momentum_stack_burst = effects.add(build_burst_effect(
+        "momentum_stack_burst",
+        mm_cfg.stack_burst_capacity,
+        mm_cfg.stack_burst_count,
+        mm_cfg.stack_burst_spawn_radius,
+        mm_cfg.stack_burst_speed_min,
+        mm_cfg.stack_burst_speed_max,
+        mm_cfg.stack_burst_lifetime_min_secs,
+        mm_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        mm_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    mm_cfg.core_color_rgb.0 * mm_cfg.bloom_intensity,
+                    mm_cfg.core_color_rgb.1 * mm_cfg.bloom_intensity,
+                    mm_cfg.core_color_rgb.2 * mm_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    mm_cfg.edge_color_rgb.0 * mm_cfg.bloom_intensity,
+                    mm_cfg.edge_color_rgb.1 * mm_cfg.bloom_intensity,
+                    mm_cfg.edge_color_rgb.2 * mm_cfg.bloom_intensity,
+                    0.80,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(mm_cfg.edge_color_rgb.0, mm_cfg.edge_color_rgb.1, mm_cfg.edge_color_rgb.2, 0.0),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(mm_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(mm_cfg.stack_burst_size_end)),
+        ],
+    ));
+    let momentum_wind_streaks = effects.add(build_burst_effect(
+        "momentum_wind_streaks",
+        mm_cfg.wind_hanabi_capacity,
+        mm_cfg.wind_hanabi_burst_count,
+        mm_cfg.wind_hanabi_spawn_radius,
+        mm_cfg.wind_hanabi_speed_min,
+        mm_cfg.wind_hanabi_speed_max,
+        mm_cfg.wind_hanabi_lifetime_min_secs,
+        mm_cfg.wind_hanabi_lifetime_max_secs,
+        Vec3::ZERO,
+        mm_cfg.wind_hanabi_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    mm_cfg.core_color_rgb.0 * mm_cfg.wind_bloom_intensity,
+                    mm_cfg.core_color_rgb.1 * mm_cfg.wind_bloom_intensity,
+                    mm_cfg.core_color_rgb.2 * mm_cfg.wind_bloom_intensity,
+                    0.90,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    mm_cfg.edge_color_rgb.0 * mm_cfg.wind_bloom_intensity * 0.75,
+                    mm_cfg.edge_color_rgb.1 * mm_cfg.wind_bloom_intensity * 0.75,
+                    mm_cfg.edge_color_rgb.2 * mm_cfg.wind_bloom_intensity * 0.75,
+                    0.55,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(mm_cfg.core_color_rgb.0, mm_cfg.core_color_rgb.1, mm_cfg.core_color_rgb.2, 0.0),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(mm_cfg.wind_hanabi_size_start)),
+            (1.0, Vec3::splat(mm_cfg.wind_hanabi_size_end)),
+        ],
+    ));
+
+    let mg_cfg = &config.fx.magnetic_lock_vfx;
+    assert_eq!(
+        mg_cfg.icon_shader_path.as_str(),
+        "shaders/vfx_magnetic_lock.wesl",
+        "fx.magnetic_lock_vfx.icon_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    assert_eq!(
+        mg_cfg.orb_shader_path.as_str(),
+        "shaders/vfx_magnetic_orb.wesl",
+        "fx.magnetic_lock_vfx.orb_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let magnetic_lock_stack_burst = effects.add(build_burst_effect(
+        "magnetic_lock_stack_burst",
+        mg_cfg.stack_burst_capacity,
+        mg_cfg.stack_burst_count,
+        mg_cfg.stack_burst_spawn_radius,
+        mg_cfg.stack_burst_speed_min,
+        mg_cfg.stack_burst_speed_max,
+        mg_cfg.stack_burst_lifetime_min_secs,
+        mg_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        mg_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    mg_cfg.icon_core_color_rgb.0 * mg_cfg.bloom_intensity,
+                    mg_cfg.icon_core_color_rgb.1 * mg_cfg.bloom_intensity,
+                    mg_cfg.icon_core_color_rgb.2 * mg_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    mg_cfg.icon_edge_color_rgb.0 * mg_cfg.bloom_intensity,
+                    mg_cfg.icon_edge_color_rgb.1 * mg_cfg.bloom_intensity,
+                    mg_cfg.icon_edge_color_rgb.2 * mg_cfg.bloom_intensity,
+                    0.80,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    mg_cfg.icon_edge_color_rgb.0,
+                    mg_cfg.icon_edge_color_rgb.1,
+                    mg_cfg.icon_edge_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(mg_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(mg_cfg.stack_burst_size_end)),
+        ],
+    ));
+
+    let tr_cfg = &config.fx.tremor_vfx;
+    assert_eq!(
+        tr_cfg.icon_shader_path.as_str(),
+        "shaders/vfx_tremor_weaken.wesl",
+        "fx.tremor_vfx.icon_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    assert_eq!(
+        tr_cfg.aura_shader_path.as_str(),
+        "shaders/vfx_tremor_shadow_aura.wesl",
+        "fx.tremor_vfx.aura_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let tremor_stack_burst = effects.add(build_burst_effect(
+        "tremor_stack_burst",
+        tr_cfg.stack_burst_capacity,
+        tr_cfg.stack_burst_count,
+        tr_cfg.stack_burst_spawn_radius,
+        tr_cfg.stack_burst_speed_min,
+        tr_cfg.stack_burst_speed_max,
+        tr_cfg.stack_burst_lifetime_min_secs,
+        tr_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        tr_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    tr_cfg.icon_core_color_rgb.0 * tr_cfg.bloom_intensity,
+                    tr_cfg.icon_core_color_rgb.1 * tr_cfg.bloom_intensity,
+                    tr_cfg.icon_core_color_rgb.2 * tr_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    tr_cfg.aura_magic_rim_rgb.0 * tr_cfg.aura_rim_bloom,
+                    tr_cfg.aura_magic_rim_rgb.1 * tr_cfg.aura_rim_bloom,
+                    tr_cfg.aura_magic_rim_rgb.2 * tr_cfg.aura_rim_bloom,
+                    0.80,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    tr_cfg.aura_shadow_color_rgb.0,
+                    tr_cfg.aura_shadow_color_rgb.1,
+                    tr_cfg.aura_shadow_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(tr_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(tr_cfg.stack_burst_size_end)),
+        ],
+    ));
+    let tremor_shadow_smoke = effects.add(build_burst_effect(
+        "tremor_shadow_smoke",
+        tr_cfg.body_smoke_capacity,
+        tr_cfg.body_smoke_burst_count,
+        tr_cfg.body_smoke_spawn_radius,
+        tr_cfg.body_smoke_speed_min,
+        tr_cfg.body_smoke_speed_max,
+        tr_cfg.body_smoke_lifetime_min_secs,
+        tr_cfg.body_smoke_lifetime_max_secs,
+        Vec3::new(0.0, tr_cfg.body_smoke_rise_accel, 0.0),
+        tr_cfg.body_smoke_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    tr_cfg.body_smoke_color_start_rgba.0,
+                    tr_cfg.body_smoke_color_start_rgba.1,
+                    tr_cfg.body_smoke_color_start_rgba.2,
+                    tr_cfg.body_smoke_color_start_rgba.3,
+                ),
+            ),
+            (
+                0.50,
+                Vec4::new(
+                    tr_cfg.body_smoke_color_mid_rgba.0,
+                    tr_cfg.body_smoke_color_mid_rgba.1,
+                    tr_cfg.body_smoke_color_mid_rgba.2,
+                    tr_cfg.body_smoke_color_mid_rgba.3,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    tr_cfg.body_smoke_color_end_rgba.0,
+                    tr_cfg.body_smoke_color_end_rgba.1,
+                    tr_cfg.body_smoke_color_end_rgba.2,
+                    tr_cfg.body_smoke_color_end_rgba.3,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(tr_cfg.body_smoke_size_start)),
+            (0.45, Vec3::splat(tr_cfg.body_smoke_size_mid)),
+            (1.0, Vec3::splat(tr_cfg.body_smoke_size_end)),
+        ],
+    ));
+
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
     let muzzle_smoke = effects.add(build_burst_effect(
         "muzzle_smoke",
@@ -2362,6 +2670,11 @@ fn init_hanabi_vfx_assets_system(
         static_conduit_body_sparks,
         cauterize_stack_burst,
         cauterize_body_sparks,
+        momentum_stack_burst,
+        momentum_wind_streaks,
+        magnetic_lock_stack_burst,
+        tremor_stack_burst,
+        tremor_shadow_smoke,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -3424,51 +3737,92 @@ struct VfxLifetimeQueries<'w, 's> {
     decal_q: Query<'w, 's, (Entity, &'static mut BloodGroundDecal)>,
 }
 
+#[derive(SystemParam)]
+struct HeroPistolVfxCleanupStates<'w> {
+    tracker_smoke: ResMut<'w, TargetTrackerSmokeTrailState>,
+    venom_trail: ResMut<'w, VenomSlowTrailState>,
+    static_sparks: ResMut<'w, StaticConduitSparkState>,
+    cauterize_sparks: ResMut<'w, CauterizeSparkState>,
+    momentum_wind: ResMut<'w, MomentumWindTrailState>,
+    tremor_smoke: ResMut<'w, TremorSmokeState>,
+}
+
+#[derive(SystemParam)]
+struct HeroPistolVfxCleanupQueries<'w, 's> {
+    tracker_q: Query<'w, 's, Entity, With<TargetTrackerVfxEntity>>,
+    vision_q: Query<'w, 's, Entity, With<VisionStealVfxEntity>>,
+    stamina_decal_q: Query<'w, 's, Entity, With<StaminaDrainGroundDecal>>,
+    blast_mark_q: Query<'w, 's, Entity, With<BlastMarkVfxEntity>>,
+    venom_vfx_q: Query<'w, 's, Entity, Or<(With<VenomSlowVfxEntity>, With<VenomSlowGroundDecal>)>>,
+    static_vfx_q: Query<'w, 's, Entity, Or<(With<StaticConduitIconEntity>, With<ElectricShockAuraEntity>)>>,
+    cauterize_vfx_q: Query<'w, 's, Entity, Or<(With<BlazeBurnIconEntity>, With<BlazeFireAuraEntity>)>>,
+    momentum_vfx_q: Query<
+        'w,
+        's,
+        Entity,
+        Or<(
+            With<MomentumIconEntity>,
+            With<MomentumMuzzleOrbEntity>,
+            With<MomentumWindWakeEntity>,
+        )>,
+    >,
+    magnetic_vfx_q: Query<
+        'w,
+        's,
+        Entity,
+        Or<(With<MagneticLockIconEntity>, With<MagneticMuzzleOrbEntity>)>,
+    >,
+    tremor_vfx_q: Query<
+        'w,
+        's,
+        Entity,
+        Or<(With<TremorWeakenIconEntity>, With<TremorShadowAuraEntity>)>,
+    >,
+}
+
 fn cleanup_ingame_vfx_on_exit_system(
     mut commands: Commands,
     mut queue: ResMut<VfxEventQueue>,
-    mut tracker_smoke: ResMut<TargetTrackerSmokeTrailState>,
-    mut venom_trail: ResMut<VenomSlowTrailState>,
-    mut static_sparks: ResMut<StaticConduitSparkState>,
-    mut cauterize_sparks: ResMut<CauterizeSparkState>,
-    tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
-    vision_q: Query<Entity, With<VisionStealVfxEntity>>,
-    stamina_decal_q: Query<Entity, With<StaminaDrainGroundDecal>>,
-    blast_mark_q: Query<Entity, With<BlastMarkVfxEntity>>,
-    venom_icon_q: Query<Entity, With<VenomSlowVfxEntity>>,
-    venom_decal_q: Query<Entity, With<VenomSlowGroundDecal>>,
-    static_vfx_q: Query<Entity, Or<(With<StaticConduitIconEntity>, With<ElectricShockAuraEntity>)>>,
-    cauterize_vfx_q: Query<Entity, Or<(With<BlazeBurnIconEntity>, With<BlazeFireAuraEntity>)>>,
+    mut states: HeroPistolVfxCleanupStates,
+    hero_vfx: HeroPistolVfxCleanupQueries,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
-    tracker_smoke.last_emit_pos.clear();
-    venom_trail.last_trail_pos.clear();
-    venom_trail.drip_timers.clear();
-    static_sparks.spark_timers.clear();
-    cauterize_sparks.spark_timers.clear();
-    for ent in &tracker_q {
+    states.tracker_smoke.last_emit_pos.clear();
+    states.venom_trail.last_trail_pos.clear();
+    states.venom_trail.drip_timers.clear();
+    states.static_sparks.spark_timers.clear();
+    states.cauterize_sparks.spark_timers.clear();
+    states.momentum_wind.last_wind_pos.clear();
+    states.tremor_smoke.smoke_timers.clear();
+    for ent in &hero_vfx.tracker_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &vision_q {
+    for ent in &hero_vfx.vision_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &stamina_decal_q {
+    for ent in &hero_vfx.stamina_decal_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &blast_mark_q {
+    for ent in &hero_vfx.blast_mark_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &venom_icon_q {
+    for ent in &hero_vfx.venom_vfx_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &venom_decal_q {
+    for ent in &hero_vfx.static_vfx_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &static_vfx_q {
+    for ent in &hero_vfx.cauterize_vfx_q {
         safe_despawn(&mut commands, ent);
     }
-    for ent in &cauterize_vfx_q {
+    for ent in &hero_vfx.momentum_vfx_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &hero_vfx.magnetic_vfx_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &hero_vfx.tremor_vfx_q {
         safe_despawn(&mut commands, ent);
     }
     let mut to_despawn = std::collections::HashSet::new();
@@ -4487,6 +4841,11 @@ pub struct HeroTacticalAuraSnapshot {
     pub pistol_slow_stacks: u32,
     pub static_conduit_stacks: u32,
     pub cauterize_stacks: u32,
+    pub momentum_buff_stacks: u32,
+    pub magnetic_lock_stacks: u32,
+    pub magnetic_owned_max_stacks: u32,
+    pub tremor_stacks: u32,
+    pub muzzle_pos: Vec3,
 }
 
 #[derive(Resource, Default)]
@@ -6502,6 +6861,1139 @@ fn update_cauterize_vfx_system(
         sync.heroes
             .iter()
             .any(|h| h.slot_index == *slot && !h.is_dead && h.cauterize_stacks > 0)
+    });
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای هیروی hero_razor_disc (Momentum Buff)
+// (آیکون سرعت و عدد استک با لرزش + شکافته شدن باد پشت سر هنگام حرکت + گوی انرژی در حال رشد روی نوک لوله تفنگ)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct MomentumIconUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct MomentumIconMaterial {
+    #[uniform(0)]
+    pub uniforms: MomentumIconUniforms,
+}
+
+impl Material for MomentumIconMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_momentum_icon.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct MomentumWindUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct MomentumWindMaterial {
+    #[uniform(0)]
+    pub uniforms: MomentumWindUniforms,
+}
+
+impl Material for MomentumWindMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_momentum_wind.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct MomentumOrbUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct MomentumOrbMaterial {
+    #[uniform(0)]
+    pub uniforms: MomentumOrbUniforms,
+}
+
+impl Material for MomentumOrbMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_momentum_orb.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct MomentumIconEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[derive(Component)]
+struct MomentumMuzzleOrbEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    flash_remaining: f32,
+}
+
+#[derive(Component)]
+struct MomentumWindWakeEntity {
+    timer: Timer,
+    mat_handle: Handle<MomentumWindMaterial>,
+    start_scale: Vec3,
+}
+
+#[derive(Resource, Default)]
+struct MomentumWindTrailState {
+    last_wind_pos: std::collections::HashMap<usize, Vec3>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_momentum_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut wind_state: ResMut<MomentumWindTrailState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut icon_mats: ResMut<Assets<MomentumIconMaterial>>,
+    mut wind_mats: ResMut<Assets<MomentumWindMaterial>>,
+    mut orb_mats: ResMut<Assets<MomentumOrbMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut icon_q: Query<
+        (
+            Entity,
+            &mut MomentumIconEntity,
+            &mut Transform,
+            &MeshMaterial3d<MomentumIconMaterial>,
+        ),
+        (Without<MomentumMuzzleOrbEntity>, Without<MomentumWindWakeEntity>),
+    >,
+    mut orb_q: Query<
+        (
+            Entity,
+            &mut MomentumMuzzleOrbEntity,
+            &mut Transform,
+            &MeshMaterial3d<MomentumOrbMaterial>,
+        ),
+        (Without<MomentumIconEntity>, Without<MomentumWindWakeEntity>),
+    >,
+    mut wake_q: Query<
+        (Entity, &mut MomentumWindWakeEntity, &mut Transform),
+        (Without<MomentumIconEntity>, Without<MomentumMuzzleOrbEntity>),
+    >,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt_dur = time.delta();
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.momentum_vfx;
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
+
+    // ۱. به‌روزرسانی عمر امواج شکافتن باد پشت سر هیرو
+    for (ent, mut wake, mut tf) in &mut wake_q {
+        wake.timer.tick(dt_dur);
+        if wake.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+        } else {
+            let frac = wake.timer.fraction();
+            tf.scale = wake.start_scale * Vec3::new(1.0 + frac * 0.35, 1.0, 1.0 + frac * 0.25);
+            if let Some(mut mat) = wind_mats.get_mut(&wake.mat_handle) {
+                mat.uniforms.params.x = frac;
+            }
+        }
+    }
+
+    // ۲. به‌روزرسانی آیکون سرعت و عدد استک بالای نوار سلامتی هیرو
+    let mut existing_icons: Vec<usize> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut icon_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.momentum_buff_stacks)
+            .unwrap_or(0);
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_icons.push(vfx.slot_index);
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            commands.spawn((
+                ParticleEffect::new(hanabi.momentum_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
+        }
+        let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y =
+            (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = icon_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.x = active_stacks as f32;
+            mat.uniforms.state_params.y = shake_frac;
+        }
+    }
+
+    // ۳. به‌روزرسانی گوی انرژی در حال رشد روی نوک لوله تفنگ (متناسب با تعداد استک)
+    let mut existing_orbs: Vec<usize> = Vec::new();
+    for (ent, mut orb, mut tf, mat_h) in &mut orb_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == orb.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.momentum_buff_stacks)
+            .unwrap_or(0);
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_orbs.push(orb.slot_index);
+
+        if active_stacks > orb.last_stacks {
+            orb.flash_remaining = cfg.shake_duration_secs;
+        }
+        orb.last_stacks = active_stacks;
+        orb.flash_remaining = (orb.flash_remaining - dt).max(0.0);
+        let flash_frac = (orb.flash_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        let stack_f = (active_stacks as f32 / 5.0).clamp(0.20, 1.0);
+        let radius =
+            (cfg.orb_base_radius + (active_stacks.saturating_sub(1) as f32) * cfg.orb_radius_per_stack)
+                * h.hero_scale
+                * (1.0 + flash_frac * 0.28);
+
+        tf.translation = h.muzzle_pos;
+        tf.rotation = Quat::from_rotation_y(t * cfg.orb_spin_speed)
+            * Quat::from_rotation_x(t * cfg.orb_spin_speed * 0.65);
+        tf.scale = Vec3::splat(radius);
+
+        if let Some(mut mat) = orb_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = stack_f;
+            mat.uniforms.params.w = flash_frac;
+        }
+    }
+
+    // ۴. ساخت آیکون + گوی سر لوله + افکت شکافتن باد پشت سر هنگام حرکت
+    for h in &sync.heroes {
+        if h.is_dead || h.momentum_buff_stacks == 0 {
+            wind_state.last_wind_pos.remove(&h.slot_index);
+            continue;
+        }
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if !existing_icons.contains(&h.slot_index) {
+            let mut tf = Transform::from_translation(base_pos);
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
+            }
+            let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+            let mat = icon_mats.add(MomentumIconMaterial {
+                uniforms: MomentumIconUniforms {
+                    core_color: Vec4::new(
+                        cfg.core_color_rgb.0,
+                        cfg.core_color_rgb.1,
+                        cfg.core_color_rgb.2,
+                        cfg.bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.edge_color_rgb.0,
+                        cfg.edge_color_rgb.1,
+                        cfg.edge_color_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.pulse_speed, cfg.min_alpha, cfg.max_alpha),
+                    state_params: Vec4::new(h.momentum_buff_stacks as f32, 1.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                MomentumIconEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.momentum_buff_stacks,
+                    shake_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(quad_mesh),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+            commands.spawn((
+                ParticleEffect::new(hanabi.momentum_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+
+        if !existing_orbs.contains(&h.slot_index) {
+            let sphere_mesh = meshes.add(Sphere::new(1.0).mesh().uv(20, 14));
+            let stack_f = (h.momentum_buff_stacks as f32 / 5.0).clamp(0.20, 1.0);
+            let radius = (cfg.orb_base_radius
+                + (h.momentum_buff_stacks.saturating_sub(1) as f32) * cfg.orb_radius_per_stack)
+                * h.hero_scale;
+            let mat = orb_mats.add(MomentumOrbMaterial {
+                uniforms: MomentumOrbUniforms {
+                    core_color: Vec4::new(
+                        cfg.core_color_rgb.0,
+                        cfg.core_color_rgb.1,
+                        cfg.core_color_rgb.2,
+                        cfg.orb_bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.edge_color_rgb.0,
+                        cfg.edge_color_rgb.1,
+                        cfg.edge_color_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.orb_spin_speed, stack_f, 1.0),
+                },
+            });
+            commands.spawn((
+                MomentumMuzzleOrbEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.momentum_buff_stacks,
+                    flash_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(sphere_mesh),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.muzzle_pos).with_scale(Vec3::splat(radius)),
+                NotShadowCaster,
+            ));
+        }
+
+        // افکت شکافته شدن باد پشت سر هیرو هنگام حرکت
+        match wind_state.last_wind_pos.get(&h.slot_index).copied() {
+            None => {
+                wind_state.last_wind_pos.insert(h.slot_index, h.pos);
+            }
+            Some(prev_pos) => {
+                let delta_xz = Vec2::new(h.pos.x - prev_pos.x, h.pos.z - prev_pos.z);
+                if delta_xz.length() >= cfg.wind_spawn_distance {
+                    let move_dir = Vec3::new(delta_xz.x, 0.0, delta_xz.y).normalize_or_zero();
+                    let yaw = (-move_dir.x).atan2(-move_dir.z);
+                    let stack_f = (h.momentum_buff_stacks as f32 / 5.0).clamp(0.25, 1.0);
+                    let wake_pos = h.pos
+                        - move_dir * (cfg.wind_back_offset * h.hero_scale)
+                        + Vec3::Y * (cfg.wind_y_offset * h.hero_scale);
+                    let start_scale = Vec3::new(
+                        cfg.wind_quad_width * h.hero_scale,
+                        1.0,
+                        cfg.wind_quad_length * h.hero_scale,
+                    );
+                    let mat_h = wind_mats.add(MomentumWindMaterial {
+                        uniforms: MomentumWindUniforms {
+                            core_color: Vec4::new(
+                                cfg.core_color_rgb.0,
+                                cfg.core_color_rgb.1,
+                                cfg.core_color_rgb.2,
+                                cfg.wind_bloom_intensity,
+                            ),
+                            edge_color: Vec4::new(
+                                cfg.edge_color_rgb.0,
+                                cfg.edge_color_rgb.1,
+                                cfg.edge_color_rgb.2,
+                                1.0,
+                            ),
+                            params: Vec4::new(0.0, stack_f, 0.0, 0.0),
+                        },
+                    });
+                    commands.spawn((
+                        Mesh3d(hanabi.blood_decal_mesh.clone()),
+                        MeshMaterial3d(mat_h.clone()),
+                        Transform::from_translation(wake_pos)
+                            .with_rotation(Quat::from_rotation_y(yaw))
+                            .with_scale(start_scale),
+                        NotShadowCaster,
+                        MomentumWindWakeEntity {
+                            timer: Timer::from_seconds(cfg.wind_lifetime_secs, TimerMode::Once),
+                            mat_handle: mat_h,
+                            start_scale,
+                        },
+                    ));
+
+                    // ذرات باد Hanabi همراه با موج شکافتن هوا
+                    commands.spawn((
+                        ParticleEffect::new(hanabi.momentum_wind_streaks.clone()),
+                        Transform::from_translation(wake_pos),
+                        OneShotVfxDespawn {
+                            timer: Timer::from_seconds(
+                                cfg.wind_hanabi_lifetime_max_secs + cfg.wind_hanabi_despawn_margin_secs,
+                                TimerMode::Once,
+                            ),
+                        },
+                    ));
+
+                    wind_state.last_wind_pos.insert(h.slot_index, h.pos);
+                }
+            }
+        }
+    }
+
+    wind_state.last_wind_pos.retain(|slot, _| {
+        sync.heroes
+            .iter()
+            .any(|h| h.slot_index == *slot && !h.is_dead && h.momentum_buff_stacks > 0)
+    });
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای هیروی hero_graviton_warden (Magnetic Lock)
+// (آیکون آهنربا + عدد استک با لرزش روی هدف + گوی انرژی در حال رشد و قرمزشدن روی نوک تفنگ + آپدیت زمان شیدر تیرهای شارژشده)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct MagneticLockUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct MagneticLockMaterial {
+    #[uniform(0)]
+    pub uniforms: MagneticLockUniforms,
+}
+
+impl Material for MagneticLockMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_magnetic_lock.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct MagneticOrbUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub red_core_color: Vec4,
+    pub red_edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct MagneticOrbMaterial {
+    #[uniform(0)]
+    pub uniforms: MagneticOrbUniforms,
+}
+
+impl Material for MagneticOrbMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_magnetic_orb.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct MagneticLockIconEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[derive(Component)]
+struct MagneticMuzzleOrbEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    flash_remaining: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_magnetic_lock_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut icon_mats: ResMut<Assets<MagneticLockMaterial>>,
+    mut orb_mats: ResMut<Assets<MagneticOrbMaterial>>,
+    mut graviton_bullet_mats: ResMut<Assets<GravitonBulletMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut icon_q: Query<
+        (
+            Entity,
+            &mut MagneticLockIconEntity,
+            &mut Transform,
+            &MeshMaterial3d<MagneticLockMaterial>,
+        ),
+        Without<MagneticMuzzleOrbEntity>,
+    >,
+    mut orb_q: Query<
+        (
+            Entity,
+            &mut MagneticMuzzleOrbEntity,
+            &mut Transform,
+            &MeshMaterial3d<MagneticOrbMaterial>,
+        ),
+        Without<MagneticLockIconEntity>,
+    >,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.magnetic_lock_vfx;
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
+    let max_steps_f = cfg.bullet_color_steps.max(1) as f32;
+
+    // به‌روزرسانی زمان تمام متریال‌های تیر Graviton (از جمله سطوح شارژشده قرمز)
+    for (_, mat) in graviton_bullet_mats.iter_mut() {
+        mat.uniforms.params.x = t;
+    }
+
+    // ۱. به‌روزرسانی آیکون آهنربا + عدد استک بالای سر هدف
+    let mut existing_icons: Vec<usize> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut icon_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.magnetic_lock_stacks)
+            .unwrap_or(0);
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_icons.push(vfx.slot_index);
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.momentum_buff_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            commands.spawn((
+                ParticleEffect::new(hanabi.magnetic_lock_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
+        }
+        let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y =
+            (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = icon_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.x = active_stacks as f32;
+            mat.uniforms.state_params.y = shake_frac;
+        }
+    }
+
+    // ۲. به‌روزرسانی گوی انرژی سر لوله تفنگ hero_graviton_warden (بزرگ‌تر و قرمزتر با افزایش استک)
+    let mut existing_orbs: Vec<usize> = Vec::new();
+    for (ent, mut orb, mut tf, mat_h) in &mut orb_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == orb.slot_index);
+        let owned_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.magnetic_owned_max_stacks)
+            .unwrap_or(0);
+        if owned_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_orbs.push(orb.slot_index);
+
+        if owned_stacks > orb.last_stacks {
+            orb.flash_remaining = cfg.shake_duration_secs;
+        }
+        orb.last_stacks = owned_stacks;
+        orb.flash_remaining = (orb.flash_remaining - dt).max(0.0);
+        let flash_frac = (orb.flash_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        let charge_ratio = (owned_stacks as f32 / max_steps_f).clamp(0.0, 1.0);
+        let radius = (cfg.orb_base_radius
+            + (owned_stacks.saturating_sub(1) as f32) * cfg.orb_radius_per_stack)
+            * h.hero_scale
+            * (1.0 + flash_frac * 0.28);
+
+        tf.translation = h.muzzle_pos;
+        tf.rotation = Quat::from_rotation_y(t * cfg.orb_spin_speed)
+            * Quat::from_rotation_x(t * cfg.orb_spin_speed * 0.7);
+        tf.scale = Vec3::splat(radius);
+
+        if let Some(mut mat) = orb_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = charge_ratio;
+            mat.uniforms.params.w = flash_frac;
+        }
+    }
+
+    // ۳. ساخت آیکون آهنربا برای اهداف و گوی انرژی سر لوله برای خود hero_graviton_warden
+    for h in &sync.heroes {
+        if h.is_dead {
+            continue;
+        }
+
+        if h.magnetic_lock_stacks > 0 && !existing_icons.contains(&h.slot_index) {
+            let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 })
+                + (if h.momentum_buff_stacks > 0 { 1.0 } else { 0.0 });
+            let base_pos = h.pos
+                + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+            let mut tf = Transform::from_translation(base_pos);
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
+            }
+            let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+            let mat = icon_mats.add(MagneticLockMaterial {
+                uniforms: MagneticLockUniforms {
+                    core_color: Vec4::new(
+                        cfg.icon_core_color_rgb.0,
+                        cfg.icon_core_color_rgb.1,
+                        cfg.icon_core_color_rgb.2,
+                        cfg.bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.icon_edge_color_rgb.0,
+                        cfg.icon_edge_color_rgb.1,
+                        cfg.icon_edge_color_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.pulse_speed, cfg.min_alpha, cfg.max_alpha),
+                    state_params: Vec4::new(h.magnetic_lock_stacks as f32, 1.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                MagneticLockIconEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.magnetic_lock_stacks,
+                    shake_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(quad_mesh),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+            commands.spawn((
+                ParticleEffect::new(hanabi.magnetic_lock_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+
+        if h.magnetic_owned_max_stacks > 0 && !existing_orbs.contains(&h.slot_index) {
+            let sphere_mesh = meshes.add(Sphere::new(1.0).mesh().uv(20, 14));
+            let charge_ratio = (h.magnetic_owned_max_stacks as f32 / max_steps_f).clamp(0.0, 1.0);
+            let radius = (cfg.orb_base_radius
+                + (h.magnetic_owned_max_stacks.saturating_sub(1) as f32) * cfg.orb_radius_per_stack)
+                * h.hero_scale;
+            let mat = orb_mats.add(MagneticOrbMaterial {
+                uniforms: MagneticOrbUniforms {
+                    core_color: Vec4::new(
+                        cfg.orb_base_core_rgb.0,
+                        cfg.orb_base_core_rgb.1,
+                        cfg.orb_base_core_rgb.2,
+                        cfg.orb_bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.orb_base_edge_rgb.0,
+                        cfg.orb_base_edge_rgb.1,
+                        cfg.orb_base_edge_rgb.2,
+                        1.0,
+                    ),
+                    red_core_color: Vec4::new(
+                        cfg.bullet_red_core_rgb.0,
+                        cfg.bullet_red_core_rgb.1,
+                        cfg.bullet_red_core_rgb.2,
+                        1.0,
+                    ),
+                    red_edge_color: Vec4::new(
+                        cfg.bullet_red_edge_rgb.0,
+                        cfg.bullet_red_edge_rgb.1,
+                        cfg.bullet_red_edge_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.orb_spin_speed, charge_ratio, 1.0),
+                },
+            });
+            commands.spawn((
+                MagneticMuzzleOrbEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.magnetic_owned_max_stacks,
+                    flash_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(sphere_mesh),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.muzzle_pos).with_scale(Vec3::splat(radius)),
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای هیروی hero_basalt_colossus (Tremor - کاهش دمیج هدف)
+// (آیکون شمشیر شکسته + عدد استک با لرزش بالای نوار سلامتی + هاله سیاه جادویی و دود سیاه دور هدف)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct TremorWeakenUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TremorWeakenMaterial {
+    #[uniform(0)]
+    pub uniforms: TremorWeakenUniforms,
+}
+
+impl Material for TremorWeakenMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_tremor_weaken.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct TremorShadowAuraUniforms {
+    pub shadow_color: Vec4,
+    pub magic_rim_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TremorShadowAuraMaterial {
+    #[uniform(0)]
+    pub uniforms: TremorShadowAuraUniforms,
+}
+
+impl Material for TremorShadowAuraMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_tremor_shadow_aura.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct TremorWeakenIconEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[derive(Component)]
+struct TremorShadowAuraEntity {
+    slot_index: usize,
+}
+
+#[derive(Resource, Default)]
+struct TremorSmokeState {
+    smoke_timers: std::collections::HashMap<usize, f32>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_tremor_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut smoke_state: ResMut<TremorSmokeState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut icon_mats: ResMut<Assets<TremorWeakenMaterial>>,
+    mut aura_mats: ResMut<Assets<TremorShadowAuraMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut icon_q: Query<
+        (
+            Entity,
+            &mut TremorWeakenIconEntity,
+            &mut Transform,
+            &MeshMaterial3d<TremorWeakenMaterial>,
+        ),
+        Without<TremorShadowAuraEntity>,
+    >,
+    mut aura_q: Query<
+        (
+            Entity,
+            &TremorShadowAuraEntity,
+            &mut Transform,
+            &MeshMaterial3d<TremorShadowAuraMaterial>,
+        ),
+        Without<TremorWeakenIconEntity>,
+    >,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.tremor_vfx;
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
+
+    // ۱. به‌روزرسانی آیکون شمشیر شکسته + عدد استک بالای سر هدف
+    let mut existing_icons: Vec<usize> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut icon_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.tremor_stacks)
+            .unwrap_or(0);
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_icons.push(vfx.slot_index);
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.momentum_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.magnetic_lock_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            commands.spawn((
+                ParticleEffect::new(hanabi.tremor_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
+        }
+        let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y =
+            (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = icon_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.x = active_stacks as f32;
+            mat.uniforms.state_params.y = shake_frac;
+        }
+    }
+
+    // ۲. به‌روزرسانی هاله سیاه جادویی دور بدن هدف
+    let mut existing_auras: Vec<usize> = Vec::new();
+    for (ent, aura, mut tf, mat_h) in &mut aura_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == aura.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.tremor_stacks)
+            .unwrap_or(0);
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let h = hero_opt.unwrap();
+        existing_auras.push(aura.slot_index);
+        tf.translation = h.pos + Vec3::Y * (cfg.aura_y_offset * h.hero_scale);
+        tf.scale = Vec3::splat(h.hero_scale);
+        if let Some(mut mat) = aura_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = (active_stacks as f32 / 5.0).clamp(0.25, 1.0);
+        }
+    }
+
+    // ۳. ساخت آیکون + هاله سیاه جادویی + دود سیاه جادویی Hanabi دور بدن هدف
+    for h in &sync.heroes {
+        if h.is_dead || h.tremor_stacks == 0 {
+            smoke_state.smoke_timers.remove(&h.slot_index);
+            continue;
+        }
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.pistol_slow_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.static_conduit_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.cauterize_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.momentum_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.magnetic_lock_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if !existing_icons.contains(&h.slot_index) {
+            let mut tf = Transform::from_translation(base_pos);
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
+            }
+            let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+            let mat = icon_mats.add(TremorWeakenMaterial {
+                uniforms: TremorWeakenUniforms {
+                    core_color: Vec4::new(
+                        cfg.icon_core_color_rgb.0,
+                        cfg.icon_core_color_rgb.1,
+                        cfg.icon_core_color_rgb.2,
+                        cfg.bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.icon_edge_color_rgb.0,
+                        cfg.icon_edge_color_rgb.1,
+                        cfg.icon_edge_color_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.pulse_speed, cfg.min_alpha, cfg.max_alpha),
+                    state_params: Vec4::new(h.tremor_stacks as f32, 1.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                TremorWeakenIconEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.tremor_stacks,
+                    shake_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(quad_mesh),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+            commands.spawn((
+                ParticleEffect::new(hanabi.tremor_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+
+        if !existing_auras.contains(&h.slot_index) {
+            let cyl_mesh = meshes.add(Cylinder::new(cfg.aura_radius, cfg.aura_height));
+            let mat = aura_mats.add(TremorShadowAuraMaterial {
+                uniforms: TremorShadowAuraUniforms {
+                    shadow_color: Vec4::new(
+                        cfg.aura_shadow_color_rgb.0,
+                        cfg.aura_shadow_color_rgb.1,
+                        cfg.aura_shadow_color_rgb.2,
+                        cfg.aura_max_opacity,
+                    ),
+                    magic_rim_color: Vec4::new(
+                        cfg.aura_magic_rim_rgb.0,
+                        cfg.aura_magic_rim_rgb.1,
+                        cfg.aura_magic_rim_rgb.2,
+                        cfg.aura_rim_bloom,
+                    ),
+                    params: Vec4::new(
+                        t,
+                        cfg.aura_swirl_speed,
+                        (h.tremor_stacks as f32 / 5.0).clamp(0.25, 1.0),
+                        0.0,
+                    ),
+                },
+            });
+            commands.spawn((
+                TremorShadowAuraEntity {
+                    slot_index: h.slot_index,
+                },
+                Mesh3d(cyl_mesh),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * (cfg.aura_y_offset * h.hero_scale))
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+
+        // پخش مداوم دود سیاه جادویی Hanabi دور بدن هدف
+        let timer_entry = smoke_state.smoke_timers.entry(h.slot_index).or_insert(0.0);
+        *timer_entry += dt;
+        if *timer_entry >= cfg.body_smoke_interval_secs {
+            *timer_entry = 0.0;
+            commands.spawn((
+                ParticleEffect::new(hanabi.tremor_shadow_smoke.clone()),
+                Transform::from_translation(
+                    h.pos + Vec3::Y * (cfg.body_smoke_y_offset * h.hero_scale),
+                ),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.body_smoke_lifetime_max_secs + cfg.body_smoke_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+    }
+
+    smoke_state.smoke_timers.retain(|slot, _| {
+        sync.heroes
+            .iter()
+            .any(|h| h.slot_index == *slot && !h.is_dead && h.tremor_stacks > 0)
     });
 }
 

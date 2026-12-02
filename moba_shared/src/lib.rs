@@ -874,6 +874,44 @@ impl GameConfig {
         assert!(cz.body_spark_interval_secs.is_finite() && cz.body_spark_interval_secs > 0.0 && cz.body_spark_y_offset.is_finite() && cz.body_spark_y_offset >= 0.0 && cz.body_spark_capacity > 0 && cz.body_spark_burst_count.is_finite() && cz.body_spark_burst_count > 0.0 && cz.body_spark_spawn_radius.is_finite() && cz.body_spark_spawn_radius > 0.0, "cauterize_vfx.body_spark نامعتبر است");
         assert!(cz.body_spark_speed_min.is_finite() && cz.body_spark_speed_max.is_finite() && cz.body_spark_speed_min >= 0.0 && cz.body_spark_speed_max >= cz.body_spark_speed_min && cz.body_spark_rise_accel.is_finite() && cz.body_spark_lifetime_min_secs.is_finite() && cz.body_spark_lifetime_max_secs.is_finite() && cz.body_spark_lifetime_min_secs > 0.0 && cz.body_spark_lifetime_max_secs >= cz.body_spark_lifetime_min_secs, "cauterize_vfx.body_spark_motion نامعتبر است");
         assert!(cz.body_spark_drag.is_finite() && cz.body_spark_drag >= 0.0 && cz.body_spark_despawn_margin_secs.is_finite() && cz.body_spark_despawn_margin_secs >= 0.0 && cz.body_spark_size_start.is_finite() && cz.body_spark_size_start > 0.0 && cz.body_spark_size_end.is_finite() && cz.body_spark_size_end > 0.0, "cauterize_vfx.body_spark_size نامعتبر است");
+        let mm = &self.fx.momentum_vfx;
+        assert!(!mm.icon_shader_path.trim().is_empty(), "momentum_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!mm.wind_shader_path.trim().is_empty(), "momentum_vfx.wind_shader_path نمی‌تواند خالی باشد");
+        assert!(!mm.orb_shader_path.trim().is_empty(), "momentum_vfx.orb_shader_path نمی‌تواند خالی باشد");
+        assert!(mm.bloom_intensity.is_finite() && mm.bloom_intensity > 0.0, "momentum_vfx.bloom_intensity باید مثبت باشد");
+        assert!(mm.pulse_speed.is_finite() && mm.pulse_speed > 0.0, "momentum_vfx.pulse_speed باید مثبت باشد");
+        assert!(mm.min_alpha.is_finite() && mm.max_alpha.is_finite() && mm.min_alpha >= 0.0 && mm.max_alpha <= 1.0 && mm.max_alpha >= mm.min_alpha, "momentum_vfx.alpha نامعتبر است");
+        assert!(mm.quad_width.is_finite() && mm.quad_width > 0.0 && mm.quad_height.is_finite() && mm.quad_height > 0.0, "momentum_vfx.quad_size باید مثبت باشد");
+        assert!(mm.base_height.is_finite() && mm.base_height > 0.0 && mm.overlap_y_offset.is_finite() && mm.overlap_y_offset > 0.0, "momentum_vfx.height نامعتبر است");
+        assert!(mm.shake_duration_secs.is_finite() && mm.shake_duration_secs > 0.0 && mm.shake_amplitude.is_finite() && mm.shake_amplitude >= 0.0 && mm.shake_frequency.is_finite() && mm.shake_frequency > 0.0 && mm.shake_scale_punch.is_finite() && mm.shake_scale_punch >= 0.0, "momentum_vfx.shake نامعتبر است");
+        assert!(mm.stack_burst_capacity > 0 && mm.stack_burst_count.is_finite() && mm.stack_burst_count > 0.0 && mm.stack_burst_spawn_radius.is_finite() && mm.stack_burst_spawn_radius > 0.0, "momentum_vfx.stack_burst نامعتبر است");
+        assert!(mm.stack_burst_speed_min.is_finite() && mm.stack_burst_speed_max.is_finite() && mm.stack_burst_speed_min >= 0.0 && mm.stack_burst_speed_max >= mm.stack_burst_speed_min && mm.stack_burst_lifetime_min_secs.is_finite() && mm.stack_burst_lifetime_max_secs.is_finite() && mm.stack_burst_lifetime_min_secs > 0.0 && mm.stack_burst_lifetime_max_secs >= mm.stack_burst_lifetime_min_secs, "momentum_vfx.stack_burst_motion نامعتبر است");
+        assert!(mm.stack_burst_drag.is_finite() && mm.stack_burst_drag >= 0.0 && mm.stack_burst_despawn_margin_secs.is_finite() && mm.stack_burst_despawn_margin_secs >= 0.0 && mm.stack_burst_size_start.is_finite() && mm.stack_burst_size_start > 0.0 && mm.stack_burst_size_end.is_finite() && mm.stack_burst_size_end > 0.0, "momentum_vfx.stack_burst_size نامعتبر است");
+        assert!(mm.wind_spawn_distance.is_finite() && mm.wind_spawn_distance > 0.0 && mm.wind_quad_width.is_finite() && mm.wind_quad_width > 0.0 && mm.wind_quad_length.is_finite() && mm.wind_quad_length > 0.0 && mm.wind_y_offset.is_finite() && mm.wind_y_offset >= 0.0 && mm.wind_back_offset.is_finite() && mm.wind_back_offset >= 0.0 && mm.wind_lifetime_secs.is_finite() && mm.wind_lifetime_secs > 0.0 && mm.wind_bloom_intensity.is_finite() && mm.wind_bloom_intensity > 0.0, "momentum_vfx.wind نامعتبر است");
+        assert!(mm.wind_hanabi_capacity > 0 && mm.wind_hanabi_burst_count.is_finite() && mm.wind_hanabi_burst_count > 0.0 && mm.wind_hanabi_spawn_radius.is_finite() && mm.wind_hanabi_spawn_radius > 0.0 && mm.wind_hanabi_speed_min.is_finite() && mm.wind_hanabi_speed_max.is_finite() && mm.wind_hanabi_speed_min >= 0.0 && mm.wind_hanabi_speed_max >= mm.wind_hanabi_speed_min && mm.wind_hanabi_lifetime_min_secs.is_finite() && mm.wind_hanabi_lifetime_max_secs.is_finite() && mm.wind_hanabi_lifetime_min_secs > 0.0 && mm.wind_hanabi_lifetime_max_secs >= mm.wind_hanabi_lifetime_min_secs && mm.wind_hanabi_drag.is_finite() && mm.wind_hanabi_drag >= 0.0 && mm.wind_hanabi_despawn_margin_secs.is_finite() && mm.wind_hanabi_despawn_margin_secs >= 0.0 && mm.wind_hanabi_size_start.is_finite() && mm.wind_hanabi_size_start > 0.0 && mm.wind_hanabi_size_end.is_finite() && mm.wind_hanabi_size_end > 0.0, "momentum_vfx.wind_hanabi نامعتبر است");
+        assert!(mm.orb_base_radius.is_finite() && mm.orb_base_radius > 0.0 && mm.orb_radius_per_stack.is_finite() && mm.orb_radius_per_stack >= 0.0 && mm.orb_spin_speed.is_finite() && mm.orb_spin_speed > 0.0 && mm.orb_bloom_intensity.is_finite() && mm.orb_bloom_intensity > 0.0 && mm.muzzle_fallback_forward.is_finite() && mm.muzzle_fallback_forward > 0.0, "momentum_vfx.orb نامعتبر است");
+        let mg = &self.fx.magnetic_lock_vfx;
+        assert!(!mg.icon_shader_path.trim().is_empty(), "magnetic_lock_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!mg.orb_shader_path.trim().is_empty(), "magnetic_lock_vfx.orb_shader_path نمی‌تواند خالی باشد");
+        assert!(mg.bloom_intensity.is_finite() && mg.bloom_intensity > 0.0 && mg.pulse_speed.is_finite() && mg.pulse_speed > 0.0, "magnetic_lock_vfx.bloom/pulse نامعتبر است");
+        assert!(mg.min_alpha.is_finite() && mg.max_alpha.is_finite() && mg.min_alpha >= 0.0 && mg.max_alpha <= 1.0 && mg.max_alpha >= mg.min_alpha, "magnetic_lock_vfx.alpha نامعتبر است");
+        assert!(mg.quad_width.is_finite() && mg.quad_width > 0.0 && mg.quad_height.is_finite() && mg.quad_height > 0.0 && mg.base_height.is_finite() && mg.base_height > 0.0 && mg.overlap_y_offset.is_finite() && mg.overlap_y_offset > 0.0, "magnetic_lock_vfx.geometry نامعتبر است");
+        assert!(mg.shake_duration_secs.is_finite() && mg.shake_duration_secs > 0.0 && mg.shake_amplitude.is_finite() && mg.shake_amplitude >= 0.0 && mg.shake_frequency.is_finite() && mg.shake_frequency > 0.0 && mg.shake_scale_punch.is_finite() && mg.shake_scale_punch >= 0.0, "magnetic_lock_vfx.shake نامعتبر است");
+        assert!(mg.stack_burst_capacity > 0 && mg.stack_burst_count.is_finite() && mg.stack_burst_count > 0.0 && mg.stack_burst_spawn_radius.is_finite() && mg.stack_burst_spawn_radius > 0.0, "magnetic_lock_vfx.stack_burst نامعتبر است");
+        assert!(mg.stack_burst_speed_min.is_finite() && mg.stack_burst_speed_max.is_finite() && mg.stack_burst_speed_min >= 0.0 && mg.stack_burst_speed_max >= mg.stack_burst_speed_min && mg.stack_burst_lifetime_min_secs.is_finite() && mg.stack_burst_lifetime_max_secs.is_finite() && mg.stack_burst_lifetime_min_secs > 0.0 && mg.stack_burst_lifetime_max_secs >= mg.stack_burst_lifetime_min_secs, "magnetic_lock_vfx.stack_burst_motion نامعتبر است");
+        assert!(mg.stack_burst_drag.is_finite() && mg.stack_burst_drag >= 0.0 && mg.stack_burst_despawn_margin_secs.is_finite() && mg.stack_burst_despawn_margin_secs >= 0.0 && mg.stack_burst_size_start.is_finite() && mg.stack_burst_size_start > 0.0 && mg.stack_burst_size_end.is_finite() && mg.stack_burst_size_end > 0.0, "magnetic_lock_vfx.stack_burst_size نامعتبر است");
+        assert!(mg.bullet_scale_per_stack.is_finite() && mg.bullet_scale_per_stack >= 0.0 && mg.bullet_color_steps > 0, "magnetic_lock_vfx.bullet_scale/steps نامعتبر است");
+        assert!(mg.orb_base_radius.is_finite() && mg.orb_base_radius > 0.0 && mg.orb_radius_per_stack.is_finite() && mg.orb_radius_per_stack >= 0.0 && mg.orb_spin_speed.is_finite() && mg.orb_spin_speed > 0.0 && mg.orb_bloom_intensity.is_finite() && mg.orb_bloom_intensity > 0.0, "magnetic_lock_vfx.orb نامعتبر است");
+        let tr = &self.fx.tremor_vfx;
+        assert!(!tr.icon_shader_path.trim().is_empty(), "tremor_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!tr.aura_shader_path.trim().is_empty(), "tremor_vfx.aura_shader_path نمی‌تواند خالی باشد");
+        assert!(tr.bloom_intensity.is_finite() && tr.bloom_intensity > 0.0 && tr.pulse_speed.is_finite() && tr.pulse_speed > 0.0, "tremor_vfx.bloom/pulse نامعتبر است");
+        assert!(tr.min_alpha.is_finite() && tr.max_alpha.is_finite() && tr.min_alpha >= 0.0 && tr.max_alpha <= 1.0 && tr.max_alpha >= tr.min_alpha, "tremor_vfx.alpha نامعتبر است");
+        assert!(tr.quad_width.is_finite() && tr.quad_width > 0.0 && tr.quad_height.is_finite() && tr.quad_height > 0.0 && tr.base_height.is_finite() && tr.base_height > 0.0 && tr.overlap_y_offset.is_finite() && tr.overlap_y_offset > 0.0, "tremor_vfx.geometry نامعتبر است");
+        assert!(tr.shake_duration_secs.is_finite() && tr.shake_duration_secs > 0.0 && tr.shake_amplitude.is_finite() && tr.shake_amplitude >= 0.0 && tr.shake_frequency.is_finite() && tr.shake_frequency > 0.0 && tr.shake_scale_punch.is_finite() && tr.shake_scale_punch >= 0.0, "tremor_vfx.shake نامعتبر است");
+        assert!(tr.stack_burst_capacity > 0 && tr.stack_burst_count.is_finite() && tr.stack_burst_count > 0.0 && tr.stack_burst_spawn_radius.is_finite() && tr.stack_burst_spawn_radius > 0.0 && tr.stack_burst_speed_min.is_finite() && tr.stack_burst_speed_max.is_finite() && tr.stack_burst_speed_min >= 0.0 && tr.stack_burst_speed_max >= tr.stack_burst_speed_min && tr.stack_burst_lifetime_min_secs.is_finite() && tr.stack_burst_lifetime_max_secs.is_finite() && tr.stack_burst_lifetime_min_secs > 0.0 && tr.stack_burst_lifetime_max_secs >= tr.stack_burst_lifetime_min_secs && tr.stack_burst_drag.is_finite() && tr.stack_burst_drag >= 0.0 && tr.stack_burst_despawn_margin_secs.is_finite() && tr.stack_burst_despawn_margin_secs >= 0.0 && tr.stack_burst_size_start.is_finite() && tr.stack_burst_size_start > 0.0 && tr.stack_burst_size_end.is_finite() && tr.stack_burst_size_end > 0.0, "tremor_vfx.stack_burst نامعتبر است");
+        assert!(tr.aura_max_opacity.is_finite() && tr.aura_max_opacity > 0.0 && tr.aura_max_opacity <= 1.0 && tr.aura_rim_bloom.is_finite() && tr.aura_rim_bloom > 0.0 && tr.aura_radius.is_finite() && tr.aura_radius > 0.0 && tr.aura_height.is_finite() && tr.aura_height > 0.0 && tr.aura_y_offset.is_finite() && tr.aura_y_offset >= 0.0 && tr.aura_swirl_speed.is_finite() && tr.aura_swirl_speed > 0.0, "tremor_vfx.aura نامعتبر است");
+        assert!(tr.body_smoke_interval_secs.is_finite() && tr.body_smoke_interval_secs > 0.0 && tr.body_smoke_y_offset.is_finite() && tr.body_smoke_y_offset >= 0.0 && tr.body_smoke_capacity > 0 && tr.body_smoke_burst_count.is_finite() && tr.body_smoke_burst_count > 0.0 && tr.body_smoke_spawn_radius.is_finite() && tr.body_smoke_spawn_radius > 0.0 && tr.body_smoke_speed_min.is_finite() && tr.body_smoke_speed_max.is_finite() && tr.body_smoke_speed_min >= 0.0 && tr.body_smoke_speed_max >= tr.body_smoke_speed_min && tr.body_smoke_rise_accel.is_finite() && tr.body_smoke_lifetime_min_secs.is_finite() && tr.body_smoke_lifetime_max_secs.is_finite() && tr.body_smoke_lifetime_min_secs > 0.0 && tr.body_smoke_lifetime_max_secs >= tr.body_smoke_lifetime_min_secs && tr.body_smoke_drag.is_finite() && tr.body_smoke_drag >= 0.0 && tr.body_smoke_despawn_margin_secs.is_finite() && tr.body_smoke_despawn_margin_secs >= 0.0 && tr.body_smoke_size_start.is_finite() && tr.body_smoke_size_start > 0.0 && tr.body_smoke_size_mid.is_finite() && tr.body_smoke_size_mid > 0.0 && tr.body_smoke_size_end.is_finite() && tr.body_smoke_size_end > 0.0, "tremor_vfx.body_smoke نامعتبر است");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3805,6 +3843,159 @@ pub struct CauterizeVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct MomentumVfxConfig {
+    pub icon_shader_path: String,
+    pub wind_shader_path: String,
+    pub orb_shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub wind_spawn_distance: f32,
+    pub wind_quad_width: f32,
+    pub wind_quad_length: f32,
+    pub wind_y_offset: f32,
+    pub wind_back_offset: f32,
+    pub wind_lifetime_secs: f32,
+    pub wind_bloom_intensity: f32,
+    pub wind_hanabi_capacity: u32,
+    pub wind_hanabi_burst_count: f32,
+    pub wind_hanabi_spawn_radius: f32,
+    pub wind_hanabi_speed_min: f32,
+    pub wind_hanabi_speed_max: f32,
+    pub wind_hanabi_lifetime_min_secs: f32,
+    pub wind_hanabi_lifetime_max_secs: f32,
+    pub wind_hanabi_drag: f32,
+    pub wind_hanabi_despawn_margin_secs: f32,
+    pub wind_hanabi_size_start: f32,
+    pub wind_hanabi_size_end: f32,
+    pub orb_base_radius: f32,
+    pub orb_radius_per_stack: f32,
+    pub orb_spin_speed: f32,
+    pub orb_bloom_intensity: f32,
+    pub muzzle_fallback_forward: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct MagneticLockVfxConfig {
+    pub icon_shader_path: String,
+    pub orb_shader_path: String,
+    pub icon_core_color_rgb: (f32, f32, f32),
+    pub icon_edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub orb_base_core_rgb: (f32, f32, f32),
+    pub orb_base_edge_rgb: (f32, f32, f32),
+    pub bullet_red_core_rgb: (f32, f32, f32),
+    pub bullet_red_edge_rgb: (f32, f32, f32),
+    pub bullet_scale_per_stack: f32,
+    pub bullet_color_steps: u32,
+    pub orb_base_radius: f32,
+    pub orb_radius_per_stack: f32,
+    pub orb_spin_speed: f32,
+    pub orb_bloom_intensity: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TremorVfxConfig {
+    pub icon_shader_path: String,
+    pub aura_shader_path: String,
+    pub icon_core_color_rgb: (f32, f32, f32),
+    pub icon_edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub aura_shadow_color_rgb: (f32, f32, f32),
+    pub aura_max_opacity: f32,
+    pub aura_magic_rim_rgb: (f32, f32, f32),
+    pub aura_rim_bloom: f32,
+    pub aura_radius: f32,
+    pub aura_height: f32,
+    pub aura_y_offset: f32,
+    pub aura_swirl_speed: f32,
+    pub body_smoke_interval_secs: f32,
+    pub body_smoke_y_offset: f32,
+    pub body_smoke_capacity: u32,
+    pub body_smoke_burst_count: f32,
+    pub body_smoke_spawn_radius: f32,
+    pub body_smoke_speed_min: f32,
+    pub body_smoke_speed_max: f32,
+    pub body_smoke_rise_accel: f32,
+    pub body_smoke_lifetime_min_secs: f32,
+    pub body_smoke_lifetime_max_secs: f32,
+    pub body_smoke_drag: f32,
+    pub body_smoke_despawn_margin_secs: f32,
+    pub body_smoke_color_start_rgba: (f32, f32, f32, f32),
+    pub body_smoke_color_mid_rgba: (f32, f32, f32, f32),
+    pub body_smoke_color_end_rgba: (f32, f32, f32, f32),
+    pub body_smoke_size_start: f32,
+    pub body_smoke_size_mid: f32,
+    pub body_smoke_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3846,6 +4037,9 @@ pub struct FxConfig {
     pub venom_slow_vfx: VenomSlowVfxConfig,
     pub static_conduit_vfx: StaticConduitVfxConfig,
     pub cauterize_vfx: CauterizeVfxConfig,
+    pub momentum_vfx: MomentumVfxConfig,
+    pub magnetic_lock_vfx: MagneticLockVfxConfig,
+    pub tremor_vfx: TremorVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4574,6 +4768,7 @@ pub struct BulletSnapshot {
     pub velocity: Vec3,
     pub vfx_source: BulletVfxSource,
     pub scale_mult: f32,
+    pub magnetic_charge_ratio: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5324,6 +5519,10 @@ pub struct HeroSnapshot {
     pub pistol_slow_stacks: u32,
     pub static_conduit_stacks: u32,
     pub cauterize_stacks: u32,
+    pub momentum_buff_stacks: u32,
+    pub magnetic_lock_stacks: u32,
+    pub magnetic_owned_max_stacks: u32,
+    pub tremor_stacks: u32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -5447,6 +5646,10 @@ pub struct RemotePlayerSnapshot {
     pub pistol_slow_stacks: u32,
     pub static_conduit_stacks: u32,
     pub cauterize_stacks: u32,
+    pub momentum_buff_stacks: u32,
+    pub magnetic_lock_stacks: u32,
+    pub magnetic_owned_max_stacks: u32,
+    pub tremor_stacks: u32,
     pub is_visible: bool,
 }
 
@@ -7969,6 +8172,8 @@ pub struct PhysicsBullet {
     pub on_hit_triage_enemy_cd_refund_secs: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
+    pub magnetic_charge_stacks: u32,
+    pub magnetic_charge_ratio: f32,
     pub hit_entity_keys: Vec<u64>,
 }
 
@@ -12234,6 +12439,10 @@ impl AuthoritativeWorldState {
                     pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
                     static_conduit_stacks: if p.static_conduit_remaining > 0.0 { p.static_conduit_stacks } else { 0 },
                     cauterize_stacks: if p.cauterize_remaining > 0.0 { p.cauterize_stacks } else { 0 },
+                    momentum_buff_stacks: if p.momentum_buff_remaining > 0.0 { p.momentum_buff_stacks } else { 0 },
+                    magnetic_lock_stacks: if p.magnetic_lock_remaining > 0.0 { p.magnetic_lock_stacks } else { 0 },
+                    magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(p.slot_index)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
+                    tremor_stacks: if p.tremor_remaining > 0.0 { p.tremor_stacks } else { 0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12769,6 +12978,10 @@ impl AuthoritativeWorldState {
                 pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
                 static_conduit_stacks: if p.static_conduit_remaining > 0.0 { p.static_conduit_stacks } else { 0 },
                 cauterize_stacks: if p.cauterize_remaining > 0.0 { p.cauterize_stacks } else { 0 },
+                momentum_buff_stacks: if p.momentum_buff_remaining > 0.0 { p.momentum_buff_stacks } else { 0 },
+                magnetic_lock_stacks: if p.magnetic_lock_remaining > 0.0 { p.magnetic_lock_stacks } else { 0 },
+                magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(p.slot_index)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
+                tremor_stacks: if p.tremor_remaining > 0.0 { p.tremor_stacks } else { 0 },
                 is_visible: true,
             });
         }
@@ -13366,6 +13579,10 @@ impl AuthoritativeWorldState {
                 pistol_slow_stacks: if self.pistol_slow_remaining > 0.0 { self.pistol_slow_stacks } else { 0 },
                 static_conduit_stacks: if self.static_conduit_remaining > 0.0 { self.static_conduit_stacks } else { 0 },
                 cauterize_stacks: if self.cauterize_remaining > 0.0 { self.cauterize_stacks } else { 0 },
+                momentum_buff_stacks: if self.momentum_buff_remaining > 0.0 { self.momentum_buff_stacks } else { 0 },
+                magnetic_lock_stacks: if self.magnetic_lock_remaining > 0.0 { self.magnetic_lock_stacks } else { 0 },
+                magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(self.active_slot)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
+                tremor_stacks: if self.tremor_remaining > 0.0 { self.tremor_stacks } else { 0 },
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -17954,6 +18171,38 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_triage_enemy_cd_refund_secs: active_w.on_hit_triage_enemy_cd_refund_secs,
                     bounces_done: 0,
                     is_shrapnel: false,
+                    magnetic_charge_stacks: if active_w.max_bounces > 0 {
+                        world
+                            .players
+                            .iter()
+                            .filter(|t| {
+                                !t.is_dead
+                                    && t.magnetic_lock_remaining > 0.0
+                                    && t.magnetic_lock_owner_slot == Some(world.active_slot)
+                            })
+                            .map(|t| t.magnetic_lock_stacks)
+                            .max()
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    },
+                    magnetic_charge_ratio: if active_w.max_bounces > 0 {
+                        world
+                            .players
+                            .iter()
+                            .filter(|t| {
+                                !t.is_dead
+                                    && t.magnetic_lock_remaining > 0.0
+                                    && t.magnetic_lock_owner_slot == Some(world.active_slot)
+                            })
+                            .map(|t| {
+                                (t.magnetic_lock_stacks as f32 / t.magnetic_lock_max_stacks.max(1) as f32)
+                                    .clamp(0.0, 1.0)
+                            })
+                            .fold(0.0_f32, f32::max)
+                    } else {
+                        0.0
+                    },
                     hit_entity_keys: Vec::new(),
                 },
                 Transform::from_translation(muzzle_pos),
@@ -19785,7 +20034,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 }
                 continue;
@@ -20352,7 +20602,6 @@ fn shared_authoritative_react_system(
                             attacker.momentum_buff_total = attacker.momentum_buff_total.max(dur);
                             (
                                 attacker.slot_index,
-                                attacker.soldier_pos,
                                 attacker.momentum_buff_stacks,
                                 attacker.momentum_buff_max_stacks,
                                 attacker.momentum_buff_move_speed_pct_per_stack,
@@ -20363,7 +20612,7 @@ fn shared_authoritative_react_system(
                                 attacker.momentum_buff_total,
                             )
                         });
-                    if let Some((slot_i, a_pos, a_st, a_max, a_sp, a_sm, a_dp, a_dm, a_rem, a_tot)) = mom_sync {
+                    if let Some((slot_i, a_st, a_max, a_sp, a_sm, a_dp, a_dm, a_rem, a_tot)) = mom_sync {
                         if slot_i == world.active_slot {
                             world.momentum_buff_stacks = a_st;
                             world.momentum_buff_max_stacks = a_max;
@@ -20374,12 +20623,6 @@ fn shared_authoritative_react_system(
                             world.momentum_buff_remaining = a_rem;
                             world.momentum_buff_total = a_tot;
                         }
-                        let spd_pct = (a_st as f32 * a_sp).min(a_sm) * 100.0;
-                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                            pos: a_pos + Vec3::Y * 2.15,
-                            text: format!("RUSH +{:.0}% ({}/{})", spd_pct, a_st, cap),
-                            color_rgb: items_cfg.stat_limits.momentum_buff_bar_color_rgb,
-                        });
                     }
                 }
             }
@@ -20439,11 +20682,6 @@ fn shared_authoritative_react_system(
                     world.magnetic_lock_total = v_tot;
                     world.magnetic_lock_owner_slot = v_own;
                 }
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: impact_pos + Vec3::Y * 1.9,
-                    text: format!("MAGNETIC ({}/{})", v_st, cap),
-                    color_rgb: items_cfg.stat_limits.magnetic_lock_debuff_bar_color_rgb,
-                });
             }
             if dealt_dmg > 0.0
                 && !enemy_killed
@@ -20482,12 +20720,6 @@ fn shared_authoritative_react_system(
                     world.tremor_remaining = v_rem;
                     world.tremor_total = v_tot;
                 }
-                let red_pct = (v_st as f32 * v_per).min(v_mt) * 100.0;
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: impact_pos + Vec3::Y * 1.9,
-                    text: format!("WEAKEN -{:.0}% ({}/{})", red_pct, v_st, cap),
-                    color_rgb: items_cfg.stat_limits.tremor_debuff_bar_color_rgb,
-                });
             }
             if dealt_dmg > 0.0 && bullet.on_hit_triage_enemy_cd_refund_secs > 0.0 {
                 if let Some(a_slot) = bullet.owner_slot {
@@ -20663,6 +20895,8 @@ fn shared_authoritative_react_system(
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
+                            magnetic_charge_stacks: 0,
+                            magnetic_charge_ratio: 0.0,
                             hit_entity_keys: vec![hero_key],
                         },
                         Transform::from_translation(impact_pos + s_dir * 0.45),
@@ -20680,7 +20914,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -20719,7 +20954,8 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
-                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                    scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -20838,7 +21074,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -20877,7 +21114,8 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
-                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                    scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -20909,7 +21147,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 }
                 continue;
@@ -21207,6 +21446,8 @@ fn shared_authoritative_react_system(
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
+                            magnetic_charge_stacks: 0,
+                            magnetic_charge_ratio: 0.0,
                             hit_entity_keys: vec![creep_key],
                         },
                         Transform::from_translation(impact_pos + s_dir * 0.45),
@@ -21224,7 +21465,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 }
             } else if bullet.remaining_bounces > 0 && bullet.remaining_range > 0.25 {
@@ -21263,7 +21505,8 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
-                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                    scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             } else {
                 commands.entity(entity).despawn();
@@ -21374,7 +21617,8 @@ fn shared_authoritative_react_system(
                             translation: tf.translation,
                             velocity: bullet.velocity,
                             vfx_source: bullet.vfx_source.clone(),
-                            scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                            scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                         });
                     }
                     continue;
@@ -21551,6 +21795,8 @@ fn shared_authoritative_react_system(
                                 on_hit_triage_enemy_cd_refund_secs: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
+                                magnetic_charge_stacks: 0,
+                                magnetic_charge_ratio: 0.0,
                                 hit_entity_keys: Vec::new(),
                             },
                             Transform::from_translation(spawn_base + s_dir * 0.25),
@@ -21565,7 +21811,8 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
-                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                    scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             } else if bullet.aoe_radius <= 0.0
                 && bullet.remaining_bounces > 0
@@ -21606,7 +21853,8 @@ fn shared_authoritative_react_system(
                         translation: tf.translation,
                         velocity: bullet.velocity,
                         vfx_source: bullet.vfx_source.clone(),
-                        scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                        scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                     });
                 } else {
                     commands.entity(entity).despawn();
@@ -21702,7 +21950,8 @@ fn shared_authoritative_react_system(
                             translation: tf.translation,
                             velocity: bullet.velocity,
                             vfx_source: bullet.vfx_source.clone(),
-                            scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                            scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                         });
                         continue;
                     }
@@ -21751,7 +22000,8 @@ fn shared_authoritative_react_system(
                     translation: tf.translation,
                     velocity: bullet.velocity,
                     vfx_source: bullet.vfx_source.clone(),
-                    scale_mult: if bullet.is_shrapnel { 0.46 } else { 1.0 },
+                    scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
+                        magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             }
         }
@@ -24826,6 +25076,8 @@ fn step_lane_creeps_system(
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
+                            magnetic_charge_stacks: 0,
+                            magnetic_charge_ratio: 0.0,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_pos),
@@ -25758,6 +26010,8 @@ fn step_turrets_system(
                         on_hit_triage_enemy_cd_refund_secs: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
+                        magnetic_charge_stacks: 0,
+                        magnetic_charge_ratio: 0.0,
                         hit_entity_keys: Vec::new(),
                     },
                     Transform::from_translation(muzzle_origin + shot_dir * (t_world_radius + 0.55)),
@@ -25885,6 +26139,8 @@ fn step_turrets_system(
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
+                            magnetic_charge_stacks: 0,
+                            magnetic_charge_ratio: 0.0,
                             hit_entity_keys: Vec::new(),
                         },
                         Transform::from_translation(muzzle_origin + shot_dir * 0.6),

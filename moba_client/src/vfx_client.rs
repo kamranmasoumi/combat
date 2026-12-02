@@ -941,6 +941,7 @@ struct HanabiEffectHandles {
     stamina_drain_droplets: Handle<EffectAsset>,
     stamina_air_droplet_mesh: Handle<Mesh>,
     stamina_air_droplet_mat: Handle<StandardMaterial>,
+    blast_mark_stack_burst: Handle<EffectAsset>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1056,6 +1057,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<TargetTrackerMaterial>::default())
             .add_plugins(MaterialPlugin::<VisionStealMaterial>::default())
             .add_plugins(MaterialPlugin::<StaminaDrainSplatterMaterial>::default())
+            .add_plugins(MaterialPlugin::<BlastMarkMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
@@ -1091,6 +1093,7 @@ impl Plugin for MobaVfxPlugin {
                     update_target_tracker_vfx_system,
                     update_vision_steal_vfx_system,
                     update_stamina_drain_decals_system,
+                    update_blast_mark_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1603,6 +1606,58 @@ fn init_hanabi_vfx_assets_system(
         ..default()
     });
 
+    let bm_cfg = &config.fx.blast_mark_vfx;
+    assert_eq!(
+        bm_cfg.shader_path.as_str(),
+        "shaders/vfx_blast_mark.wesl",
+        "fx.blast_mark_vfx.shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let blast_mark_stack_burst = effects.add(build_burst_effect(
+        "blast_mark_stack_burst",
+        bm_cfg.stack_burst_capacity,
+        bm_cfg.stack_burst_count,
+        bm_cfg.stack_burst_spawn_radius,
+        bm_cfg.stack_burst_speed_min,
+        bm_cfg.stack_burst_speed_max,
+        bm_cfg.stack_burst_lifetime_min_secs,
+        bm_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        bm_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    bm_cfg.core_color_rgb.0 * bm_cfg.bloom_intensity,
+                    bm_cfg.core_color_rgb.1 * bm_cfg.bloom_intensity,
+                    bm_cfg.core_color_rgb.2 * bm_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    bm_cfg.edge_color_rgb.0 * bm_cfg.bloom_intensity,
+                    bm_cfg.edge_color_rgb.1 * bm_cfg.bloom_intensity,
+                    bm_cfg.edge_color_rgb.2 * bm_cfg.bloom_intensity,
+                    0.75,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    bm_cfg.edge_color_rgb.0,
+                    bm_cfg.edge_color_rgb.1,
+                    bm_cfg.edge_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(bm_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(bm_cfg.stack_burst_size_end)),
+        ],
+    ));
+
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
     let muzzle_smoke = effects.add(build_burst_effect(
         "muzzle_smoke",
@@ -1995,6 +2050,7 @@ fn init_hanabi_vfx_assets_system(
         stamina_drain_droplets,
         stamina_air_droplet_mesh,
         stamina_air_droplet_mat,
+        blast_mark_stack_burst,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -3064,6 +3120,7 @@ fn cleanup_ingame_vfx_on_exit_system(
     tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
     vision_q: Query<Entity, With<VisionStealVfxEntity>>,
     stamina_decal_q: Query<Entity, With<StaminaDrainGroundDecal>>,
+    blast_mark_q: Query<Entity, With<BlastMarkVfxEntity>>,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
@@ -3075,6 +3132,9 @@ fn cleanup_ingame_vfx_on_exit_system(
         safe_despawn(&mut commands, ent);
     }
     for ent in &stamina_decal_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &blast_mark_q {
         safe_despawn(&mut commands, ent);
     }
     let mut to_despawn = std::collections::HashSet::new();
@@ -4089,6 +4149,7 @@ pub struct HeroTacticalAuraSnapshot {
     pub is_target_tracked: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
+    pub blast_mark_stacks: u32,
 }
 
 #[derive(Resource, Default)]
@@ -4915,6 +4976,202 @@ fn update_stamina_drain_decals_system(
         } else if let Some(mut mat) = mats.get_mut(&decal.mat_handle) {
             mat.uniforms.params.x = decal.timer.fraction();
         }
+    }
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای ویژگی Blast Mark پیستول هیروی چهارم (hero_pyro_grenadier)
+// (آیکون بمب شعله‌ور + عدد استک بالای سر هدف + لرزش و جرقه Hanabi در هر افزایش استک)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct BlastMarkUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct BlastMarkMaterial {
+    #[uniform(0)]
+    pub uniforms: BlastMarkUniforms,
+}
+
+impl Material for BlastMarkMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_blast_mark.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct BlastMarkVfxEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_blast_mark_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut blast_mats: ResMut<Assets<BlastMarkMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut blast_q: Query<(
+        Entity,
+        &mut BlastMarkVfxEntity,
+        &mut Transform,
+        &MeshMaterial3d<BlastMarkMaterial>,
+    )>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.blast_mark_vfx;
+    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+
+    let mut existing_slots: Vec<usize> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut blast_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.blast_mark_stacks)
+            .unwrap_or(0);
+
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+
+        let h = hero_opt.unwrap();
+        existing_slots.push(vfx.slot_index);
+
+        // اگر همزمان آیکون Vision Steal روی هدف فعال باشد، با فاصله عمودی نمایش داده می‌شود تا روی هم نیفتند
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        // تشخیص افزایش استک -> لرزش و انفجار جرقه آتشین Hanabi
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            commands.spawn((
+                ParticleEffect::new(hanabi.blast_mark_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        if let Some(cp) = cam_pos {
+            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
+            if to_cam.length_squared() > 1e-4 {
+                tf.look_to(-to_cam.normalize(), Vec3::Y);
+            }
+        }
+
+        let right = tf.right().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y =
+            (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + Vec3::Y * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = blast_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.x = active_stacks as f32;
+            mat.uniforms.state_params.y = shake_frac;
+        }
+    }
+
+    // ساخت بیلبورد جدید برای اهدافی که به‌تازگی استک Blast Mark گرفته‌اند
+    for h in &sync.heroes {
+        if h.is_dead || h.blast_mark_stacks == 0 || existing_slots.contains(&h.slot_index) {
+            continue;
+        }
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+        let mut tf = Transform::from_translation(base_pos);
+        if let Some(cp) = cam_pos {
+            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
+            if to_cam.length_squared() > 1e-4 {
+                tf.look_to(-to_cam.normalize(), Vec3::Y);
+            }
+        }
+
+        let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+        let mat = blast_mats.add(BlastMarkMaterial {
+            uniforms: BlastMarkUniforms {
+                core_color: Vec4::new(
+                    cfg.core_color_rgb.0,
+                    cfg.core_color_rgb.1,
+                    cfg.core_color_rgb.2,
+                    cfg.bloom_intensity,
+                ),
+                edge_color: Vec4::new(
+                    cfg.edge_color_rgb.0,
+                    cfg.edge_color_rgb.1,
+                    cfg.edge_color_rgb.2,
+                    1.0,
+                ),
+                params: Vec4::new(t, cfg.pulse_speed, cfg.min_alpha, cfg.max_alpha),
+                state_params: Vec4::new(h.blast_mark_stacks as f32, 1.0, 0.0, 0.0),
+            },
+        });
+
+        commands.spawn((
+            BlastMarkVfxEntity {
+                slot_index: h.slot_index,
+                last_stacks: h.blast_mark_stacks,
+                shake_remaining: cfg.shake_duration_secs,
+            },
+            Mesh3d(quad_mesh),
+            MeshMaterial3d(mat),
+            tf,
+            NotShadowCaster,
+        ));
+
+        commands.spawn((
+            ParticleEffect::new(hanabi.blast_mark_stack_burst.clone()),
+            Transform::from_translation(base_pos),
+            OneShotVfxDespawn {
+                timer: Timer::from_seconds(
+                    cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                    TimerMode::Once,
+                ),
+            },
+        ));
     }
 }
 

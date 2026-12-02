@@ -770,6 +770,26 @@ impl GameConfig {
         assert!(sd.hanabi_drag.is_finite() && sd.hanabi_drag >= 0.0, "stamina_drain_vfx.hanabi_drag نامعتبر است");
         assert!(sd.hanabi_despawn_margin_secs.is_finite() && sd.hanabi_despawn_margin_secs >= 0.0, "stamina_drain_vfx.hanabi_despawn_margin_secs نامعتبر است");
         assert!(sd.hanabi_size_start.is_finite() && sd.hanabi_size_start > 0.0 && sd.hanabi_size_mid.is_finite() && sd.hanabi_size_mid > 0.0 && sd.hanabi_size_end.is_finite() && sd.hanabi_size_end > 0.0, "stamina_drain_vfx.hanabi_size باید مثبت باشد");
+        let bm = &self.fx.blast_mark_vfx;
+        assert!(!bm.shader_path.trim().is_empty(), "blast_mark_vfx.shader_path نمی‌تواند خالی باشد");
+        assert!(bm.bloom_intensity.is_finite() && bm.bloom_intensity > 0.0, "blast_mark_vfx.bloom_intensity باید مثبت باشد");
+        assert!(bm.pulse_speed.is_finite() && bm.pulse_speed > 0.0, "blast_mark_vfx.pulse_speed باید مثبت باشد");
+        assert!(bm.min_alpha.is_finite() && bm.max_alpha.is_finite() && bm.min_alpha >= 0.0 && bm.max_alpha <= 1.0 && bm.max_alpha >= bm.min_alpha, "blast_mark_vfx.alpha نامعتبر است");
+        assert!(bm.quad_width.is_finite() && bm.quad_width > 0.0 && bm.quad_height.is_finite() && bm.quad_height > 0.0, "blast_mark_vfx.quad_size باید مثبت باشد");
+        assert!(bm.base_height.is_finite() && bm.base_height > 0.0, "blast_mark_vfx.base_height باید مثبت باشد");
+        assert!(bm.overlap_y_offset.is_finite() && bm.overlap_y_offset > 0.0, "blast_mark_vfx.overlap_y_offset باید مثبت باشد");
+        assert!(bm.shake_duration_secs.is_finite() && bm.shake_duration_secs > 0.0, "blast_mark_vfx.shake_duration_secs باید مثبت باشد");
+        assert!(bm.shake_amplitude.is_finite() && bm.shake_amplitude >= 0.0, "blast_mark_vfx.shake_amplitude نامعتبر است");
+        assert!(bm.shake_frequency.is_finite() && bm.shake_frequency > 0.0, "blast_mark_vfx.shake_frequency باید مثبت باشد");
+        assert!(bm.shake_scale_punch.is_finite() && bm.shake_scale_punch >= 0.0, "blast_mark_vfx.shake_scale_punch نامعتبر است");
+        assert!(bm.stack_burst_capacity > 0, "blast_mark_vfx.stack_burst_capacity باید مثبت باشد");
+        assert!(bm.stack_burst_count.is_finite() && bm.stack_burst_count > 0.0, "blast_mark_vfx.stack_burst_count باید مثبت باشد");
+        assert!(bm.stack_burst_spawn_radius.is_finite() && bm.stack_burst_spawn_radius > 0.0, "blast_mark_vfx.stack_burst_spawn_radius باید مثبت باشد");
+        assert!(bm.stack_burst_speed_min.is_finite() && bm.stack_burst_speed_max.is_finite() && bm.stack_burst_speed_min >= 0.0 && bm.stack_burst_speed_max >= bm.stack_burst_speed_min, "blast_mark_vfx.stack_burst_speed نامعتبر است");
+        assert!(bm.stack_burst_lifetime_min_secs.is_finite() && bm.stack_burst_lifetime_max_secs.is_finite() && bm.stack_burst_lifetime_min_secs > 0.0 && bm.stack_burst_lifetime_max_secs >= bm.stack_burst_lifetime_min_secs, "blast_mark_vfx.stack_burst_lifetime نامعتبر است");
+        assert!(bm.stack_burst_drag.is_finite() && bm.stack_burst_drag >= 0.0, "blast_mark_vfx.stack_burst_drag نامعتبر است");
+        assert!(bm.stack_burst_despawn_margin_secs.is_finite() && bm.stack_burst_despawn_margin_secs >= 0.0, "blast_mark_vfx.stack_burst_despawn_margin_secs نامعتبر است");
+        assert!(bm.stack_burst_size_start.is_finite() && bm.stack_burst_size_start > 0.0 && bm.stack_burst_size_end.is_finite() && bm.stack_burst_size_end > 0.0, "blast_mark_vfx.stack_burst_size باید مثبت باشد");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3521,6 +3541,36 @@ pub struct StaminaDrainVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BlastMarkVfxConfig {
+    pub shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3558,6 +3608,7 @@ pub struct FxConfig {
     pub target_tracker_vfx: TargetTrackerVfxConfig,
     pub vision_steal_vfx: VisionStealVfxConfig,
     pub stamina_drain_vfx: StaminaDrainVfxConfig,
+    pub blast_mark_vfx: BlastMarkVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5032,6 +5083,7 @@ pub struct HeroSnapshot {
     pub is_target_tracked: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
+    pub blast_mark_stacks: u32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -5151,6 +5203,7 @@ pub struct RemotePlayerSnapshot {
     pub is_target_tracked: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
+    pub blast_mark_stacks: u32,
     pub is_visible: bool,
 }
 
@@ -11934,6 +11987,7 @@ impl AuthoritativeWorldState {
                     is_target_tracked: p.target_tracked_remaining > 0.0,
                     vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
+                    blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12465,6 +12519,7 @@ impl AuthoritativeWorldState {
                 is_target_tracked: p.target_tracked_remaining > 0.0,
                 vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
+                blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
                 is_visible: true,
             });
         }
@@ -13058,6 +13113,7 @@ impl AuthoritativeWorldState {
                 is_target_tracked: self.target_tracked_remaining > 0.0,
                 vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
+                blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -19842,11 +19898,6 @@ fn shared_authoritative_react_system(
                     world.blast_mark_total = v_tot;
                     world.blast_mark_owner_slot = v_owner;
                 }
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: impact_pos + Vec3::Y * 1.9,
-                    text: format!("PRIMED ({}/{})", v_stacks, cap),
-                    color_rgb: items_cfg.stat_limits.blast_mark_debuff_bar_color_rgb,
-                });
             }
             if dealt_dmg > 0.0
                 && !enemy_killed

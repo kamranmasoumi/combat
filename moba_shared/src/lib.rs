@@ -790,6 +790,44 @@ impl GameConfig {
         assert!(bm.stack_burst_drag.is_finite() && bm.stack_burst_drag >= 0.0, "blast_mark_vfx.stack_burst_drag نامعتبر است");
         assert!(bm.stack_burst_despawn_margin_secs.is_finite() && bm.stack_burst_despawn_margin_secs >= 0.0, "blast_mark_vfx.stack_burst_despawn_margin_secs نامعتبر است");
         assert!(bm.stack_burst_size_start.is_finite() && bm.stack_burst_size_start > 0.0 && bm.stack_burst_size_end.is_finite() && bm.stack_burst_size_end > 0.0, "blast_mark_vfx.stack_burst_size باید مثبت باشد");
+        let vn = &self.fx.venom_slow_vfx;
+        assert!(!vn.icon_shader_path.trim().is_empty(), "venom_slow_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!vn.splatter_shader_path.trim().is_empty(), "venom_slow_vfx.splatter_shader_path نمی‌تواند خالی باشد");
+        assert!(vn.bloom_intensity.is_finite() && vn.bloom_intensity > 0.0, "venom_slow_vfx.bloom_intensity باید مثبت باشد");
+        assert!(vn.pulse_speed.is_finite() && vn.pulse_speed > 0.0, "venom_slow_vfx.pulse_speed باید مثبت باشد");
+        assert!(vn.min_alpha.is_finite() && vn.max_alpha.is_finite() && vn.min_alpha >= 0.0 && vn.max_alpha <= 1.0 && vn.max_alpha >= vn.min_alpha, "venom_slow_vfx.alpha نامعتبر است");
+        assert!(vn.quad_width.is_finite() && vn.quad_width > 0.0 && vn.quad_height.is_finite() && vn.quad_height > 0.0, "venom_slow_vfx.quad_size باید مثبت باشد");
+        assert!(vn.base_height.is_finite() && vn.base_height > 0.0, "venom_slow_vfx.base_height باید مثبت باشد");
+        assert!(vn.overlap_y_offset.is_finite() && vn.overlap_y_offset > 0.0, "venom_slow_vfx.overlap_y_offset باید مثبت باشد");
+        assert!(vn.shake_duration_secs.is_finite() && vn.shake_duration_secs > 0.0, "venom_slow_vfx.shake_duration_secs باید مثبت باشد");
+        assert!(vn.shake_amplitude.is_finite() && vn.shake_amplitude >= 0.0, "venom_slow_vfx.shake_amplitude نامعتبر است");
+        assert!(vn.shake_frequency.is_finite() && vn.shake_frequency > 0.0, "venom_slow_vfx.shake_frequency باید مثبت باشد");
+        assert!(vn.shake_scale_punch.is_finite() && vn.shake_scale_punch >= 0.0, "venom_slow_vfx.shake_scale_punch نامعتبر است");
+        assert!(vn.stack_burst_capacity > 0, "venom_slow_vfx.stack_burst_capacity باید مثبت باشد");
+        assert!(vn.stack_burst_count.is_finite() && vn.stack_burst_count > 0.0, "venom_slow_vfx.stack_burst_count باید مثبت باشد");
+        assert!(vn.stack_burst_spawn_radius.is_finite() && vn.stack_burst_spawn_radius > 0.0, "venom_slow_vfx.stack_burst_spawn_radius باید مثبت باشد");
+        assert!(vn.stack_burst_speed_min.is_finite() && vn.stack_burst_speed_max.is_finite() && vn.stack_burst_speed_min >= 0.0 && vn.stack_burst_speed_max >= vn.stack_burst_speed_min, "venom_slow_vfx.stack_burst_speed نامعتبر است");
+        assert!(vn.stack_burst_lifetime_min_secs.is_finite() && vn.stack_burst_lifetime_max_secs.is_finite() && vn.stack_burst_lifetime_min_secs > 0.0 && vn.stack_burst_lifetime_max_secs >= vn.stack_burst_lifetime_min_secs, "venom_slow_vfx.stack_burst_lifetime نامعتبر است");
+        assert!(vn.stack_burst_drag.is_finite() && vn.stack_burst_drag >= 0.0, "venom_slow_vfx.stack_burst_drag نامعتبر است");
+        assert!(vn.stack_burst_despawn_margin_secs.is_finite() && vn.stack_burst_despawn_margin_secs >= 0.0, "venom_slow_vfx.stack_burst_despawn_margin_secs نامعتبر است");
+        assert!(vn.stack_burst_size_start.is_finite() && vn.stack_burst_size_start > 0.0 && vn.stack_burst_size_end.is_finite() && vn.stack_burst_size_end > 0.0, "venom_slow_vfx.stack_burst_size باید مثبت باشد");
+        assert!(vn.body_drip_interval_secs.is_finite() && vn.body_drip_interval_secs > 0.0, "venom_slow_vfx.body_drip_interval_secs باید مثبت باشد");
+        assert!(vn.body_drip_y_offset.is_finite() && vn.body_drip_y_offset >= 0.0, "venom_slow_vfx.body_drip_y_offset نامعتبر است");
+        assert!(vn.body_drip_capacity > 0, "venom_slow_vfx.body_drip_capacity باید مثبت باشد");
+        assert!(vn.body_drip_burst_count.is_finite() && vn.body_drip_burst_count > 0.0, "venom_slow_vfx.body_drip_burst_count باید مثبت باشد");
+        assert!(vn.body_drip_spawn_radius.is_finite() && vn.body_drip_spawn_radius > 0.0, "venom_slow_vfx.body_drip_spawn_radius باید مثبت باشد");
+        assert!(vn.body_drip_speed_min.is_finite() && vn.body_drip_speed_max.is_finite() && vn.body_drip_speed_min >= 0.0 && vn.body_drip_speed_max >= vn.body_drip_speed_min, "venom_slow_vfx.body_drip_speed نامعتبر است");
+        assert!(vn.body_drip_lifetime_min_secs.is_finite() && vn.body_drip_lifetime_max_secs.is_finite() && vn.body_drip_lifetime_min_secs > 0.0 && vn.body_drip_lifetime_max_secs >= vn.body_drip_lifetime_min_secs, "venom_slow_vfx.body_drip_lifetime نامعتبر است");
+        assert!(vn.body_drip_gravity_y.is_finite(), "venom_slow_vfx.body_drip_gravity_y نامعتبر است");
+        assert!(vn.body_drip_drag.is_finite() && vn.body_drip_drag >= 0.0, "venom_slow_vfx.body_drip_drag نامعتبر است");
+        assert!(vn.body_drip_despawn_margin_secs.is_finite() && vn.body_drip_despawn_margin_secs >= 0.0, "venom_slow_vfx.body_drip_despawn_margin_secs نامعتبر است");
+        assert!(vn.body_drip_size_start.is_finite() && vn.body_drip_size_start > 0.0 && vn.body_drip_size_mid.is_finite() && vn.body_drip_size_mid > 0.0 && vn.body_drip_size_end.is_finite() && vn.body_drip_size_end > 0.0, "venom_slow_vfx.body_drip_size باید مثبت باشد");
+        assert!(vn.trail_spawn_distance.is_finite() && vn.trail_spawn_distance > 0.0, "venom_slow_vfx.trail_spawn_distance باید مثبت باشد");
+        assert!(vn.trail_decal_min_scale.is_finite() && vn.trail_decal_min_scale > 0.0 && vn.trail_decal_max_scale.is_finite() && vn.trail_decal_max_scale >= vn.trail_decal_min_scale, "venom_slow_vfx.trail_decal_scale نامعتبر است");
+        assert!(vn.trail_decal_scatter_radius.is_finite() && vn.trail_decal_scatter_radius >= 0.0, "venom_slow_vfx.trail_decal_scatter_radius نامعتبر است");
+        assert!(vn.trail_decal_lifetime_secs.is_finite() && vn.trail_decal_lifetime_secs > 0.0, "venom_slow_vfx.trail_decal_lifetime_secs باید مثبت باشد");
+        assert!(vn.trail_decal_y_offset.is_finite() && vn.trail_decal_y_offset >= 0.0, "venom_slow_vfx.trail_decal_y_offset نامعتبر است");
+        assert!(vn.trail_decal_gloss_strength.is_finite() && vn.trail_decal_gloss_strength >= 0.0 && vn.trail_decal_gloss_strength <= 2.0, "venom_slow_vfx.trail_decal_gloss_strength نامعتبر است");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3571,6 +3609,59 @@ pub struct BlastMarkVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VenomSlowVfxConfig {
+    pub icon_shader_path: String,
+    pub splatter_shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub body_drip_interval_secs: f32,
+    pub body_drip_y_offset: f32,
+    pub body_drip_capacity: u32,
+    pub body_drip_burst_count: f32,
+    pub body_drip_spawn_radius: f32,
+    pub body_drip_speed_min: f32,
+    pub body_drip_speed_max: f32,
+    pub body_drip_lifetime_min_secs: f32,
+    pub body_drip_lifetime_max_secs: f32,
+    pub body_drip_gravity_y: f32,
+    pub body_drip_drag: f32,
+    pub body_drip_despawn_margin_secs: f32,
+    pub body_drip_size_start: f32,
+    pub body_drip_size_mid: f32,
+    pub body_drip_size_end: f32,
+    pub trail_spawn_distance: f32,
+    pub trail_decal_min_scale: f32,
+    pub trail_decal_max_scale: f32,
+    pub trail_decal_scatter_radius: f32,
+    pub trail_decal_lifetime_secs: f32,
+    pub trail_decal_y_offset: f32,
+    pub trail_decal_gloss_strength: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3609,6 +3700,7 @@ pub struct FxConfig {
     pub vision_steal_vfx: VisionStealVfxConfig,
     pub stamina_drain_vfx: StaminaDrainVfxConfig,
     pub blast_mark_vfx: BlastMarkVfxConfig,
+    pub venom_slow_vfx: VenomSlowVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5084,6 +5176,7 @@ pub struct HeroSnapshot {
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
+    pub pistol_slow_stacks: u32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -5204,6 +5297,7 @@ pub struct RemotePlayerSnapshot {
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
+    pub pistol_slow_stacks: u32,
     pub is_visible: bool,
 }
 
@@ -11988,6 +12082,7 @@ impl AuthoritativeWorldState {
                     vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
+                    pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12520,6 +12615,7 @@ impl AuthoritativeWorldState {
                 vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
+                pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
                 is_visible: true,
             });
         }
@@ -13114,6 +13210,7 @@ impl AuthoritativeWorldState {
                 vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
+                pistol_slow_stacks: if self.pistol_slow_remaining > 0.0 { self.pistol_slow_stacks } else { 0 },
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -19936,12 +20033,6 @@ fn shared_authoritative_react_system(
                     world.pistol_slow_remaining = v_rem;
                     world.pistol_slow_total = v_tot;
                 }
-                let total_slow_pct = (v_stacks as f32 * v_per).min(v_max_r) * 100.0;
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: impact_pos + Vec3::Y * 1.9,
-                    text: format!("SLOW -{:.0}% ({}/{})", total_slow_pct, v_stacks, cap),
-                    color_rgb: items_cfg.stat_limits.pistol_slow_debuff_bar_color_rgb,
-                });
             }
             if dealt_dmg > 0.0
                 && !enemy_killed

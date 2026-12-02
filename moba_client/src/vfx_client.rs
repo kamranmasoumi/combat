@@ -942,6 +942,8 @@ struct HanabiEffectHandles {
     stamina_air_droplet_mesh: Handle<Mesh>,
     stamina_air_droplet_mat: Handle<StandardMaterial>,
     blast_mark_stack_burst: Handle<EffectAsset>,
+    venom_slow_stack_burst: Handle<EffectAsset>,
+    venom_slow_body_drip: Handle<EffectAsset>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1058,11 +1060,14 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<VisionStealMaterial>::default())
             .add_plugins(MaterialPlugin::<StaminaDrainSplatterMaterial>::default())
             .add_plugins(MaterialPlugin::<BlastMarkMaterial>::default())
+            .add_plugins(MaterialPlugin::<VenomSlowMaterial>::default())
+            .add_plugins(MaterialPlugin::<VenomSlowSplatterMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
             .init_resource::<TacticalAuraSyncState>()
             .init_resource::<TargetTrackerSmokeTrailState>()
+            .init_resource::<VenomSlowTrailState>()
             .init_resource::<BiomeWalkersState>()
             .init_resource::<SnowAccumulationState>()
             .init_resource::<VfxMaterialPool>()
@@ -1094,6 +1099,7 @@ impl Plugin for MobaVfxPlugin {
                     update_vision_steal_vfx_system,
                     update_stamina_drain_decals_system,
                     update_blast_mark_vfx_system,
+                    update_venom_slow_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1658,6 +1664,109 @@ fn init_hanabi_vfx_assets_system(
         ],
     ));
 
+    let vn_cfg = &config.fx.venom_slow_vfx;
+    assert_eq!(
+        vn_cfg.icon_shader_path.as_str(),
+        "shaders/vfx_venom_slow.wesl",
+        "fx.venom_slow_vfx.icon_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    assert_eq!(
+        vn_cfg.splatter_shader_path.as_str(),
+        "shaders/vfx_venom_slow_splatter.wesl",
+        "fx.venom_slow_vfx.splatter_shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let venom_slow_stack_burst = effects.add(build_burst_effect(
+        "venom_slow_stack_burst",
+        vn_cfg.stack_burst_capacity,
+        vn_cfg.stack_burst_count,
+        vn_cfg.stack_burst_spawn_radius,
+        vn_cfg.stack_burst_speed_min,
+        vn_cfg.stack_burst_speed_max,
+        vn_cfg.stack_burst_lifetime_min_secs,
+        vn_cfg.stack_burst_lifetime_max_secs,
+        Vec3::ZERO,
+        vn_cfg.stack_burst_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    vn_cfg.core_color_rgb.0 * vn_cfg.bloom_intensity,
+                    vn_cfg.core_color_rgb.1 * vn_cfg.bloom_intensity,
+                    vn_cfg.core_color_rgb.2 * vn_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.55,
+                Vec4::new(
+                    vn_cfg.edge_color_rgb.0 * vn_cfg.bloom_intensity,
+                    vn_cfg.edge_color_rgb.1 * vn_cfg.bloom_intensity,
+                    vn_cfg.edge_color_rgb.2 * vn_cfg.bloom_intensity,
+                    0.75,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    vn_cfg.edge_color_rgb.0,
+                    vn_cfg.edge_color_rgb.1,
+                    vn_cfg.edge_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(vn_cfg.stack_burst_size_start)),
+            (1.0, Vec3::splat(vn_cfg.stack_burst_size_end)),
+        ],
+    ));
+    let venom_slow_body_drip = effects.add(build_burst_effect(
+        "venom_slow_body_drip",
+        vn_cfg.body_drip_capacity,
+        vn_cfg.body_drip_burst_count,
+        vn_cfg.body_drip_spawn_radius,
+        vn_cfg.body_drip_speed_min,
+        vn_cfg.body_drip_speed_max,
+        vn_cfg.body_drip_lifetime_min_secs,
+        vn_cfg.body_drip_lifetime_max_secs,
+        Vec3::new(0.0, vn_cfg.body_drip_gravity_y, 0.0),
+        vn_cfg.body_drip_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    vn_cfg.core_color_rgb.0 * vn_cfg.bloom_intensity,
+                    vn_cfg.core_color_rgb.1 * vn_cfg.bloom_intensity,
+                    vn_cfg.core_color_rgb.2 * vn_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.50,
+                Vec4::new(
+                    vn_cfg.edge_color_rgb.0 * vn_cfg.bloom_intensity * 0.80,
+                    vn_cfg.edge_color_rgb.1 * vn_cfg.bloom_intensity * 0.80,
+                    vn_cfg.edge_color_rgb.2 * vn_cfg.bloom_intensity * 0.80,
+                    0.85,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    vn_cfg.edge_color_rgb.0,
+                    vn_cfg.edge_color_rgb.1,
+                    vn_cfg.edge_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(vn_cfg.body_drip_size_start)),
+            (0.45, Vec3::splat(vn_cfg.body_drip_size_mid)),
+            (1.0, Vec3::splat(vn_cfg.body_drip_size_end)),
+        ],
+    ));
+
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
     let muzzle_smoke = effects.add(build_burst_effect(
         "muzzle_smoke",
@@ -2051,6 +2160,8 @@ fn init_hanabi_vfx_assets_system(
         stamina_air_droplet_mesh,
         stamina_air_droplet_mat,
         blast_mark_stack_burst,
+        venom_slow_stack_burst,
+        venom_slow_body_drip,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -3117,14 +3228,19 @@ fn cleanup_ingame_vfx_on_exit_system(
     mut commands: Commands,
     mut queue: ResMut<VfxEventQueue>,
     mut tracker_smoke: ResMut<TargetTrackerSmokeTrailState>,
+    mut venom_trail: ResMut<VenomSlowTrailState>,
     tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
     vision_q: Query<Entity, With<VisionStealVfxEntity>>,
     stamina_decal_q: Query<Entity, With<StaminaDrainGroundDecal>>,
     blast_mark_q: Query<Entity, With<BlastMarkVfxEntity>>,
+    venom_icon_q: Query<Entity, With<VenomSlowVfxEntity>>,
+    venom_decal_q: Query<Entity, With<VenomSlowGroundDecal>>,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
     tracker_smoke.last_emit_pos.clear();
+    venom_trail.last_trail_pos.clear();
+    venom_trail.drip_timers.clear();
     for ent in &tracker_q {
         safe_despawn(&mut commands, ent);
     }
@@ -3135,6 +3251,12 @@ fn cleanup_ingame_vfx_on_exit_system(
         safe_despawn(&mut commands, ent);
     }
     for ent in &blast_mark_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &venom_icon_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &venom_decal_q {
         safe_despawn(&mut commands, ent);
     }
     let mut to_despawn = std::collections::HashSet::new();
@@ -4150,6 +4272,7 @@ pub struct HeroTacticalAuraSnapshot {
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
+    pub pistol_slow_stacks: u32,
 }
 
 #[derive(Resource, Default)]
@@ -4501,7 +4624,7 @@ fn update_target_tracker_vfx_system(
 
     let t = time.elapsed_secs();
     let cfg = &config.fx.target_tracker_vfx;
-    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
 
     // ۱. همگام‌سازی و حذف افکت‌های دایره زیر پا و فلش بالای سر برای هیروهای Track شده
     let mut existing_keys: Vec<(usize, u8)> = Vec::new();
@@ -4526,12 +4649,9 @@ fn update_target_tracker_vfx_system(
             let arrow_y = cfg.arrow_base_height * h.hero_scale + bob;
             let arrow_pos = h.pos + Vec3::Y * arrow_y;
             tf.translation = arrow_pos;
-            if let Some(cp) = cam_pos {
-                // بیلبورد عمودی رو به دوربین ایزومتریک (نرمال +Z مستطیل به سمت دوربین)
-                let to_cam = Vec3::new(cp.x - arrow_pos.x, 0.0, cp.z - arrow_pos.z);
-                if to_cam.length_squared() > 1e-4 {
-                    tf.look_to(-to_cam.normalize(), Vec3::Y);
-                }
+            if let Some(cr) = cam_rot {
+                // بیلبورد سه‌بعدی کامل رو به صفحه دوربین ایزومتریک
+                tf.rotation = cr;
             }
             if let Some(mut mat) = tracker_mats.get_mut(&mat_h.0) {
                 mat.uniforms.params.x = t;
@@ -4617,11 +4737,8 @@ fn update_target_tracker_vfx_system(
             let bob = (t * cfg.arrow_bob_speed).sin() * cfg.arrow_bob_amplitude;
             let arrow_pos = h.pos + Vec3::Y * (cfg.arrow_base_height * h.hero_scale + bob);
             let mut tf = Transform::from_translation(arrow_pos);
-            if let Some(cp) = cam_pos {
-                let to_cam = Vec3::new(cp.x - arrow_pos.x, 0.0, cp.z - arrow_pos.z);
-                if to_cam.length_squared() > 1e-4 {
-                    tf.look_to(-to_cam.normalize(), Vec3::Y);
-                }
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
             }
             commands.spawn((
                 TargetTrackerVfxEntity {
@@ -4742,7 +4859,7 @@ fn update_vision_steal_vfx_system(
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
     let cfg = &config.fx.vision_steal_vfx;
-    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
 
     let mut existing_keys: Vec<(usize, bool)> = Vec::new();
     for (ent, mut vfx, mut tf, mat_h) in &mut vision_q {
@@ -4799,19 +4916,17 @@ fn update_vision_steal_vfx_system(
         vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
         let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
 
-        // چرخش بیلبورد رو به دوربین ایزومتریک
-        if let Some(cp) = cam_pos {
-            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
-            if to_cam.length_squared() > 1e-4 {
-                tf.look_to(-to_cam.normalize(), Vec3::Y);
-            }
+        // بیلبورد سه‌بعدی کامل رو به صفحه دوربین ایزومتریک (بدون زاویه تخت روی زمین)
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
         }
 
-        // اعمال افکت لرزش و پمپاژ مقیاس همزمان روی آیکون چشم و عدد استک
+        // اعمال افکت لرزش و پمپاژ مقیاس در صفحه دید دوربین همزمان روی آیکون چشم و عدد استک
         let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
         let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
         let shake_y = (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
-        tf.translation = base_pos + right * shake_x + Vec3::Y * shake_y;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
         tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
 
         if let Some(mut mat) = vision_mats.get_mut(&mat_h.0) {
@@ -4843,11 +4958,8 @@ fn update_vision_steal_vfx_system(
             };
             let base_pos = h.pos + Vec3::Y * (cfg.base_height * h.hero_scale + extra_y);
             let mut tf = Transform::from_translation(base_pos);
-            if let Some(cp) = cam_pos {
-                let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
-                if to_cam.length_squared() > 1e-4 {
-                    tf.look_to(-to_cam.normalize(), Vec3::Y);
-                }
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
             }
 
             let (core_rgb, edge_rgb, bloom, speed, min_a, max_a, mode_f) = if is_buff {
@@ -5049,7 +5161,7 @@ fn update_blast_mark_vfx_system(
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
     let cfg = &config.fx.blast_mark_vfx;
-    let cam_pos = cam_q.iter().next().map(|gt| gt.translation());
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
 
     let mut existing_slots: Vec<usize> = Vec::new();
     for (ent, mut vfx, mut tf, mat_h) in &mut blast_q {
@@ -5092,18 +5204,16 @@ fn update_blast_mark_vfx_system(
         vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
         let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
 
-        if let Some(cp) = cam_pos {
-            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
-            if to_cam.length_squared() > 1e-4 {
-                tf.look_to(-to_cam.normalize(), Vec3::Y);
-            }
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
         }
 
         let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
         let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
         let shake_y =
             (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
-        tf.translation = base_pos + right * shake_x + Vec3::Y * shake_y;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
         tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
 
         if let Some(mut mat) = blast_mats.get_mut(&mat_h.0) {
@@ -5123,11 +5233,8 @@ fn update_blast_mark_vfx_system(
         let base_pos = h.pos
             + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
         let mut tf = Transform::from_translation(base_pos);
-        if let Some(cp) = cam_pos {
-            let to_cam = Vec3::new(cp.x - base_pos.x, 0.0, cp.z - base_pos.z);
-            if to_cam.length_squared() > 1e-4 {
-                tf.look_to(-to_cam.normalize(), Vec3::Y);
-            }
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
         }
 
         let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
@@ -5173,6 +5280,358 @@ fn update_blast_mark_vfx_system(
             },
         ));
     }
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای ویژگی Venom Slow پیستول هیروی پنجم (hero_venom_alchemist)
+// (آیکون قطره سمی + فلش کندشدن سبز با عدد استک بالای نوار سلامتی + پاشش قطرات سمی از بدن + رد قطرات سبز روی زمین هنگام حرکت)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct VenomSlowUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+    pub state_params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct VenomSlowMaterial {
+    #[uniform(0)]
+    pub uniforms: VenomSlowUniforms,
+}
+
+impl Material for VenomSlowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_venom_slow.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct VenomSlowSplatterUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct VenomSlowSplatterMaterial {
+    #[uniform(0)]
+    pub uniforms: VenomSlowSplatterUniforms,
+}
+
+impl Material for VenomSlowSplatterMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_venom_slow_splatter.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct VenomSlowVfxEntity {
+    slot_index: usize,
+    last_stacks: u32,
+    shake_remaining: f32,
+}
+
+#[derive(Component)]
+struct VenomSlowGroundDecal {
+    timer: Timer,
+    mat_handle: Handle<VenomSlowSplatterMaterial>,
+}
+
+#[derive(Resource, Default)]
+struct VenomSlowTrailState {
+    last_trail_pos: std::collections::HashMap<usize, Vec3>,
+    drip_timers: std::collections::HashMap<usize, f32>,
+    rng_seed: u32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_venom_slow_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    hanabi: Res<HanabiEffectHandles>,
+    sync: Res<TacticalAuraSyncState>,
+    mut trail_state: ResMut<VenomSlowTrailState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut icon_mats: ResMut<Assets<VenomSlowMaterial>>,
+    mut splatter_mats: ResMut<Assets<VenomSlowSplatterMaterial>>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut icon_q: Query<(
+        Entity,
+        &mut VenomSlowVfxEntity,
+        &mut Transform,
+        &MeshMaterial3d<VenomSlowMaterial>,
+    )>,
+    mut decal_q: Query<(Entity, &mut VenomSlowGroundDecal)>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt_dur = time.delta();
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let cfg = &config.fx.venom_slow_vfx;
+    let cam_rot = cam_q.iter().next().map(|gt| gt.rotation());
+    if trail_state.rng_seed == 0 {
+        trail_state.rng_seed = 0x5EED_A1C7;
+    }
+
+    // ۱. به‌روزرسانی عمر لکه‌های قطرات سمی سبز روی زمین
+    for (ent, mut decal) in &mut decal_q {
+        decal.timer.tick(dt_dur);
+        if decal.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+        } else if let Some(mut mat) = splatter_mats.get_mut(&decal.mat_handle) {
+            mat.uniforms.params.x = decal.timer.fraction();
+            mat.uniforms.params.z = t;
+        }
+    }
+
+    // ۲. به‌روزرسانی آیکون سبز سه‌بعدی و عدد استک بالای سر هدف
+    let mut existing_slots: Vec<usize> = Vec::new();
+    for (ent, mut vfx, mut tf, mat_h) in &mut icon_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let active_stacks = hero_opt
+            .filter(|h| !h.is_dead)
+            .map(|h| h.pistol_slow_stacks)
+            .unwrap_or(0);
+
+        if active_stacks == 0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+
+        let h = hero_opt.unwrap();
+        existing_slots.push(vfx.slot_index);
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if active_stacks > vfx.last_stacks {
+            vfx.shake_remaining = cfg.shake_duration_secs;
+            commands.spawn((
+                ParticleEffect::new(hanabi.venom_slow_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+        vfx.last_stacks = active_stacks;
+
+        vfx.shake_remaining = (vfx.shake_remaining - dt).max(0.0);
+        let shake_frac = (vfx.shake_remaining / cfg.shake_duration_secs).clamp(0.0, 1.0);
+
+        if let Some(cr) = cam_rot {
+            tf.rotation = cr;
+        }
+
+        let right = tf.right().as_vec3();
+        let up = tf.up().as_vec3();
+        let shake_x = (t * cfg.shake_frequency).sin() * cfg.shake_amplitude * shake_frac;
+        let shake_y =
+            (t * cfg.shake_frequency * 1.37).cos() * (cfg.shake_amplitude * 0.65) * shake_frac;
+        tf.translation = base_pos + right * shake_x + up * shake_y;
+        tf.scale = Vec3::splat(1.0 + cfg.shake_scale_punch * shake_frac);
+
+        if let Some(mut mat) = icon_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.state_params.x = active_stacks as f32;
+            mat.uniforms.state_params.y = shake_frac;
+        }
+    }
+
+    // ۳. ساخت آیکون جدید + پخش قطرات سمی از بدن هدف + رد قطرات سبز روی زمین هنگام حرکت
+    for h in &sync.heroes {
+        if h.is_dead || h.pistol_slow_stacks == 0 {
+            trail_state.last_trail_pos.remove(&h.slot_index);
+            trail_state.drip_timers.remove(&h.slot_index);
+            continue;
+        }
+
+        let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.vision_steal_buff_stacks > 0 { 1.0 } else { 0.0 })
+            + (if h.blast_mark_stacks > 0 { 1.0 } else { 0.0 });
+        let base_pos = h.pos
+            + Vec3::Y * (cfg.base_height * h.hero_scale + overlap_count * cfg.overlap_y_offset);
+
+        if !existing_slots.contains(&h.slot_index) {
+            let mut tf = Transform::from_translation(base_pos);
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr;
+            }
+            let quad_mesh = meshes.add(Rectangle::new(cfg.quad_width, cfg.quad_height));
+            let mat = icon_mats.add(VenomSlowMaterial {
+                uniforms: VenomSlowUniforms {
+                    core_color: Vec4::new(
+                        cfg.core_color_rgb.0,
+                        cfg.core_color_rgb.1,
+                        cfg.core_color_rgb.2,
+                        cfg.bloom_intensity,
+                    ),
+                    edge_color: Vec4::new(
+                        cfg.edge_color_rgb.0,
+                        cfg.edge_color_rgb.1,
+                        cfg.edge_color_rgb.2,
+                        1.0,
+                    ),
+                    params: Vec4::new(t, cfg.pulse_speed, cfg.min_alpha, cfg.max_alpha),
+                    state_params: Vec4::new(h.pistol_slow_stacks as f32, 1.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                VenomSlowVfxEntity {
+                    slot_index: h.slot_index,
+                    last_stacks: h.pistol_slow_stacks,
+                    shake_remaining: cfg.shake_duration_secs,
+                },
+                Mesh3d(quad_mesh),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+            commands.spawn((
+                ParticleEffect::new(hanabi.venom_slow_stack_burst.clone()),
+                Transform::from_translation(base_pos),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.stack_burst_lifetime_max_secs + cfg.stack_burst_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+
+        // پاشش مداوم قطرات و ذرات سمی سبزرنگ از بدن هدف مسموم با Hanabi
+        let timer_entry = trail_state.drip_timers.entry(h.slot_index).or_insert(0.0);
+        *timer_entry += dt;
+        if *timer_entry >= cfg.body_drip_interval_secs {
+            *timer_entry = 0.0;
+            commands.spawn((
+                ParticleEffect::new(hanabi.venom_slow_body_drip.clone()),
+                Transform::from_translation(h.pos + Vec3::Y * (cfg.body_drip_y_offset * h.hero_scale)),
+                OneShotVfxDespawn {
+                    timer: Timer::from_seconds(
+                        cfg.body_drip_lifetime_max_secs + cfg.body_drip_despawn_margin_secs,
+                        TimerMode::Once,
+                    ),
+                },
+            ));
+        }
+
+        // هنگام راه‌رفتن هدف، قطرات سمی سبزرنگ پشت سرش روی زمین پخش می‌شوند
+        match trail_state.last_trail_pos.get(&h.slot_index).copied() {
+            None => {
+                trail_state.last_trail_pos.insert(h.slot_index, h.pos);
+            }
+            Some(prev_pos) => {
+                let delta_xz = Vec2::new(h.pos.x - prev_pos.x, h.pos.z - prev_pos.z);
+                if delta_xz.length() >= cfg.trail_spawn_distance {
+                    let move_dir = Vec3::new(delta_xz.x, 0.0, delta_xz.y).normalize_or_zero();
+                    let r_ang = next_vfx_rand(&mut trail_state.rng_seed) * std::f32::consts::TAU;
+                    let r_dist = next_vfx_rand(&mut trail_state.rng_seed) * cfg.trail_decal_scatter_radius;
+                    let r_rot = next_vfx_rand(&mut trail_state.rng_seed) * std::f32::consts::TAU;
+                    let r_scl = cfg.trail_decal_min_scale
+                        + next_vfx_rand(&mut trail_state.rng_seed)
+                            * (cfg.trail_decal_max_scale - cfg.trail_decal_min_scale);
+                    let r_seed = next_vfx_rand(&mut trail_state.rng_seed) * 100.0;
+
+                    let ground_y = h.pos.y.max(0.0) + cfg.trail_decal_y_offset;
+                    let decal_pos = Vec3::new(
+                        h.pos.x - move_dir.x * 0.25 + r_ang.cos() * r_dist,
+                        ground_y,
+                        h.pos.z - move_dir.z * 0.25 + r_ang.sin() * r_dist,
+                    );
+                    let mat_h = splatter_mats.add(VenomSlowSplatterMaterial {
+                        uniforms: VenomSlowSplatterUniforms {
+                            core_color: Vec4::new(
+                                cfg.core_color_rgb.0,
+                                cfg.core_color_rgb.1,
+                                cfg.core_color_rgb.2,
+                                cfg.bloom_intensity,
+                            ),
+                            edge_color: Vec4::new(
+                                cfg.edge_color_rgb.0,
+                                cfg.edge_color_rgb.1,
+                                cfg.edge_color_rgb.2,
+                                1.0,
+                            ),
+                            params: Vec4::new(0.0, r_seed, t, cfg.trail_decal_gloss_strength),
+                        },
+                    });
+                    commands.spawn((
+                        Mesh3d(hanabi.blood_decal_mesh.clone()),
+                        MeshMaterial3d(mat_h.clone()),
+                        Transform::from_translation(decal_pos)
+                            .with_rotation(Quat::from_rotation_y(r_rot))
+                            .with_scale(Vec3::new(r_scl, 1.0, r_scl)),
+                        NotShadowCaster,
+                        VenomSlowGroundDecal {
+                            timer: Timer::from_seconds(cfg.trail_decal_lifetime_secs, TimerMode::Once),
+                            mat_handle: mat_h,
+                        },
+                    ));
+
+                    // پاشش همزمان ذرات سمی Hanabi در محل قدم هدف
+                    commands.spawn((
+                        ParticleEffect::new(hanabi.venom_slow_body_drip.clone()),
+                        Transform::from_translation(decal_pos + Vec3::Y * 0.12),
+                        OneShotVfxDespawn {
+                            timer: Timer::from_seconds(
+                                cfg.body_drip_lifetime_max_secs + cfg.body_drip_despawn_margin_secs,
+                                TimerMode::Once,
+                            ),
+                        },
+                    ));
+
+                    trail_state.last_trail_pos.insert(h.slot_index, h.pos);
+                }
+            }
+        }
+    }
+
+    trail_state.last_trail_pos.retain(|slot, _| {
+        sync.heroes
+            .iter()
+            .any(|h| h.slot_index == *slot && !h.is_dead && h.pistol_slow_stacks > 0)
+    });
+    trail_state.drip_timers.retain(|slot, _| {
+        sync.heroes
+            .iter()
+            .any(|h| h.slot_index == *slot && !h.is_dead && h.pistol_slow_stacks > 0)
+    });
 }
 
 // =============================================================================

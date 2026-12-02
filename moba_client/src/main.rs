@@ -237,6 +237,7 @@ fn main() {
             vision_steal_debuff_stacks: 0,
             vision_steal_buff_stacks: 0,
             blast_mark_stacks: 0,
+            pistol_slow_stacks: 0,
             active_buffs: Vec::new(),
         }
     };
@@ -20105,6 +20106,7 @@ fn sync_tactical_aura_snapshots_system(
             vision_steal_debuff_stacks: hero_hud.0.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: hero_hud.0.vision_steal_buff_stacks,
             blast_mark_stacks: hero_hud.0.blast_mark_stacks,
+            pistol_slow_stacks: hero_hud.0.pistol_slow_stacks,
         });
     }
     for rp in &remote_players.0 {
@@ -20125,6 +20127,7 @@ fn sync_tactical_aura_snapshots_system(
             vision_steal_debuff_stacks: rp.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: rp.vision_steal_buff_stacks,
             blast_mark_stacks: rp.blast_mark_stacks,
+            pistol_slow_stacks: rp.pistol_slow_stacks,
         });
     }
 }

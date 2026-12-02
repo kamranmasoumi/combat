@@ -894,6 +894,10 @@ pub enum ClientVfxEvent {
         end: Vec3,
         hit_any: bool,
     },
+    StaminaDrainSplash {
+        pos: Vec3,
+        dir: Vec3,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -934,6 +938,9 @@ struct HanabiEffectHandles {
     target_tracker_smoke: Handle<EffectAsset>,
     vision_steal_debuff_burst: Handle<EffectAsset>,
     vision_steal_buff_burst: Handle<EffectAsset>,
+    stamina_drain_droplets: Handle<EffectAsset>,
+    stamina_air_droplet_mesh: Handle<Mesh>,
+    stamina_air_droplet_mat: Handle<StandardMaterial>,
     trail_mesh: Handle<Mesh>,
     muzzle_flash_mesh: Handle<Mesh>,
     shockwave_ring_mesh: Handle<Mesh>,
@@ -1048,6 +1055,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<TacticalAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<TargetTrackerMaterial>::default())
             .add_plugins(MaterialPlugin::<VisionStealMaterial>::default())
+            .add_plugins(MaterialPlugin::<StaminaDrainSplatterMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
@@ -1082,6 +1090,7 @@ impl Plugin for MobaVfxPlugin {
                     update_tactical_auras_vfx_system,
                     update_target_tracker_vfx_system,
                     update_vision_steal_vfx_system,
+                    update_stamina_drain_decals_system,
                     update_autumn_leaves_scatter_system,
                 )
                     .chain(),
@@ -1524,6 +1533,76 @@ fn init_hanabi_vfx_assets_system(
             (1.0, Vec3::splat(vs_cfg.stack_burst_size_end)),
         ],
     ));
+    let sd_cfg = &config.fx.stamina_drain_vfx;
+    assert_eq!(
+        sd_cfg.shader_path.as_str(),
+        "shaders/vfx_stamina_drain_splatter.wesl",
+        "fx.stamina_drain_vfx.shader_path در config.ron با مسیر شیدر WESL مطابقت ندارد"
+    );
+    let stamina_drain_droplets = effects.add(build_burst_effect(
+        "stamina_drain_droplets",
+        sd_cfg.hanabi_capacity,
+        sd_cfg.hanabi_burst_count,
+        sd_cfg.hanabi_spawn_radius,
+        sd_cfg.hanabi_speed_min,
+        sd_cfg.hanabi_speed_max,
+        sd_cfg.hanabi_lifetime_min_secs,
+        sd_cfg.hanabi_lifetime_max_secs,
+        Vec3::new(0.0, sd_cfg.hanabi_gravity_y, 0.0),
+        sd_cfg.hanabi_drag,
+        &[
+            (
+                0.0,
+                Vec4::new(
+                    sd_cfg.core_color_rgb.0 * sd_cfg.bloom_intensity,
+                    sd_cfg.core_color_rgb.1 * sd_cfg.bloom_intensity,
+                    sd_cfg.core_color_rgb.2 * sd_cfg.bloom_intensity,
+                    1.0,
+                ),
+            ),
+            (
+                0.50,
+                Vec4::new(
+                    sd_cfg.edge_color_rgb.0 * sd_cfg.bloom_intensity * 0.75,
+                    sd_cfg.edge_color_rgb.1 * sd_cfg.bloom_intensity * 0.75,
+                    sd_cfg.edge_color_rgb.2 * sd_cfg.bloom_intensity * 0.75,
+                    0.85,
+                ),
+            ),
+            (
+                1.0,
+                Vec4::new(
+                    sd_cfg.edge_color_rgb.0,
+                    sd_cfg.edge_color_rgb.1,
+                    sd_cfg.edge_color_rgb.2,
+                    0.0,
+                ),
+            ),
+        ],
+        &[
+            (0.0, Vec3::splat(sd_cfg.hanabi_size_start)),
+            (0.45, Vec3::splat(sd_cfg.hanabi_size_mid)),
+            (1.0, Vec3::splat(sd_cfg.hanabi_size_end)),
+        ],
+    ));
+    let stamina_air_droplet_mesh = meshes.add(Sphere::new(sd_cfg.air_droplet_radius));
+    let stamina_air_droplet_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(
+            sd_cfg.core_color_rgb.0,
+            sd_cfg.core_color_rgb.1,
+            sd_cfg.core_color_rgb.2,
+        ),
+        emissive: LinearRgba::new(
+            sd_cfg.core_color_rgb.0 * sd_cfg.bloom_intensity,
+            sd_cfg.core_color_rgb.1 * sd_cfg.bloom_intensity,
+            sd_cfg.core_color_rgb.2 * sd_cfg.bloom_intensity,
+            1.0,
+        ),
+        perceptual_roughness: 0.14,
+        metallic: 0.08,
+        ..default()
+    });
+
     // ۱. دود سریع سر لوله تفنگ (Muzzle Gunsmoke)
     let muzzle_smoke = effects.add(build_burst_effect(
         "muzzle_smoke",
@@ -1913,6 +1992,9 @@ fn init_hanabi_vfx_assets_system(
         target_tracker_smoke,
         vision_steal_debuff_burst,
         vision_steal_buff_burst,
+        stamina_drain_droplets,
+        stamina_air_droplet_mesh,
+        stamina_air_droplet_mat,
         trail_mesh,
         muzzle_flash_mesh,
         shockwave_ring_mesh,
@@ -1937,6 +2019,7 @@ struct VfxProcessMaterials<'w, 's> {
     flash_materials: ResMut<'w, Assets<MuzzleFlashMaterial>>,
     shockwave_materials: ResMut<'w, Assets<ShockwaveRingMaterial>>,
     blood_materials: ResMut<'w, Assets<BloodSplatterMaterial>>,
+    stamina_splatter_materials: ResMut<'w, Assets<StaminaDrainSplatterMaterial>>,
     fireball_materials: ResMut<'w, Assets<ExplosionFireballMaterial>>,
     water_exp_materials: ResMut<'w, Assets<WaterExplosionMaterial>>,
     cam_q: Query<'w, 's, &'static Transform, With<Camera3d>>,
@@ -2845,6 +2928,101 @@ fn process_vfx_events_system(
                     Visibility::default(),
                 ));
             }
+            ClientVfxEvent::StaminaDrainSplash { pos, dir } => {
+                let sd = &config.fx.stamina_drain_vfx;
+
+                // ۱. انفجار ذرات آبی Hanabi با گرانش (پاشش قطرات انرژی استامینا به اطراف)
+                commands.spawn((
+                    ParticleEffect::new(handles.stamina_drain_droplets.clone()),
+                    Transform::from_translation(pos),
+                    OneShotVfxDespawn {
+                        timer: Timer::from_seconds(
+                            sd.hanabi_lifetime_max_secs + sd.hanabi_despawn_margin_secs,
+                            TimerMode::Once,
+                        ),
+                    },
+                ));
+
+                // ۲. قطرات سه‌بعدی آبی درخشان در هوا با پرتاب فیزیکی به اطراف (مشابه قطرات خون)
+                let dir_flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+                let base_dir = if dir_flat == Vec3::ZERO { Vec3::Z } else { dir_flat };
+                for _ in 0..sd.air_droplet_count {
+                    let r1 = next_vfx_rand(&mut rng_seed);
+                    let r2 = next_vfx_rand(&mut rng_seed);
+                    let r3 = next_vfx_rand(&mut rng_seed);
+                    let yaw_spread = (r1 - 0.5) * std::f32::consts::TAU;
+                    let spray_dir = (Quat::from_rotation_y(yaw_spread) * base_dir).normalize();
+                    let speed = sd.air_droplet_speed_min
+                        + r2 * (sd.air_droplet_speed_max - sd.air_droplet_speed_min);
+                    let up_vel = sd.air_droplet_up_min
+                        + r3 * (sd.air_droplet_up_max - sd.air_droplet_up_min);
+                    let life = sd.air_droplet_lifetime_min_secs
+                        + r2 * (sd.air_droplet_lifetime_max_secs - sd.air_droplet_lifetime_min_secs);
+                    let vel = spray_dir * speed + Vec3::Y * up_vel;
+                    commands.spawn((
+                        Mesh3d(handles.stamina_air_droplet_mesh.clone()),
+                        MeshMaterial3d(handles.stamina_air_droplet_mat.clone()),
+                        NotShadowCaster,
+                        particle_physics_bundle(
+                            &config,
+                            pos + Vec3::new((r1 - 0.5) * 0.16, (r2 - 0.5) * 0.16, (r3 - 0.5) * 0.16),
+                            vel,
+                            life,
+                            true,
+                        ),
+                    ));
+                }
+
+                // ۳. لکه‌های پاشش قطرات آبی روی زمین با شیدر vfx_stamina_drain_splatter.wesl
+                let span = (sd.decal_count_max - sd.decal_count_min + 1).max(1);
+                let count = sd.decal_count_min
+                    + ((next_vfx_rand(&mut rng_seed) * span as f32) as u32).min(span - 1);
+                let ground_y = (pos.y - 0.85).max(sd.decal_y_offset);
+                for i in 0..count {
+                    let r_ang = next_vfx_rand(&mut rng_seed) * std::f32::consts::TAU;
+                    let r_dist = next_vfx_rand(&mut rng_seed) * sd.decal_scatter_radius;
+                    let r_rot = next_vfx_rand(&mut rng_seed) * std::f32::consts::TAU;
+                    let r_scl = sd.decal_min_scale
+                        + next_vfx_rand(&mut rng_seed) * (sd.decal_max_scale - sd.decal_min_scale);
+                    let r_stretch = 1.12 + next_vfx_rand(&mut rng_seed) * 0.65;
+                    let r_seed = next_vfx_rand(&mut rng_seed) * 100.0;
+                    let offset = base_dir * (0.20 + r_dist * 0.75)
+                        + Vec3::new(
+                            r_ang.cos() * r_dist * 0.72,
+                            0.004 * (i as f32 + 1.0),
+                            r_ang.sin() * r_dist * 0.72,
+                        );
+                    let mat_h = mats.stamina_splatter_materials.add(StaminaDrainSplatterMaterial {
+                        uniforms: StaminaDrainSplatterUniforms {
+                            core_color: Vec4::new(
+                                sd.core_color_rgb.0,
+                                sd.core_color_rgb.1,
+                                sd.core_color_rgb.2,
+                                sd.bloom_intensity,
+                            ),
+                            edge_color: Vec4::new(
+                                sd.edge_color_rgb.0,
+                                sd.edge_color_rgb.1,
+                                sd.edge_color_rgb.2,
+                                1.0,
+                            ),
+                            params: Vec4::new(0.0, r_seed, r_stretch, sd.gloss_strength),
+                        },
+                    });
+                    commands.spawn((
+                        Mesh3d(handles.blood_decal_mesh.clone()),
+                        MeshMaterial3d(mat_h.clone()),
+                        Transform::from_translation(Vec3::new(pos.x, ground_y, pos.z) + offset)
+                            .with_rotation(Quat::from_rotation_y(r_rot))
+                            .with_scale(Vec3::new(r_scl * r_stretch, 1.0, r_scl)),
+                        NotShadowCaster,
+                        StaminaDrainGroundDecal {
+                            timer: Timer::from_seconds(sd.decal_lifetime_secs, TimerMode::Once),
+                            mat_handle: mat_h,
+                        },
+                    ));
+                }
+            }
         }
     }
 }
@@ -2885,6 +3063,7 @@ fn cleanup_ingame_vfx_on_exit_system(
     mut tracker_smoke: ResMut<TargetTrackerSmokeTrailState>,
     tracker_q: Query<Entity, With<TargetTrackerVfxEntity>>,
     vision_q: Query<Entity, With<VisionStealVfxEntity>>,
+    stamina_decal_q: Query<Entity, With<StaminaDrainGroundDecal>>,
     q: VfxLifetimeQueries,
 ) {
     queue.0.clear();
@@ -2893,6 +3072,9 @@ fn cleanup_ingame_vfx_on_exit_system(
         safe_despawn(&mut commands, ent);
     }
     for ent in &vision_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &stamina_decal_q {
         safe_despawn(&mut commands, ent);
     }
     let mut to_despawn = std::collections::HashSet::new();
@@ -4668,6 +4850,70 @@ fn update_vision_steal_vfx_system(
                     ),
                 },
             ));
+        }
+    }
+}
+
+
+// =============================================================================
+// سیستم افکت WESL + Hanabi برای ویژگی Stamina Drain پیستول هیروی سوم (hero_iron_breaker)
+// (پاشش قطرات آبی درخشان در هوا با Hanabi و قطرات فیزیکی + لکه‌های پاشش آبی روی زمین)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct StaminaDrainSplatterUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct StaminaDrainSplatterMaterial {
+    #[uniform(0)]
+    pub uniforms: StaminaDrainSplatterUniforms,
+}
+
+impl Material for StaminaDrainSplatterMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_stamina_drain_splatter.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct StaminaDrainGroundDecal {
+    timer: Timer,
+    mat_handle: Handle<StaminaDrainSplatterMaterial>,
+}
+
+fn update_stamina_drain_decals_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    mut mats: ResMut<Assets<StaminaDrainSplatterMaterial>>,
+    mut decals: Query<(Entity, &mut StaminaDrainGroundDecal)>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+    let dt = time.delta();
+    for (ent, mut decal) in &mut decals {
+        decal.timer.tick(dt);
+        if decal.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+        } else if let Some(mut mat) = mats.get_mut(&decal.mat_handle) {
+            mat.uniforms.params.x = decal.timer.fraction();
         }
     }
 }

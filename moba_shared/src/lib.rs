@@ -747,6 +747,29 @@ impl GameConfig {
         assert!(vs.stack_burst_drag.is_finite() && vs.stack_burst_drag >= 0.0, "vision_steal_vfx.stack_burst_drag نامعتبر است");
         assert!(vs.stack_burst_despawn_margin_secs.is_finite() && vs.stack_burst_despawn_margin_secs >= 0.0, "vision_steal_vfx.stack_burst_despawn_margin_secs نامعتبر است");
         assert!(vs.stack_burst_size_start.is_finite() && vs.stack_burst_size_start > 0.0 && vs.stack_burst_size_end.is_finite() && vs.stack_burst_size_end > 0.0, "vision_steal_vfx.stack_burst_size باید مثبت باشد");
+        let sd = &self.fx.stamina_drain_vfx;
+        assert!(!sd.shader_path.trim().is_empty(), "stamina_drain_vfx.shader_path نمی‌تواند خالی باشد");
+        assert!(sd.bloom_intensity.is_finite() && sd.bloom_intensity > 0.0, "stamina_drain_vfx.bloom_intensity باید مثبت باشد");
+        assert!(sd.gloss_strength.is_finite() && sd.gloss_strength >= 0.0 && sd.gloss_strength <= 2.0, "stamina_drain_vfx.gloss_strength نامعتبر است");
+        assert!(sd.decal_count_min > 0 && sd.decal_count_max >= sd.decal_count_min, "stamina_drain_vfx.decal_count نامعتبر است");
+        assert!(sd.decal_min_scale.is_finite() && sd.decal_min_scale > 0.0 && sd.decal_max_scale.is_finite() && sd.decal_max_scale >= sd.decal_min_scale, "stamina_drain_vfx.decal_scale نامعتبر است");
+        assert!(sd.decal_scatter_radius.is_finite() && sd.decal_scatter_radius > 0.0, "stamina_drain_vfx.decal_scatter_radius باید مثبت باشد");
+        assert!(sd.decal_lifetime_secs.is_finite() && sd.decal_lifetime_secs > 0.0, "stamina_drain_vfx.decal_lifetime_secs باید مثبت باشد");
+        assert!(sd.decal_y_offset.is_finite() && sd.decal_y_offset >= 0.0, "stamina_drain_vfx.decal_y_offset نامعتبر است");
+        assert!(sd.air_droplet_count > 0, "stamina_drain_vfx.air_droplet_count باید مثبت باشد");
+        assert!(sd.air_droplet_radius.is_finite() && sd.air_droplet_radius > 0.0, "stamina_drain_vfx.air_droplet_radius باید مثبت باشد");
+        assert!(sd.air_droplet_speed_min.is_finite() && sd.air_droplet_speed_max.is_finite() && sd.air_droplet_speed_min >= 0.0 && sd.air_droplet_speed_max >= sd.air_droplet_speed_min, "stamina_drain_vfx.air_droplet_speed نامعتبر است");
+        assert!(sd.air_droplet_up_min.is_finite() && sd.air_droplet_up_max.is_finite() && sd.air_droplet_up_max >= sd.air_droplet_up_min, "stamina_drain_vfx.air_droplet_up نامعتبر است");
+        assert!(sd.air_droplet_lifetime_min_secs.is_finite() && sd.air_droplet_lifetime_max_secs.is_finite() && sd.air_droplet_lifetime_min_secs > 0.0 && sd.air_droplet_lifetime_max_secs >= sd.air_droplet_lifetime_min_secs, "stamina_drain_vfx.air_droplet_lifetime نامعتبر است");
+        assert!(sd.hanabi_capacity > 0, "stamina_drain_vfx.hanabi_capacity باید مثبت باشد");
+        assert!(sd.hanabi_burst_count.is_finite() && sd.hanabi_burst_count > 0.0, "stamina_drain_vfx.hanabi_burst_count باید مثبت باشد");
+        assert!(sd.hanabi_spawn_radius.is_finite() && sd.hanabi_spawn_radius > 0.0, "stamina_drain_vfx.hanabi_spawn_radius باید مثبت باشد");
+        assert!(sd.hanabi_speed_min.is_finite() && sd.hanabi_speed_max.is_finite() && sd.hanabi_speed_min >= 0.0 && sd.hanabi_speed_max >= sd.hanabi_speed_min, "stamina_drain_vfx.hanabi_speed نامعتبر است");
+        assert!(sd.hanabi_lifetime_min_secs.is_finite() && sd.hanabi_lifetime_max_secs.is_finite() && sd.hanabi_lifetime_min_secs > 0.0 && sd.hanabi_lifetime_max_secs >= sd.hanabi_lifetime_min_secs, "stamina_drain_vfx.hanabi_lifetime نامعتبر است");
+        assert!(sd.hanabi_gravity_y.is_finite(), "stamina_drain_vfx.hanabi_gravity_y نامعتبر است");
+        assert!(sd.hanabi_drag.is_finite() && sd.hanabi_drag >= 0.0, "stamina_drain_vfx.hanabi_drag نامعتبر است");
+        assert!(sd.hanabi_despawn_margin_secs.is_finite() && sd.hanabi_despawn_margin_secs >= 0.0, "stamina_drain_vfx.hanabi_despawn_margin_secs نامعتبر است");
+        assert!(sd.hanabi_size_start.is_finite() && sd.hanabi_size_start > 0.0 && sd.hanabi_size_mid.is_finite() && sd.hanabi_size_mid > 0.0 && sd.hanabi_size_end.is_finite() && sd.hanabi_size_end > 0.0, "stamina_drain_vfx.hanabi_size باید مثبت باشد");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3461,6 +3484,43 @@ pub struct VisionStealVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct StaminaDrainVfxConfig {
+    pub shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub gloss_strength: f32,
+    pub decal_count_min: u32,
+    pub decal_count_max: u32,
+    pub decal_min_scale: f32,
+    pub decal_max_scale: f32,
+    pub decal_scatter_radius: f32,
+    pub decal_lifetime_secs: f32,
+    pub decal_y_offset: f32,
+    pub air_droplet_count: u32,
+    pub air_droplet_radius: f32,
+    pub air_droplet_speed_min: f32,
+    pub air_droplet_speed_max: f32,
+    pub air_droplet_up_min: f32,
+    pub air_droplet_up_max: f32,
+    pub air_droplet_lifetime_min_secs: f32,
+    pub air_droplet_lifetime_max_secs: f32,
+    pub hanabi_capacity: u32,
+    pub hanabi_burst_count: f32,
+    pub hanabi_spawn_radius: f32,
+    pub hanabi_speed_min: f32,
+    pub hanabi_speed_max: f32,
+    pub hanabi_lifetime_min_secs: f32,
+    pub hanabi_lifetime_max_secs: f32,
+    pub hanabi_gravity_y: f32,
+    pub hanabi_drag: f32,
+    pub hanabi_despawn_margin_secs: f32,
+    pub hanabi_size_start: f32,
+    pub hanabi_size_mid: f32,
+    pub hanabi_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3497,6 +3557,7 @@ pub struct FxConfig {
     pub grenade_explosion_vfx: GrenadeExplosionVfxConfig,
     pub target_tracker_vfx: TargetTrackerVfxConfig,
     pub vision_steal_vfx: VisionStealVfxConfig,
+    pub stamina_drain_vfx: StaminaDrainVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4182,6 +4243,10 @@ pub enum GameplayFxEvent {
         pos: Vec3,
         text: String,
         color_rgb: (f32, f32, f32),
+    },
+    StaminaDrainSplash {
+        pos: Vec3,
+        dir: Vec3,
     },
     TacticalPulse {
         pos: Vec3,
@@ -12661,6 +12726,7 @@ impl AuthoritativeWorldState {
                         || fow.is_world_pos_visible(config, *pos)
                 }
                 GameplayFxEvent::CombatPopup { pos, .. }
+                | GameplayFxEvent::StaminaDrainSplash { pos, .. }
                 | GameplayFxEvent::TacticalPulse { pos, .. }
                 | GameplayFxEvent::DamageNumber { pos, .. }
                 | GameplayFxEvent::EvadeMiss { pos }
@@ -19704,13 +19770,12 @@ fn shared_authoritative_react_system(
                 }
             }
             if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_stamina_drain > 0.0 {
-                let (v_slot, actual_drained, new_stamina, new_exhausted, became_exhausted) = {
+                let (v_slot, actual_drained, new_stamina, new_exhausted) = {
                     let victim = &mut world.players[enemy_idx];
                     let old_stamina = victim.hero_stamina;
                     let drained_to = (old_stamina - bullet.on_hit_stamina_drain).max(0.0);
                     let actual = old_stamina - drained_to;
                     victim.hero_stamina = drained_to;
-                    let was_exhausted = victim.stamina_exhausted;
                     if drained_to <= 0.0 {
                         victim.stamina_exhausted = true;
                     }
@@ -19719,7 +19784,6 @@ fn shared_authoritative_react_system(
                         actual,
                         victim.hero_stamina,
                         victim.stamina_exhausted,
-                        !was_exhausted && victim.stamina_exhausted,
                     )
                 };
                 if v_slot == world.active_slot {
@@ -19727,15 +19791,9 @@ fn shared_authoritative_react_system(
                     world.stamina_exhausted = new_exhausted;
                 }
                 if actual_drained > 0.0 {
-                    let popup_text = if became_exhausted {
-                        format!("-{:.0} STM (EXHAUSTED)", actual_drained)
-                    } else {
-                        format!("-{:.0} STM", actual_drained)
-                    };
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: impact_pos + Vec3::Y * 1.9,
-                        text: popup_text,
-                        color_rgb: items_cfg.stat_limits.stamina_drain_debuff_bar_color_rgb,
+                    world.pending_fx.push(GameplayFxEvent::StaminaDrainSplash {
+                        pos: impact_pos,
+                        dir: bullet.velocity.normalize_or_zero(),
                     });
                 }
             }

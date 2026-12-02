@@ -5407,6 +5407,9 @@ fn spawn_fx_from_server_event(
         GameplayFxEvent::ShadowBladeEnded { slot_index: _, pos } => {
             audio_q.0.push(ClientAudioEvent::ShadowBladeEnd { pos });
         }
+        GameplayFxEvent::StaminaDrainSplash { pos, dir } => {
+            vfx_q.0.push(ClientVfxEvent::StaminaDrainSplash { pos, dir });
+        }
         GameplayFxEvent::CombatPopup {
             pos,
             text,

@@ -560,6 +560,7 @@ fn demo_server_send_snapshot_system(
         match_state.dirty = false;
     }
 
+    world.advance_snapshot_tick();
     let snap = world.build_snapshot_for_slot(&config, &items_config, ctrl);
     demo.serialize_buf.clear();
     if bincode::serialize_into(&mut demo.serialize_buf, &snap).is_ok() {

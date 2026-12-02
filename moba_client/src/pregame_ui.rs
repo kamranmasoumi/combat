@@ -38,6 +38,7 @@ use std::f32::consts::TAU;
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AppScreenState {
     #[default]
+    BootLoading,
     PreGame,
     InGame,
 }

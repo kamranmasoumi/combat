@@ -597,12 +597,12 @@ fn rebuild_updater_ui_system(
     watermark_q: Query<Entity, With<VersionWatermarkRoot>>,
     modal_q: Query<Entity, With<UpdaterModalRoot>>,
 ) {
-    let in_game = *screen.get() == AppScreenState::InGame;
+    let hide_updater_ui = *screen.get() != AppScreenState::PreGame;
     let has_active_ranked_match = pregame
         .as_ref()
         .is_some_and(|pg| pg.active_match.is_some());
 
-    if in_game {
+    if hide_updater_ui {
         // در میانه نبرد هیچ‌گونه مودال مسدودکننده‌ای نمایش داده نمی‌شود
         for e in &modal_q {
             commands.entity(e).despawn();

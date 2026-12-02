@@ -529,6 +529,7 @@ pub struct GameConfig {
     pub scoreboard: ScoreboardConfig,
     pub audio: AudioConfig,
     pub network: NetworkConfig,
+    pub performance: PerformanceConfig,
     pub window: WindowConfig,
     pub camera: CameraConfig,
     pub lighting: LightingConfig,
@@ -569,6 +570,7 @@ impl GameConfig {
         cfg.validate_barracks();
         cfg.validate_ancients();
         cfg.validate_chat();
+        cfg.validate_performance();
         cfg.validate_scoreboard();
         cfg.validate_audio();
         cfg.validate_weather();
@@ -2683,6 +2685,88 @@ pub fn create_shared_renet_client(net: &NetworkConfig) -> (RenetClient, NetcodeC
     (client, transport)
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PresentModeSetting {
+    AutoVsync,
+    Fifo,
+    Mailbox,
+    AutoNoVsync,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PerformanceConfig {
+    pub present_mode: PresentModeSetting,
+    pub in_game_unfocused_fps_cap: f64,
+    pub ui_focused_fps_cap: f64,
+    pub ui_unfocused_fps_cap: f64,
+    pub immediate_action_input_flush_enabled: bool,
+    pub immediate_input_min_interval_ms: f32,
+    pub shadow_num_cascades: usize,
+    pub shadow_min_distance: f32,
+    pub shadow_max_distance: f32,
+    pub shadow_first_cascade_far_bound: f32,
+    pub shadow_overlap_proportion: f32,
+    pub hud_refresh_interval_secs: f32,
+    pub minimap_refresh_interval_secs: f32,
+    pub overhead_bars_max_camera_distance: f32,
+    pub waterfall_mist_cull_distance: f32,
+    pub waterfall_mist_max_active: usize,
+    pub glb_water_anim_cull_distance: f32,
+    pub vfx_max_camera_distance: f32,
+    pub vfx_max_active_lights: usize,
+    pub vfx_max_active_hanabi: usize,
+    pub vfx_max_active_trails: usize,
+    pub vfx_max_active_rings: usize,
+    pub vfx_max_active_blood_decals: usize,
+    pub vfx_max_pooled_trail_mats: usize,
+    pub vfx_max_pooled_flash_mats: usize,
+    pub vfx_max_pooled_ring_mats: usize,
+    pub vfx_max_pooled_blood_mats: usize,
+    pub shop_buff_gradient_refresh_interval_secs: f32,
+    pub boot_preload_max_wait_secs: f32,
+    pub boot_shader_prewarm_frames: u32,
+}
+
+impl GameConfig {
+    fn validate_performance(&self) {
+        let p = &self.performance;
+        assert!(
+            p.in_game_unfocused_fps_cap > 0.0 && p.ui_focused_fps_cap > 0.0 && p.ui_unfocused_fps_cap > 0.0,
+            "خطای بحرانی کانفیگ: مقادیر fps_cap در performance باید بزرگ‌تر از صفر باشند!"
+        );
+        assert!(
+            p.immediate_input_min_interval_ms >= 0.0,
+            "خطای بحرانی کانفیگ: immediate_input_min_interval_ms نباید منفی باشد!"
+        );
+        assert!(
+            (1..=4).contains(&p.shadow_num_cascades)
+                && p.shadow_min_distance > 0.0
+                && p.shadow_max_distance > p.shadow_first_cascade_far_bound
+                && p.shadow_first_cascade_far_bound > p.shadow_min_distance
+                && (0.0..1.0).contains(&p.shadow_overlap_proportion),
+            "خطای بحرانی کانفیگ: پارامترهای shadow_* در performance نامعتبر هستند!"
+        );
+        assert!(
+            p.hud_refresh_interval_secs > 0.0
+                && p.minimap_refresh_interval_secs > 0.0
+                && p.overhead_bars_max_camera_distance > 0.0
+                && p.waterfall_mist_cull_distance > 0.0
+                && p.waterfall_mist_max_active > 0
+                && p.glb_water_anim_cull_distance > 0.0
+                && p.vfx_max_camera_distance > 0.0
+                && p.vfx_max_active_lights > 0
+                && p.vfx_max_active_hanabi > 0
+                && p.vfx_max_active_trails > 0
+                && p.vfx_max_active_rings > 0
+                && p.vfx_max_active_blood_decals > 0
+                && p.shop_buff_gradient_refresh_interval_secs > 0.0
+                && p.boot_preload_max_wait_secs > 0.0
+                && p.boot_shader_prewarm_frames > 0,
+            "خطای بحرانی کانفیگ: تمام سقف‌ها و بازه‌های زمانی performance باید معتبر و غیرصفر باشند!"
+        );
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct WindowConfig {
     pub title: String,
@@ -4583,6 +4667,15 @@ impl ClientInputCommand {
         self.space_just_pressed |= newer.space_just_pressed;
         self.switch_weapon_just_pressed |= newer.switch_weapon_just_pressed;
         self.fire_just_pressed |= newer.fire_just_pressed;
+    }
+
+    pub fn has_urgent_action(&self) -> bool {
+        self.fire_just_pressed
+            || self.grenade_just_pressed
+            || self.space_just_pressed
+            || self.reload_just_pressed
+            || self.switch_weapon_just_pressed
+            || self.toggle_crouch_just_pressed
     }
 
     pub fn consume_just_pressed(&mut self) {
@@ -13679,8 +13772,12 @@ impl AuthoritativeWorldState {
         self.fog_of_war = SharedFogOfWar::from_config(config, hero.team);
     }
 
-    pub fn build_snapshot(&mut self, config: &GameConfig, items_cfg: &ItemsConfig) -> ServerWorldSnapshot {
+    /// افزایش تیک اسنپ‌شات دقیقاً یک‌بار در هر تیک شبیه‌سازی سرور (نه به‌ازای هر بازیکن یا تماشاگر)
+    pub fn advance_snapshot_tick(&mut self) {
         self.tick += 1;
+    }
+
+    pub fn build_snapshot(&mut self, config: &GameConfig, items_cfg: &ItemsConfig) -> ServerWorldSnapshot {
         ServerWorldSnapshot {
             tick: self.tick,
             match_elapsed_secs: self.match_elapsed_secs,

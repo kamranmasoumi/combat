@@ -1574,6 +1574,7 @@ fn server_send_snapshot_system(
     }
 
     if match_state.phase == MatchPhase::InGame {
+        world.advance_snapshot_tick();
         for p in &match_state.players {
             if let (true, Some(cid)) = (p.connected, p.client_id) {
                 let snap = world.build_snapshot_for_slot(&config, &items_config, p.slot_index);

@@ -115,6 +115,22 @@ fn load_client_items_config() -> (ItemsConfig, bool) {
     }
 }
 
+fn present_mode_from_config(mode: moba_shared::PresentModeSetting) -> PresentMode {
+    match mode {
+        moba_shared::PresentModeSetting::AutoVsync => PresentMode::AutoVsync,
+        moba_shared::PresentModeSetting::Fifo => PresentMode::Fifo,
+        moba_shared::PresentModeSetting::Mailbox => PresentMode::Mailbox,
+        moba_shared::PresentModeSetting::AutoNoVsync => PresentMode::AutoNoVsync,
+    }
+}
+
+#[inline]
+fn set_text_if_changed(text: &mut Text, next: &str) {
+    if text.as_str() != next {
+        **text = next.to_string();
+    }
+}
+
 fn main() {
     let (mut config, has_local_config) = load_client_config();
     let (items_config, has_local_items) = load_client_items_config();
@@ -249,8 +265,12 @@ fn main() {
     };
 
     let (wgpu_settings, gpu_guard) = build_wgpu_settings_with_guard();
+    let configured_present_mode = present_mode_from_config(config.performance.present_mode);
+    let enable_render_diagnostics = config.telemetry.show_detailed_render_stats;
+    let in_game_unfocused_fps = config.performance.in_game_unfocused_fps_cap;
 
-    App::new()
+    let mut app = App::new();
+    app
         .set_error_handler(bevy::ecs::error::warn)
         .add_plugins(
             DefaultPlugins
@@ -262,7 +282,7 @@ fn main() {
                     primary_window: Some(Window {
                         title: config.window.title.clone(),
                         resolution: WindowResolution::new(config.window.width, config.window.height),
-                        present_mode: PresentMode::AutoVsync,
+                        present_mode: configured_present_mode,
                         mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
                         ..default()
                     }),
@@ -285,11 +305,20 @@ fn main() {
             has_local_config,
             has_local_items,
         })
-        .insert_state(if has_cli_server {
+        .insert_state(AppScreenState::BootLoading)
+        .insert_resource(BootTargetState(if has_cli_server {
             AppScreenState::InGame
         } else {
             AppScreenState::PreGame
-        })
+        }))
+        .init_resource::<GlobalPreloadedAssets>()
+        .init_resource::<BootLoadingState>()
+        .add_systems(OnEnter(AppScreenState::BootLoading), on_enter_boot_loading_system)
+        .add_systems(
+            Update,
+            update_boot_loading_system.run_if(in_state(AppScreenState::BootLoading)),
+        )
+        .add_systems(OnExit(AppScreenState::BootLoading), on_exit_boot_loading_system)
         .insert_resource(backend_client)
         .add_plugins(PreGamePlugin)
         .add_plugins(demo_client::DemoHeroClientPlugin)
@@ -299,7 +328,6 @@ fn main() {
         .add_plugins((
             FrameTimeDiagnosticsPlugin::default(),
             EntityCountDiagnosticsPlugin::default(),
-            RenderDiagnosticsPlugin,
         ))
         .insert_resource(ClientNetwork { client, transport })
         .insert_resource(render_state)
@@ -357,7 +385,12 @@ fn main() {
         .add_plugins(MobaVfxPlugin)
         .add_plugins(MaterialPlugin::<OcclusionEdgeMaterial>::default())
         .add_plugins(MaterialPlugin::<TerrainCutoutMaterial>::default())
-        .insert_resource(bevy::winit::WinitSettings::game())
+        .insert_resource(bevy::winit::WinitSettings {
+            focused_mode: bevy::winit::UpdateMode::Continuous,
+            unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(
+                std::time::Duration::from_secs_f64(1.0 / in_game_unfocused_fps),
+            ),
+        })
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .add_plugins(MobaSharedPhysicsPlugin {
             role: PhysicsRole::Client,
@@ -375,6 +408,7 @@ fn main() {
             (
                 grenade_preview_input_system,
                 client_sample_input_system,
+                client_urgent_input_flush_system,
             )
                 .chain()
                 .run_if(in_state(AppScreenState::InGame)),
@@ -508,7 +542,11 @@ fn main() {
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(AppScreenState::InGame)),
         )
-        .run();
+;
+    if enable_render_diagnostics {
+        app.add_plugins(RenderDiagnosticsPlugin);
+    }
+    app.run();
 }
 
 #[derive(Resource)]
@@ -1023,7 +1061,9 @@ struct FogOfWarState {
     alpha_grid: Vec<f32>,
     blurred_target: Vec<f32>,
     blur_scratch: Vec<f32>,
+    clear_mask: Vec<bool>,
     target_dirty: bool,
+    is_fading: bool,
     fog_image: Handle<Image>,
 }
 
@@ -1587,11 +1627,11 @@ fn setup_scene(
         },
         Transform::from_translation(light_pos).looking_at(Vec3::ZERO, Vec3::Y),
         CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            minimum_distance: 0.5,
-            maximum_distance: 85.0,
-            first_cascade_far_bound: 28.0,
-            overlap_proportion: 0.15,
+            num_cascades: config.performance.shadow_num_cascades,
+            minimum_distance: config.performance.shadow_min_distance,
+            maximum_distance: config.performance.shadow_max_distance,
+            first_cascade_far_bound: config.performance.shadow_first_cascade_far_bound,
+            overlap_proportion: config.performance.shadow_overlap_proportion,
         }
         .build(),
     ));
@@ -4517,17 +4557,59 @@ fn client_sample_input_system(
     }
 }
 
+/// ارسال فوری اکشن‌های لحظه‌ای بازیکن (شلیک، نارنجک، پرش، ریلود، تعویض سلاح، نشستن)
+/// در همان فریم فشرده‌شدن کلید، بدون انتظار تا تیک بعدی FixedUpdate (کاهش تاخیر ورودی تا ۱۶ms)
+fn client_urgent_input_flush_system(
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    mut net: ResMut<ClientNetwork>,
+    spectator: Res<ClientSpectatorState>,
+    mut prediction: ResMut<ClientPhysicsPredictionState>,
+    mut last_urgent_send_secs: Local<f32>,
+    mut scratch_buf: Local<Vec<u8>>,
+) {
+    if !config.performance.immediate_action_input_flush_enabled || spectator.is_spectator {
+        return;
+    }
+    if !net.client.is_connected() {
+        return;
+    }
+    let Some(ref mut cmd) = prediction.latest_input else {
+        return;
+    };
+    if !cmd.has_urgent_action() {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let min_interval_secs = config.performance.immediate_input_min_interval_ms * 0.001;
+    if now - *last_urgent_send_secs < min_interval_secs {
+        return;
+    }
+    scratch_buf.clear();
+    bincode::serialize_into(&mut *scratch_buf, cmd)
+        .expect("خطای بحرانی کلاینت: سریالایز کردن ورودی فوری شکست خورد");
+    let net = &mut *net;
+    net.client
+        .send_message(CHANNEL_UNRELIABLE_STATE, scratch_buf.as_slice().to_vec());
+    let _ = net.transport.send_packets(&mut net.client);
+    cmd.consume_just_pressed();
+    *last_urgent_send_secs = now;
+}
+
 fn client_flush_input_to_server_system(
     mut net: ResMut<ClientNetwork>,
     spectator: Res<ClientSpectatorState>,
     mut prediction: ResMut<ClientPhysicsPredictionState>,
+    mut scratch_buf: Local<Vec<u8>>,
 ) {
     let net = &mut *net;
     if net.client.is_connected() && !spectator.is_spectator {
         if let Some(ref mut cmd) = prediction.latest_input {
-            let bytes = bincode::serialize(cmd)
+            scratch_buf.clear();
+            bincode::serialize_into(&mut *scratch_buf, cmd)
                 .expect("خطای بحرانی کلاینت: سریالایز کردن ورودی شکست خورد");
-            net.client.send_message(CHANNEL_UNRELIABLE_STATE, bytes);
+            net.client
+                .send_message(CHANNEL_UNRELIABLE_STATE, scratch_buf.as_slice().to_vec());
             cmd.consume_just_pressed();
         }
     }
@@ -4616,7 +4698,7 @@ fn client_receive_snapshot_and_sync_system(
 
     let mut latest_snapshot: Option<ServerWorldSnapshot> = None;
     let mut all_fx_events: Vec<GameplayFxEvent> = Vec::new();
-    let mut received_state_packets: u64 = 0;
+    let max_continuous_tick_gap = (config.network.server_tick_rate_hz.round() as u64).max(1);
 
     if net.client.is_connected() {
         while let Some(message) = net.client.receive_message(CHANNEL_RELIABLE_FX) {
@@ -4628,7 +4710,23 @@ fn client_receive_snapshot_and_sync_system(
         while let Some(message) = net.client.receive_message(CHANNEL_UNRELIABLE_STATE) {
             let snap: ServerWorldSnapshot = bincode::deserialize(&message)
                 .expect("خطای بحرانی کلاینت: پکت Snapshot دریافتی از سرور نامعتبر است");
-            received_state_packets += 1;
+            if hud_sync.spectator.is_spectator {
+                hud_sync.telemetry.tick_gaps_window.clear();
+                hud_sync.telemetry.packet_loss_in_pct = 0.0;
+                hud_sync.telemetry.last_server_tick = None;
+            } else {
+                if let Some(prev_tick) = hud_sync.telemetry.last_server_tick {
+                    if snap.tick > prev_tick {
+                        let gap = snap.tick - prev_tick;
+                        if gap <= max_continuous_tick_gap {
+                            hud_sync.telemetry.tick_gaps_window.push(gap);
+                        }
+                        hud_sync.telemetry.last_server_tick = Some(snap.tick);
+                    }
+                } else {
+                    hud_sync.telemetry.last_server_tick = Some(snap.tick);
+                }
+            }
             latest_snapshot = Some(snap);
         }
     }
@@ -4732,27 +4830,10 @@ fn client_receive_snapshot_and_sync_system(
         prediction.latest_authoritative_feet_pos = Some(snap.soldier_pos);
         hud_sync.pause_state.0 = snap.pause.clone();
         if hud_sync.spectator.is_spectator {
-            hud_sync.telemetry.in_expected_window = 0;
-            hud_sync.telemetry.in_lost_window = 0;
+            hud_sync.telemetry.tick_gaps_window.clear();
             hud_sync.telemetry.packet_loss_in_pct = 0.0;
-            hud_sync.telemetry.min_tick_step = None;
-        } else if let Some(prev_tick) = hud_sync.telemetry.last_server_tick {
-            if snap.tick > prev_tick {
-                let delta = snap.tick - prev_tick;
-                let received = received_state_packets.max(1);
-                let per_pkt_delta = (delta / received).max(1);
-                let step = match hud_sync.telemetry.min_tick_step {
-                    Some(s) => s.min(per_pkt_delta),
-                    None => per_pkt_delta,
-                };
-                hud_sync.telemetry.min_tick_step = Some(step.max(1));
-                let step_val = hud_sync.telemetry.min_tick_step.unwrap_or(1).max(1);
-                let expected = (delta / step_val).max(received);
-                hud_sync.telemetry.in_expected_window += expected;
-                hud_sync.telemetry.in_lost_window += expected.saturating_sub(received);
-            }
+            hud_sync.telemetry.last_server_tick = None;
         }
-        hud_sync.telemetry.last_server_tick = Some(snap.tick);
 
         // آشتی‌سازی فیزیکی در FixedUpdate (client_reconcile_fixed_system) انجام می‌شود تا نوسان 60Hz/128Hz رخ ندهد
 
@@ -7240,9 +7321,12 @@ fn minimap_interaction_system(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn minimap_overlay_update_system(
     mut commands: Commands,
-    config: Res<GameConfig>,
-    render_state: Res<ClientRenderState>,
-    hero_hud: Res<LatestHeroSnapshot>,
+    (time, config, render_state, hero_hud): (
+        Res<Time>,
+        Res<GameConfig>,
+        Res<ClientRenderState>,
+        Res<LatestHeroSnapshot>,
+    ),
     latest_creeps: Res<LatestCreeps>,
     latest_couriers: Res<LatestCouriers>,
     match_flow: Res<ClientMatchFlow>,
@@ -7297,7 +7381,15 @@ fn minimap_overlay_update_system(
             Without<MinimapCreepDot>,
         ),
     >,
+    mut minimap_cache: Local<(f32, HashMap<usize, (bool, bool, Vec3)>)>,
 ) {
+    let (refresh_accum, target_lookup) = &mut *minimap_cache;
+    *refresh_accum += time.delta_secs();
+    if *refresh_accum < config.performance.minimap_refresh_interval_secs {
+        return;
+    }
+    *refresh_accum = 0.0;
+
     let soldier_pos = soldier_query
         .single()
         .map(|tf| tf.translation)
@@ -7318,15 +7410,29 @@ fn minimap_overlay_update_system(
         cam_node.top = px((uv.y * MINIMAP_HEIGHT_PX - box_h * 0.5).clamp(0.0, MINIMAP_HEIGHT_PX - box_h));
     }
 
+    target_lookup.clear();
+    for vt in &target_query {
+        target_lookup.insert(vt.index, (vt.is_dead, vt.is_server_visible, vt.base_pos));
+    }
     for (dot, mut node, mut vis) in &mut target_dot_query {
-        if let Some(vt) = target_query.iter().find(|t| t.index == dot.index) {
-            if vt.is_dead || !vt.is_server_visible {
-                *vis = Visibility::Hidden;
+        if let Some(&(is_dead, is_server_visible, base_pos)) = target_lookup.get(&dot.index) {
+            if is_dead || !is_server_visible {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
             } else {
-                *vis = Visibility::Visible;
-                let uv = world_to_minimap_uv(&config, vt.base_pos.x, vt.base_pos.z);
-                node.left = px(uv.x * MINIMAP_WIDTH_PX - 3.0);
-                node.top = px(uv.y * MINIMAP_HEIGHT_PX - 3.0);
+                if *vis != Visibility::Visible {
+                    *vis = Visibility::Visible;
+                }
+                let uv = world_to_minimap_uv(&config, base_pos.x, base_pos.z);
+                let next_l = px((uv.x * MINIMAP_WIDTH_PX - 3.0).round());
+                let next_t = px((uv.y * MINIMAP_HEIGHT_PX - 3.0).round());
+                if node.left != next_l {
+                    node.left = next_l;
+                }
+                if node.top != next_t {
+                    node.top = next_t;
+                }
             }
         }
     }
@@ -7961,7 +8067,9 @@ fn init_fog_of_war(config: &GameConfig, images: &mut Assets<Image>) -> FogOfWarS
         alpha_grid: vec![config.map.fog_unexplored_alpha; total],
         blurred_target: vec![config.map.fog_unexplored_alpha; total],
         blur_scratch: vec![config.map.fog_unexplored_alpha; total],
+        clear_mask: vec![false; total],
         target_dirty: true,
+        is_fading: true,
         fog_image,
     }
 }
@@ -7977,12 +8085,15 @@ fn fog_of_war_update_system(
         return;
     }
 
+    if !fow.target_dirty && !fow.is_fading {
+        return;
+    }
+
     let total = FOW_GRID_W * FOW_GRID_H;
     if fow.target_dirty {
         let exp_a = config.map.fog_explored_alpha;
         let unexp_a = config.map.fog_unexplored_alpha;
-        // ۱. تبدیل شبکه باینری دقیق سرور به آلفای هدف بدون نشت تاریکی به داخل ناحیه قابل‌دیدن
-        let mut clear_mask = vec![false; total];
+        // ۱. تبدیل شبکه باینری دقیق سرور به آلفای هدف بدون نشت تاریکی به داخل ناحیه قابل‌دیدن (بدون تخصیص Vec جدید)
         for gz in 0..FOW_GRID_H {
             for gx in 0..FOW_GRID_W {
                 let idx = gz * FOW_GRID_W + gx;
@@ -7996,7 +8107,7 @@ fn fog_of_war_update_system(
                         vis = true;
                     }
                 }
-                clear_mask[idx] = vis;
+                fow.clear_mask[idx] = vis;
                 fow.blurred_target[idx] = if vis {
                     0.0
                 } else if fow.shared.explored[idx] {
@@ -8008,7 +8119,6 @@ fn fog_of_war_update_system(
         }
 
         // ۲. بلور فضایی نرم صرفاً به سمت بیرون مرز دید (Outward-Only Feathering)
-        // سلول‌هایی که سرور آن‌ها را قابل‌دیدن می‌داند هرگز تاریک نمی‌شوند تا دشمن روی مرز دید داخل تاریکی نیفتد
         for _ in 0..config.map.fog_blur_passes {
             for gz in 0..FOW_GRID_H {
                 let row = gz * FOW_GRID_W;
@@ -8024,7 +8134,7 @@ fn fog_of_war_update_system(
                 let dn_z = (gz + 1).min(FOW_GRID_H - 1);
                 for gx in 0..FOW_GRID_W {
                     let idx = gz * FOW_GRID_W + gx;
-                    if clear_mask[idx] {
+                    if fow.clear_mask[idx] {
                         fow.blurred_target[idx] = 0.0;
                     } else {
                         let u = fow.blur_scratch[up_z * FOW_GRID_W + gx];
@@ -8036,6 +8146,7 @@ fn fog_of_war_update_system(
             }
         }
         fow.target_dirty = false;
+        fow.is_fading = true;
     }
 
     // ۳. نرم‌سازی زمانی پیوسته (Exponential Smoothing)؛ فقط در صورت تغییر واقعی تکسچر GPU آپلود می‌شود
@@ -8055,6 +8166,7 @@ fn fog_of_war_update_system(
     }
 
     if !any_changed {
+        fow.is_fading = false;
         return;
     }
 
@@ -8525,6 +8637,7 @@ fn water_shader_update_system(
 fn waterfall_mist_particle_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
     mut render_state: ResMut<ClientRenderState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
@@ -8556,11 +8669,23 @@ fn waterfall_mist_particle_system(
         .map(|gtf| gtf.translation())
         .unwrap_or(Vec3::new(0.0, 23.0, 17.5));
 
+    let mist_cull_sq =
+        config.performance.waterfall_mist_cull_distance * config.performance.waterfall_mist_cull_distance;
+    let mut active_mist_count = mist_query.iter().count();
+    let max_active_mist = config.performance.waterfall_mist_max_active;
+
     for mut emitter in &mut emitter_query {
+        if emitter.base_pos.distance_squared(cam_pos) > mist_cull_sq {
+            continue;
+        }
         emitter.timer.tick(time.delta());
-        if emitter.timer.just_finished() {
+        if emitter.timer.just_finished() && active_mist_count < max_active_mist {
             let puff_count = if emitter.width > 20.0 { 7 } else { 3 };
             for _ in 0..puff_count {
+                if active_mist_count >= max_active_mist {
+                    break;
+                }
+                active_mist_count += 1;
                 let rx = render_state.next_fx_rand() - 0.5;
                 let rz = render_state.next_fx_rand() - 0.5;
                 let ry = render_state.next_fx_rand();
@@ -8622,24 +8747,17 @@ struct GlbWaterChecked;
 fn animate_glb_waterfall_materials_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
+    camera_query: Query<&GlobalTransform, With<MobaCamera>>,
     mut candidate_query: Query<
         (Entity, &mut MeshMaterial3d<StandardMaterial>, Option<&Name>, Option<&GltfMaterialName>),
         (Without<GlbAnimatedWaterTag>, Without<GlbWaterChecked>),
     >,
-    tagged_query: Query<(&MeshMaterial3d<StandardMaterial>, &GlbAnimatedWaterTag)>,
+    tagged_query: Query<(&MeshMaterial3d<StandardMaterial>, &GlbAnimatedWaterTag, &GlobalTransform)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut logged_names: Local<HashSet<String>>,
 ) {
     for (ent, mut mat_comp, name_opt, gltf_mat_opt) in &mut candidate_query {
-        let debug_key = format!(
-            "node={:?} | mat={:?}",
-            name_opt.map(|n| n.as_str()),
-            gltf_mat_opt.map(|m| m.0.as_str())
-        );
-        if logged_names.insert(debug_key.clone()) {
-            println!("مش/متریال GLB: {}", debug_key);
-        }
 
         let name_str = name_opt.map(|n| n.as_str().to_lowercase()).unwrap_or_default();
         let mat_str = gltf_mat_opt.map(|m| m.0.to_lowercase()).unwrap_or_default();
@@ -8688,7 +8806,15 @@ fn animate_glb_waterfall_materials_system(
     }
 
     let t = time.elapsed_secs();
-    for (mat_comp, tag) in &tagged_query {
+    let cam_pos = camera_query.single().ok().map(|gtf| gtf.translation());
+    let cull_sq =
+        config.performance.glb_water_anim_cull_distance * config.performance.glb_water_anim_cull_distance;
+    for (mat_comp, tag, gtf) in &tagged_query {
+        if let Some(cp) = cam_pos {
+            if gtf.translation().distance_squared(cp) > cull_sq {
+                continue;
+            }
+        }
         if let Some(mut mat) = materials.get_mut(&mat_comp.0) {
             if tag.is_waterfall {
                 let offset_y = -(t * 1.25).fract();
@@ -9099,6 +9225,7 @@ struct HeroHudExtraStatQueries<'w, 's> {
 }
 
 fn update_hero_hud_system(
+    time: Res<Time>,
     config: Res<GameConfig>,
     items_cfg: Res<ItemsConfig>,
     top_bar: Res<LatestTopBarState>,
@@ -9113,11 +9240,26 @@ fn update_hero_hud_system(
     mut lvl_q: Query<&mut Text, (With<HeroHudLevelText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>)>,
     mut xp_lbl_q: Query<&mut Text, (With<HeroHudXpLabelText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>)>,
     mut hp_txt_q: Query<&mut Text, (With<HeroHpBarText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>, Without<HeroHudXpLabelText>)>,
+    mut hud_cache: Local<(f32, bool)>,
 ) {
+    let (refresh_accum, initialized) = &mut *hud_cache;
+    let any_changed = !*initialized
+        || hero_state.is_changed()
+        || inspect_p.inspected.is_changed()
+        || inspect_p.courier_ctrl.is_changed();
+    *refresh_accum += time.delta_secs();
+    if !any_changed && *refresh_accum < config.performance.hud_refresh_interval_secs {
+        return;
+    }
+    *initialized = true;
+    *refresh_accum = 0.0;
+
     let h = &hero_state.0;
     let clear_bonuses = |extra: &mut HeroHudExtraStatQueries| {
         for (_, mut bt, _) in &mut extra.bonus_q {
-            **bt = String::new();
+            if !bt.is_empty() {
+                bt.clear();
+            }
         }
     };
     let set_unit_extra_stats = |extra: &mut HeroHudExtraStatQueries,
@@ -9132,16 +9274,16 @@ fn update_hero_hud_system(
                                 spd: f32,
                                 vis: f32,
                                 ammo: &str| {
-        if let Ok(mut t) = lvl_q.single_mut() { **t = lvl_str.to_string(); }
-        if let Ok(mut t) = xp_q.single_mut() { **t = xp_str.to_string(); }
-        if let Ok(mut t) = extra.dmg_q.single_mut() { **t = format!("DMG {:.0}", dmg); }
-        if let Ok(mut t) = extra.rate_q.single_mut() { **t = format!("RATE {:.2}s", rate); }
-        if let Ok(mut t) = extra.range_q.single_mut() { **t = format!("RNG {:.0}m", rng); }
-        if let Ok(mut t) = extra.armor_q.single_mut() { **t = format!("ARM {:.1}", arm); }
-        if let Ok(mut t) = extra.speed_q.single_mut() { **t = format!("SPD {:.1}", spd); }
-        if let Ok(mut t) = extra.vision_q.single_mut() { **t = format!("VIS {:.0}m", vis); }
-        if let Ok(mut t) = extra.ammo_q.single_mut() { **t = ammo.to_string(); }
-        if let Ok(mut t) = extra.grenade_q.single_mut() { **t = "N/A".to_string(); }
+        if let Ok(mut t) = lvl_q.single_mut() { set_text_if_changed(&mut t, lvl_str); }
+        if let Ok(mut t) = xp_q.single_mut() { set_text_if_changed(&mut t, xp_str); }
+        if let Ok(mut t) = extra.dmg_q.single_mut() { set_text_if_changed(&mut t, &format!("DMG {:.0}", dmg)); }
+        if let Ok(mut t) = extra.rate_q.single_mut() { set_text_if_changed(&mut t, &format!("RATE {:.2}s", rate)); }
+        if let Ok(mut t) = extra.range_q.single_mut() { set_text_if_changed(&mut t, &format!("RNG {:.0}m", rng)); }
+        if let Ok(mut t) = extra.armor_q.single_mut() { set_text_if_changed(&mut t, &format!("ARM {:.1}", arm)); }
+        if let Ok(mut t) = extra.speed_q.single_mut() { set_text_if_changed(&mut t, &format!("SPD {:.1}", spd)); }
+        if let Ok(mut t) = extra.vision_q.single_mut() { set_text_if_changed(&mut t, &format!("VIS {:.0}m", vis)); }
+        if let Ok(mut t) = extra.ammo_q.single_mut() { set_text_if_changed(&mut t, ammo); }
+        if let Ok(mut t) = extra.grenade_q.single_mut() { set_text_if_changed(&mut t, "N/A"); }
     };
 
     let show_own_courier = inspect_p.courier_ctrl.selected || *inspect_p.inspected == InspectedUnit::OwnCourier;
@@ -12556,6 +12698,7 @@ fn match_overlay_ui_system(
 }
 
 fn adaptive_ui_performance_mode_system(
+    config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
     shop_ui: Res<ShopUiState>,
     settings_ui: Res<SettingsUiState>,
@@ -12569,26 +12712,29 @@ fn adaptive_ui_performance_mode_system(
     }
     *last_ui_mode = Some(ui_page_active);
 
+    let perf = &config.performance;
+    let target_present_mode = present_mode_from_config(perf.present_mode);
+
     if ui_page_active {
         *winit_settings = bevy::winit::WinitSettings {
             focused_mode: bevy::winit::UpdateMode::reactive_low_power(
-                std::time::Duration::from_secs_f64(1.0 / 60.0),
+                std::time::Duration::from_secs_f64(1.0 / perf.ui_focused_fps_cap),
             ),
             unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(
-                std::time::Duration::from_secs_f64(1.0 / 30.0),
+                std::time::Duration::from_secs_f64(1.0 / perf.ui_unfocused_fps_cap),
             ),
         };
-        if let Ok(mut window) = window_query.single_mut() {
-            if window.present_mode != PresentMode::AutoVsync {
-                window.present_mode = PresentMode::AutoVsync;
-            }
-        }
     } else {
-        *winit_settings = bevy::winit::WinitSettings::game();
-        if let Ok(mut window) = window_query.single_mut() {
-            if window.present_mode != PresentMode::AutoVsync {
-                window.present_mode = PresentMode::AutoVsync;
-            }
+        *winit_settings = bevy::winit::WinitSettings {
+            focused_mode: bevy::winit::UpdateMode::Continuous,
+            unfocused_mode: bevy::winit::UpdateMode::reactive_low_power(
+                std::time::Duration::from_secs_f64(1.0 / perf.in_game_unfocused_fps_cap),
+            ),
+        };
+    }
+    if let Ok(mut window) = window_query.single_mut() {
+        if window.present_mode != target_present_mode {
+            window.present_mode = target_present_mode;
         }
     }
 }
@@ -13605,10 +13751,15 @@ fn update_overhead_creep_bars_system(
         (&OverheadCreepHpFill, &mut Node, &mut BackgroundColor),
         Without<OverheadCreepBarRoot>,
     >,
+    mut creep_idx_map: Local<HashMap<u64, usize>>,
+    mut creep_pos_map: Local<HashMap<u64, Vec3>>,
+    mut existing_bars: Local<HashMap<u64, Entity>>,
 ) {
     if !match_flow.is_in_game() {
         for (_, _, mut node) in &mut bar_root_q {
-            node.display = Display::None;
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
         }
         return;
     }
@@ -13616,24 +13767,38 @@ fn update_overhead_creep_bars_system(
     let Ok((camera, cam_gtf)) = camera_query.single() else {
         return;
     };
+    let cam_pos = cam_gtf.translation();
+    let max_bar_dist_sq = config.performance.overhead_bars_max_camera_distance
+        * config.performance.overhead_bars_max_camera_distance;
 
     let my_team = hero_hud.0.team;
-    let creep_map: HashMap<u64, &CreepSnapshot> =
-        latest_creeps.0.iter().map(|c| (c.id, c)).collect();
-    let creep_pos_map: HashMap<u64, Vec3> = creep_vis_q
-        .iter()
-        .map(|(v, tf)| (v.creep_id, tf.translation))
-        .collect();
-    let mut existing_bars: HashMap<u64, Entity> = HashMap::new();
+    creep_idx_map.clear();
+    for (idx, c) in latest_creeps.0.iter().enumerate() {
+        creep_idx_map.insert(c.id, idx);
+    }
+    creep_pos_map.clear();
+    for (v, tf) in &creep_vis_q {
+        creep_pos_map.insert(v.creep_id, tf.translation);
+    }
+    existing_bars.clear();
 
     for (ent, root, mut node) in &mut bar_root_q {
-        let Some(&cs) = creep_map.get(&root.creep_id) else {
+        let Some(&c_idx) = creep_idx_map.get(&root.creep_id) else {
             safe_despawn(&mut commands, ent);
             continue;
         };
+        let cs = &latest_creeps.0[c_idx];
         existing_bars.insert(root.creep_id, ent);
 
         if cs.is_dead || !cs.is_visible {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        }
+
+        let smooth_pos = creep_pos_map.get(&cs.id).copied().unwrap_or(cs.pos);
+        if smooth_pos.distance_squared(cam_pos) > max_bar_dist_sq {
             if node.display != Display::None {
                 node.display = Display::None;
             }
@@ -13646,14 +13811,13 @@ fn update_overhead_creep_bars_system(
             .and_then(|tid| config.neutral_camps.creep_types.get(tid))
             .map(|ct| ct.hitbox_height)
             .unwrap_or(config.creeps.hitbox_height);
-        let smooth_pos = creep_pos_map.get(&cs.id).copied().unwrap_or(cs.pos);
         let world_head = smooth_pos + Vec3::Y * (c_height + 0.45);
         if let Ok(sp) = camera.world_to_viewport(cam_gtf, world_head) {
             if node.display != Display::Flex {
                 node.display = Display::Flex;
             }
-            let new_left = px(sp.x - 28.0);
-            let new_top = px(sp.y - 12.0);
+            let new_left = px((sp.x - 28.0).round());
+            let new_top = px((sp.y - 12.0).round());
             if node.left != new_left {
                 node.left = new_left;
             }
@@ -13703,20 +13867,27 @@ fn update_overhead_creep_bars_system(
     }
 
     for (fill, mut fnode, mut fbg) in &mut bar_fill_q {
-        if let Some(&cs) = creep_map.get(&fill.creep_id) {
-            let pct = ((cs.hp / cs.max_hp.max(1.0)) * 100.0).clamp(0.0, 100.0);
-            fnode.width = percent(pct);
-            *fbg = if cs.team == my_team {
+        if let Some(&c_idx) = creep_idx_map.get(&fill.creep_id) {
+            let cs = &latest_creeps.0[c_idx];
+            let pct = (((cs.hp / cs.max_hp.max(1.0)) * 100.0).clamp(0.0, 100.0) * 2.0).round() * 0.5;
+            let next_w = percent(pct);
+            if fnode.width != next_w {
+                fnode.width = next_w;
+            }
+            let next_col = if cs.team == my_team {
                 if cs.is_deniable {
-                    Color::srgb(0.95, 0.78, 0.18).into()
+                    Color::srgb(0.95, 0.78, 0.18)
                 } else {
-                    Color::srgb(0.18, 0.84, 0.38).into()
+                    Color::srgb(0.18, 0.84, 0.38)
                 }
             } else if cs.team == TeamId::Neutral {
-                Color::srgb(0.96, 0.56, 0.14).into()
+                Color::srgb(0.96, 0.56, 0.14)
             } else {
-                Color::srgb(0.90, 0.20, 0.20).into()
+                Color::srgb(0.90, 0.20, 0.20)
             };
+            if fbg.0 != next_col {
+                fbg.0 = next_col;
+            }
         }
     }
 }
@@ -14412,27 +14583,41 @@ fn update_top_match_hud_system(
     mut dusk_kills_q: Query<&mut Text, (With<TopDuskKillsText>, Without<TopMatchClockText>, Without<TopDawnKillsText>)>,
     dawn_row_q: Query<(Entity, Option<&Children>), With<TopDawnPortraitsRow>>,
     dusk_row_q: Query<(Entity, Option<&Children>), With<TopDuskPortraitsRow>>,
+    mut last_top_hud: Local<(Option<u32>, Option<u32>, Option<u32>)>,
 ) {
     let Ok(mut root_node) = root_q.single_mut() else {
         return;
     };
     if !match_flow.is_in_game() {
-        root_node.display = Display::None;
+        if root_node.display != Display::None {
+            root_node.display = Display::None;
+        }
         return;
     }
-    root_node.display = Display::Flex;
+    if root_node.display != Display::Flex {
+        root_node.display = Display::Flex;
+    }
 
     let total_secs = top_bar.match_elapsed_secs.max(0.0) as u32;
-    let mins = total_secs / 60;
-    let secs = total_secs % 60;
-    if let Ok(mut clock_txt) = clock_q.single_mut() {
-        **clock_txt = format!("{:02}:{:02}", mins, secs);
+    if last_top_hud.0 != Some(total_secs) {
+        last_top_hud.0 = Some(total_secs);
+        let mins = total_secs / 60;
+        let secs = total_secs % 60;
+        if let Ok(mut clock_txt) = clock_q.single_mut() {
+            **clock_txt = format!("{:02}:{:02}", mins, secs);
+        }
     }
-    if let Ok(mut dk_txt) = dawn_kills_q.single_mut() {
-        **dk_txt = format!("{}", top_bar.dawn_total_kills);
+    if last_top_hud.1 != Some(top_bar.dawn_total_kills) {
+        last_top_hud.1 = Some(top_bar.dawn_total_kills);
+        if let Ok(mut dk_txt) = dawn_kills_q.single_mut() {
+            **dk_txt = format!("{}", top_bar.dawn_total_kills);
+        }
     }
-    if let Ok(mut ek_txt) = dusk_kills_q.single_mut() {
-        **ek_txt = format!("{}", top_bar.dusk_total_kills);
+    if last_top_hud.2 != Some(top_bar.dusk_total_kills) {
+        last_top_hud.2 = Some(top_bar.dusk_total_kills);
+        if let Ok(mut ek_txt) = dusk_kills_q.single_mut() {
+            **ek_txt = format!("{}", top_bar.dusk_total_kills);
+        }
     }
 
     let new_sig: Vec<(usize, String, bool)> = top_bar
@@ -16738,25 +16923,42 @@ fn update_hero_stamina_hud_system(
     hero_state: Res<LatestHeroSnapshot>,
     mut fill_q: Query<(&mut Node, &mut BackgroundColor), With<HeroStaminaBarFill>>,
     mut txt_q: Query<&mut Text, With<HeroStaminaBarText>>,
+    mut last_stamina_sig: Local<Option<(i32, i32, i32)>>,
 ) {
     if !hero_state.is_changed() {
         return;
     }
     let h = &hero_state.0;
+    let sig = (
+        h.stamina.round() as i32,
+        h.max_stamina.round() as i32,
+        (h.stamina_regen_per_sec * 10.0).round() as i32,
+    );
+    if *last_stamina_sig == Some(sig) {
+        return;
+    }
+    *last_stamina_sig = Some(sig);
     let pct = ((h.stamina / h.max_stamina.max(1.0)) * 100.0).clamp(0.0, 100.0);
     if let Ok((mut node, mut bg)) = fill_q.single_mut() {
-        node.width = percent(pct);
-        *bg = if pct >= 30.0 {
-            Color::srgb(0.14, 0.58, 0.96).into()
+        let next_w = percent(pct);
+        if node.width != next_w {
+            node.width = next_w;
+        }
+        let next_col = if pct >= 30.0 {
+            Color::srgb(0.14, 0.58, 0.96)
         } else {
-            Color::srgb(0.10, 0.36, 0.72).into()
+            Color::srgb(0.10, 0.36, 0.72)
         };
+        if bg.0 != next_col {
+            bg.0 = next_col;
+        }
     }
     if let Ok(mut t) = txt_q.single_mut() {
-        **t = format!(
+        let next = format!(
             "STAMINA  {:.0} / {:.0} (+{:.1}/s)",
             h.stamina, h.max_stamina, h.stamina_regen_per_sec
         );
+        set_text_if_changed(&mut t, &next);
     }
 }
 
@@ -16876,9 +17078,7 @@ fn compensate_upper_body_hips_twist_system(
 struct ClientTelemetryState {
     fps_smoothed: f32,
     last_server_tick: Option<u64>,
-    min_tick_step: Option<u64>,
-    in_expected_window: u64,
-    in_lost_window: u64,
+    tick_gaps_window: Vec<u64>,
     loss_sample_timer: f32,
     packet_loss_in_pct: f32,
     refresh_timer: f32,
@@ -16889,9 +17089,7 @@ impl Default for ClientTelemetryState {
         Self {
             fps_smoothed: 60.0,
             last_server_tick: None,
-            min_tick_step: None,
-            in_expected_window: 0,
-            in_lost_window: 0,
+            tick_gaps_window: Vec::with_capacity(128),
             loss_sample_timer: 0.0,
             packet_loss_in_pct: 0.0,
             refresh_timer: 0.0,
@@ -17036,11 +17234,26 @@ fn update_telemetry_hud_system(
     telemetry.loss_sample_timer += dt;
     if telemetry.loss_sample_timer >= 2.0 {
         telemetry.loss_sample_timer = 0.0;
-        if telemetry.in_expected_window > 0 {
-            let raw = (telemetry.in_lost_window as f32 / telemetry.in_expected_window as f32) * 100.0;
+        if !telemetry.tick_gaps_window.is_empty() {
+            telemetry.tick_gaps_window.sort_unstable();
+            let base_step = telemetry.tick_gaps_window[telemetry.tick_gaps_window.len() / 2].max(1);
+            let mut expected: u64 = 0;
+            let mut lost: u64 = 0;
+            for &gap in &telemetry.tick_gaps_window {
+                if gap <= base_step {
+                    expected += 1;
+                } else {
+                    let exp = ((gap + base_step / 2) / base_step).max(1);
+                    expected += exp;
+                    lost += exp.saturating_sub(1);
+                }
+            }
+            let raw = (lost as f32 / expected.max(1) as f32) * 100.0;
             telemetry.packet_loss_in_pct = (telemetry.packet_loss_in_pct * 0.4 + raw * 0.6).clamp(0.0, 100.0);
-            telemetry.in_expected_window = 0;
-            telemetry.in_lost_window = 0;
+            if telemetry.packet_loss_in_pct < 0.05 {
+                telemetry.packet_loss_in_pct = 0.0;
+            }
+            telemetry.tick_gaps_window.clear();
         } else {
             telemetry.packet_loss_in_pct = 0.0;
         }
@@ -18996,6 +19209,7 @@ struct ScoreboardUiParams<'w, 's> {
 fn update_scoreboard_ui_system(
     mut commands: Commands,
     mut p: ScoreboardUiParams,
+    mut last_clock_secs: Local<Option<u32>>,
 ) {
     let Ok(mut root_node) = p.root_q.single_mut() else {
         return;
@@ -19021,8 +19235,11 @@ fn update_scoreboard_ui_system(
     }
 
     let total_secs = p.top_bar.match_elapsed_secs.max(0.0) as u32;
-    if let Ok(mut clock_txt) = p.clock_q.single_mut() {
-        **clock_txt = format!("{:02}:{:02}", total_secs / 60, total_secs % 60);
+    if *last_clock_secs != Some(total_secs) {
+        *last_clock_secs = Some(total_secs);
+        if let Ok(mut clock_txt) = p.clock_q.single_mut() {
+            **clock_txt = format!("{:02}:{:02}", total_secs / 60, total_secs % 60);
+        }
     }
 
     if p.cache.was_open && p.cache.last_snapshot == p.scoreboard.0 {
@@ -21461,5 +21678,401 @@ fn grenade_preview_visual_system(
             Transform::from_translation(dot_pos),
             NotShadowCaster,
         ));
+    }
+}
+
+// =============================================================================
+// سیستم استاندارد لود اولیه و Prewarm کامل مدل‌ها، تکسچرها و شیدرهای بازی (BootLoading)
+// تمام فایل‌های GLB، آیکون‌ها و شیدرهای WESL یک‌بار در شروع بازی روی RAM و GPU کامپایل
+// و قفل (Pin) می‌شوند تا هنگام ورود به بازی هیچ مدل یا شیدری جا نیفتد یا افت فریم ایجاد نکند.
+// =============================================================================
+
+#[derive(Resource, Clone, Copy)]
+struct BootTargetState(AppScreenState);
+
+/// نگهداری Handleهای قوی (Strong Handles) در طول عمر کامل برنامه تا Bevy هرگز آن‌ها را از RAM تخلیه نکند
+#[derive(Resource, Default)]
+struct GlobalPreloadedAssets {
+    pinned_handles: Vec<bevy::asset::UntypedHandle>,
+}
+
+#[derive(Resource, Default)]
+struct BootLoadingState {
+    elapsed_secs: f32,
+    shaders_prewarm_spawned: bool,
+    prewarm_frames_remaining: u32,
+    total_assets: usize,
+    loaded_assets: usize,
+}
+
+#[derive(Component, Clone)]
+struct BootLoadingEntity;
+
+#[derive(Component)]
+struct BootLoadingCamera;
+
+#[derive(Component)]
+struct BootLoadingProgressFill;
+
+#[derive(Component)]
+struct BootLoadingStatusText;
+
+#[derive(Component)]
+struct BootLoadingPctText;
+
+#[derive(Component)]
+struct BootLoadingSubText;
+
+fn collect_files_with_ext_recursive(
+    dir: &std::path::Path,
+    assets_root: &std::path::Path,
+    ext_lower: &str,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_files_with_ext_recursive(&p, assets_root, ext_lower, out);
+        } else if p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext_lower))
+        {
+            if let Ok(rel) = p.strip_prefix(assets_root) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if !rel_str.is_empty() {
+                    out.insert(rel_str);
+                }
+            }
+        }
+    }
+}
+
+fn on_enter_boot_loading_system(
+    mut commands: Commands,
+    config: Res<GameConfig>,
+    items_config: Res<ItemsConfig>,
+    asset_server: Res<AssetServer>,
+    mut preloaded: ResMut<GlobalPreloadedAssets>,
+    mut boot_state: ResMut<BootLoadingState>,
+) {
+    preloaded.pinned_handles.clear();
+    let assets_root = client_assets_dir();
+
+    // ۱. جمع‌آوری خودکار تمام شیدرهای WESL موجود در پوشه shaders/
+    let mut shader_paths = std::collections::BTreeSet::<String>::new();
+    collect_files_with_ext_recursive(&assets_root.join("shaders"), &assets_root, "wesl", &mut shader_paths);
+    for sp in &shader_paths {
+        let h: Handle<bevy::shader::Shader> = asset_server.load(sp.clone());
+        preloaded.pinned_handles.push(h.untyped());
+    }
+
+    // ۲. جمع‌آوری تمام مدل‌های GLB از کانفیگ و پوشه models/ (هم Gltf و هم Scene0)
+    let mut glb_paths = std::collections::BTreeSet::<String>::new();
+    collect_files_with_ext_recursive(&assets_root.join("models"), &assets_root, "glb", &mut glb_paths);
+
+    let mut try_add_glb = |path: &str| {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() && assets_root.join(trimmed).is_file() {
+            glb_paths.insert(trimmed.replace('\\', "/"));
+        }
+    };
+    try_add_glb(&config.animations.model_path);
+    try_add_glb(&config.main_menu.soldier_model_path);
+    try_add_glb(&config.creeps.dawn_model_path);
+    try_add_glb(&config.creeps.dusk_model_path);
+    for hero in &config.heroes {
+        try_add_glb(&hero.model_path);
+        try_add_glb(&hero.weapon_models.primary.model_path);
+        try_add_glb(&hero.weapon_models.pistol.model_path);
+        try_add_glb(&hero.courier.model_path);
+    }
+    for ct in config.neutral_camps.creep_types.values() {
+        try_add_glb(&ct.model_path);
+    }
+
+    for mp in &glb_paths {
+        let gltf_h: Handle<Gltf> = asset_server.load(mp.clone());
+        let scene_h: Handle<WorldAsset> = asset_server.load(format!("{}#Scene0", mp));
+        preloaded.pinned_handles.push(gltf_h.untyped());
+        preloaded.pinned_handles.push(scene_h.untyped());
+    }
+
+    // ۳. جمع‌آوری تصاویر پرتره هیروها، پس‌زمینه منو و آیکون‌های شاپ
+    let mut img_paths = std::collections::BTreeSet::<String>::new();
+    if !config.main_menu.background_image_path.trim().is_empty()
+        && assets_root.join(&config.main_menu.background_image_path).is_file()
+    {
+        img_paths.insert(config.main_menu.background_image_path.clone());
+    }
+    for hero in &config.heroes {
+        if !hero.portrait_path.trim().is_empty() && assets_root.join(&hero.portrait_path).is_file() {
+            img_paths.insert(hero.portrait_path.clone());
+        }
+    }
+    for item in &items_config.items {
+        let ip = item.icon_path.trim();
+        if !ip.is_empty() && assets_root.join(ip).is_file() {
+            img_paths.insert(ip.to_string());
+        }
+    }
+    for ip in &img_paths {
+        let img_h: Handle<Image> = asset_server.load(ip.clone());
+        preloaded.pinned_handles.push(img_h.untyped());
+    }
+
+    boot_state.elapsed_secs = 0.0;
+    boot_state.shaders_prewarm_spawned = false;
+    boot_state.prewarm_frames_remaining = config.performance.boot_shader_prewarm_frames;
+    boot_state.total_assets = preloaded.pinned_handles.len();
+    boot_state.loaded_assets = 0;
+
+    // دوربین اختصاصی لودینگ برای کامپایل واقعی پایپ‌لاین‌های شیدر روی GPU
+    commands.spawn((
+        BootLoadingEntity,
+        BootLoadingCamera,
+        Camera3d::default(),
+        Camera {
+            order: 20,
+            clear_color: bevy::camera::ClearColorConfig::Custom(Color::srgb(0.018, 0.052, 0.062)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // رابط کاربری حرفه‌ای صفحه لودینگ اولیه
+    commands
+        .spawn((
+            BootLoadingEntity,
+            GlobalZIndex(400),
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(Val::Px(32.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.018, 0.052, 0.062)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    width: Val::Px(540.0),
+                    padding: UiRect::all(Val::Px(28.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Stretch,
+                    row_gap: Val::Px(14.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.025, 0.082, 0.098, 0.96)),
+                BorderColor::all(Color::srgb(0.24, 0.80, 0.72)),
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    Text::new("JUNGLE SKIRMISH  //  ENGINE INITIALIZATION"),
+                    TextFont {
+                        font_size: FontSize::Px(19.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.98, 0.84, 0.36)),
+                ));
+
+                card.spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        BootLoadingStatusText,
+                        Text::new("PRELOADING 3D MODELS, TEXTURES & SHADERS..."),
+                        TextFont {
+                            font_size: FontSize::Px(12.5),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.84, 0.96, 0.95)),
+                    ));
+                    row.spawn((
+                        BootLoadingPctText,
+                        Text::new("0%"),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.30, 0.96, 0.82)),
+                    ));
+                });
+
+                // نوار پیشرفت (Progress Bar)
+                card.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(14.0),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.015, 0.040, 0.050)),
+                    BorderColor::all(Color::srgba(0.28, 0.72, 0.68, 0.75)),
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        BootLoadingProgressFill,
+                        Node {
+                            width: Val::Percent(2.0),
+                            height: Val::Percent(100.0),
+                            border_radius: BorderRadius::all(Val::Px(3.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.24, 0.92, 0.76)),
+                    ));
+                });
+
+                card.spawn((
+                    BootLoadingSubText,
+                    Text::new(format!(
+                        "Caching {} shaders, {} 3D models, {} textures into RAM & GPU...",
+                        shader_paths.len(),
+                        glb_paths.len(),
+                        img_paths.len()
+                    )),
+                    TextFont {
+                        font_size: FontSize::Px(11.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.60, 0.78, 0.78)),
+                ));
+            });
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_boot_loading_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    asset_server: Res<AssetServer>,
+    preloaded: Res<GlobalPreloadedAssets>,
+    registry: Res<BulletVfxRegistry>,
+    target: Res<BootTargetState>,
+    mut boot_state: ResMut<BootLoadingState>,
+    mut next_screen: ResMut<NextState<AppScreenState>>,
+    cam_q: Query<&GlobalTransform, With<BootLoadingCamera>>,
+    mut fill_q: Query<&mut Node, With<BootLoadingProgressFill>>,
+    mut status_q: Query<
+        &mut Text,
+        (
+            With<BootLoadingStatusText>,
+            Without<BootLoadingPctText>,
+            Without<BootLoadingSubText>,
+        ),
+    >,
+    mut pct_q: Query<
+        &mut Text,
+        (
+            With<BootLoadingPctText>,
+            Without<BootLoadingStatusText>,
+            Without<BootLoadingSubText>,
+        ),
+    >,
+    mut sub_q: Query<
+        &mut Text,
+        (
+            With<BootLoadingSubText>,
+            Without<BootLoadingStatusText>,
+            Without<BootLoadingPctText>,
+        ),
+    >,
+) {
+    boot_state.elapsed_secs += time.delta_secs();
+    let total = preloaded.pinned_handles.len();
+    let mut loaded = 0usize;
+    for h in &preloaded.pinned_handles {
+        if matches!(
+            asset_server.get_recursive_dependency_load_state(h.id()),
+            Some(bevy::asset::RecursiveDependencyLoadState::Loaded)
+                | Some(bevy::asset::RecursiveDependencyLoadState::Failed(_))
+        ) {
+            loaded += 1;
+        }
+    }
+    boot_state.total_assets = total;
+    boot_state.loaded_assets = loaded;
+
+    let timed_out = boot_state.elapsed_secs >= config.performance.boot_preload_max_wait_secs;
+    let assets_done = (total == 0 || loaded >= total) || timed_out;
+
+    if assets_done && !boot_state.shaders_prewarm_spawned {
+        boot_state.shaders_prewarm_spawned = true;
+        if let Ok(cam_gtf) = cam_q.single() {
+            let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 3.0;
+            let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.001));
+            registry.spawn_all_prewarm_dummies(&mut commands, tf, BootLoadingEntity);
+        }
+    } else if boot_state.shaders_prewarm_spawned {
+        if boot_state.prewarm_frames_remaining > 0 {
+            boot_state.prewarm_frames_remaining -= 1;
+        } else {
+            next_screen.set(target.0);
+            return;
+        }
+    }
+
+    let asset_ratio = if total > 0 {
+        (loaded as f32 / total as f32).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let prewarm_total = config.performance.boot_shader_prewarm_frames.max(1) as f32;
+    let prewarm_ratio = if boot_state.shaders_prewarm_spawned {
+        1.0 - (boot_state.prewarm_frames_remaining as f32 / prewarm_total).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let overall_pct = ((asset_ratio * 85.0) + (prewarm_ratio * 15.0)).clamp(2.0, 100.0);
+
+    if let Ok(mut fill_node) = fill_q.single_mut() {
+        fill_node.width = Val::Percent(overall_pct);
+    }
+    if let Ok(mut pct_txt) = pct_q.single_mut() {
+        set_text_if_changed(&mut pct_txt, &format!("{:.0}%", overall_pct));
+    }
+    if let Ok(mut st_txt) = status_q.single_mut() {
+        let msg = if boot_state.shaders_prewarm_spawned {
+            "COMPILING WEAPON & VFX GPU SHADER PIPELINES..."
+        } else {
+            "PRELOADING 3D MODELS, TEXTURES & SHADERS..."
+        };
+        set_text_if_changed(&mut st_txt, msg);
+    }
+    if let Ok(mut sub_txt) = sub_q.single_mut() {
+        let msg = if boot_state.shaders_prewarm_spawned {
+            format!(
+                "Warming up {} weapon bullet shader pipelines on GPU...",
+                registry.entries.len()
+            )
+        } else {
+            format!("Loaded {} / {} game assets into RAM", loaded, total)
+        };
+        set_text_if_changed(&mut sub_txt, &msg);
+    }
+}
+
+fn on_exit_boot_loading_system(
+    mut commands: Commands,
+    boot_q: Query<Entity, With<BootLoadingEntity>>,
+) {
+    for ent in &boot_q {
+        safe_despawn(&mut commands, ent);
     }
 }

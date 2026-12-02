@@ -857,6 +857,30 @@ impl BulletVfxRegistry {
         }
         ent.id()
     }
+
+    /// اسپاون موجودیت‌های نامرئی برای کامپایل و Prewarm قطعی تمام شیدرهای اختصاصی گلوله (و حالت‌های شارژ Graviton) روی GPU
+    pub fn spawn_all_prewarm_dummies<M: Component + Clone>(
+        &self,
+        commands: &mut Commands,
+        transform: Transform,
+        marker: M,
+    ) {
+        for source in self.entries.keys() {
+            self.spawn_bullet_entity(commands, source, transform, marker.clone());
+        }
+        if let Some(first_asset) = self.entries.values().next() {
+            for mat_h in &self.graviton_charged_mats {
+                commands.spawn((
+                    Mesh3d(first_asset.mesh.clone()),
+                    MeshMaterial3d(mat_h.clone()),
+                    transform,
+                    Visibility::Visible,
+                    NotShadowCaster,
+                    marker.clone(),
+                ));
+            }
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -921,14 +945,7 @@ struct VfxMaterialPool {
     free_blood_mats: Vec<Handle<BloodSplatterMaterial>>,
 }
 
-const MAX_POOLED_TRAIL_MATS: usize = 72;
-const MAX_POOLED_FLASH_MATS: usize = 32;
-const MAX_POOLED_RING_MATS: usize = 32;
-const MAX_POOLED_BLOOD_MATS: usize = 48;
-const MAX_ACTIVE_TRAILS: usize = 72;
-const MAX_ACTIVE_RINGS: usize = 24;
-const MAX_ACTIVE_HANABI: usize = 36;
-const MAX_ACTIVE_BLOOD_DECALS: usize = 40;
+// سقف‌های VFX و Poolها تماماً از config.performance خوانده می‌شوند (بدون هیچ مقدار پیش‌فرض کدنویسی‌شده).
 
 #[derive(Resource)]
 struct HanabiEffectHandles {
@@ -1141,7 +1158,8 @@ impl Plugin for MobaVfxPlugin {
                     update_tremor_vfx_system,
                     update_autumn_leaves_scatter_system,
                 )
-                    .chain(),
+                    .chain()
+                    .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
             );
     }
 }
@@ -2747,10 +2765,15 @@ fn process_vfx_events_system(
     let mut active_trails = active_counts.trail_q.iter().count();
     let mut active_rings = active_counts.ring_q.iter().count();
     let mut active_decals = active_counts.decal_q.iter().count();
-    const MAX_ACTIVE_VFX_LIGHTS: usize = 10;
-    const MAX_VFX_CAMERA_DIST_SQ: f32 = 85.0 * 85.0;
+    let perf = &config.performance;
+    let max_active_vfx_lights = perf.vfx_max_active_lights;
+    let max_active_hanabi = perf.vfx_max_active_hanabi;
+    let max_active_trails = perf.vfx_max_active_trails;
+    let max_active_rings = perf.vfx_max_active_rings;
+    let max_active_blood_decals = perf.vfx_max_active_blood_decals;
+    let max_vfx_camera_dist_sq = perf.vfx_max_camera_distance * perf.vfx_max_camera_distance;
     let is_near_camera = |p: Vec3| -> bool {
-        cam_pos.map_or(true, |cp| cp.distance_squared(p) <= MAX_VFX_CAMERA_DIST_SQ)
+        cam_pos.map_or(true, |cp| cp.distance_squared(p) <= max_vfx_camera_dist_sq)
     };
 
     for ev in queue.0.drain(..) {
@@ -2769,7 +2792,7 @@ fn process_vfx_events_system(
 
                 let is_hero_shot = matches!(vfx_source, BulletVfxSource::Hero { .. });
                 // لایه ۱: دود سر لوله تفنگ (Hanabi با سقف همزمانی برای جلوگیری از دراپ در درگیری شلوغ)
-                if active_hanabi < MAX_ACTIVE_HANABI && (is_hero_shot || active_hanabi < MAX_ACTIVE_HANABI / 2) {
+                if active_hanabi < max_active_hanabi && (is_hero_shot || active_hanabi < max_active_hanabi / 2) {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(handles.muzzle_smoke.clone()),
@@ -2827,7 +2850,7 @@ fn process_vfx_events_system(
                 ));
 
                 // لایه ۳: حلقه موج شوک سر لوله (بازیافت از Pool + سقف همزمانی)
-                if active_rings < MAX_ACTIVE_RINGS && (is_hero_shot || active_rings < MAX_ACTIVE_RINGS / 2) {
+                if active_rings < max_active_rings && (is_hero_shot || active_rings < max_active_rings / 2) {
                     active_rings += 1;
                     let ring_uniforms = ShockwaveUniforms {
                         core_color: Vec4::new(
@@ -2878,7 +2901,7 @@ fn process_vfx_events_system(
                 // لایه ۴: نور دینامیک HDR سر لوله تفنگ (فقط برای هیروها و با سقف همزمانی برای حفظ FPS)
                 if matches!(vfx_source, BulletVfxSource::Hero { .. })
                     && profile.muzzle_light_intensity > 0.0
-                    && active_lights < MAX_ACTIVE_VFX_LIGHTS
+                    && active_lights < max_active_vfx_lights
                 {
                     active_lights += 1;
                     commands.spawn((
@@ -2929,7 +2952,7 @@ fn process_vfx_events_system(
                 };
 
                 let is_hero_trail = matches!(vfx_source, BulletVfxSource::Hero { .. });
-                if active_trails >= MAX_ACTIVE_TRAILS || (!is_hero_trail && active_trails >= MAX_ACTIVE_TRAILS * 2 / 3) {
+                if active_trails >= max_active_trails || (!is_hero_trail && active_trails >= max_active_trails * 2 / 3) {
                     continue;
                 }
                 active_trails += 1;
@@ -3048,7 +3071,7 @@ fn process_vfx_events_system(
                     }
                 }
                 let is_hero_impact = matches!(vfx_source, BulletVfxSource::Hero { .. });
-                if active_hanabi < MAX_ACTIVE_HANABI && (is_hero_impact || active_hanabi < MAX_ACTIVE_HANABI * 2 / 3) {
+                if active_hanabi < max_active_hanabi && (is_hero_impact || active_hanabi < max_active_hanabi * 2 / 3) {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(effect_h),
@@ -3061,7 +3084,7 @@ fn process_vfx_events_system(
                 }
 
                 // حلقه موج برخورد با رنگ و بلوم اختصاصی هیرو (بازیافت از Pool)
-                if active_rings < MAX_ACTIVE_RINGS && (is_hero_impact || active_rings < MAX_ACTIVE_RINGS / 2) {
+                if active_rings < max_active_rings && (is_hero_impact || active_rings < max_active_rings / 2) {
                     active_rings += 1;
                     let imp_ring_uniforms = ShockwaveUniforms {
                         core_color: Vec4::new(
@@ -3109,7 +3132,7 @@ fn process_vfx_events_system(
                 // نور لحظه‌ای برخورد با بلوم سینماتیک (فقط برای هیروها و با سقف همزمانی)
                 if matches!(vfx_source, BulletVfxSource::Hero { .. })
                     && profile.impact_light_intensity > 0.0
-                    && active_lights < MAX_ACTIVE_VFX_LIGHTS
+                    && active_lights < max_active_vfx_lights
                 {
                     active_lights += 1;
                     commands.spawn((
@@ -3179,7 +3202,7 @@ fn process_vfx_events_system(
                         let offset = base_dir * (0.25 + r_dist * 0.85)
                             + Vec3::new(r_ang.cos() * r_dist * 0.65, 0.004 * (i as f32 + 1.0), r_ang.sin() * r_dist * 0.65);
 
-                        if active_decals >= MAX_ACTIVE_BLOOD_DECALS {
+                        if active_decals >= max_active_blood_decals {
                             break;
                         }
                         active_decals += 1;
@@ -3504,7 +3527,7 @@ fn process_vfx_events_system(
                     continue;
                 }
                 let mid_pos = start.lerp(end, 0.42);
-                if active_hanabi < MAX_ACTIVE_HANABI {
+                if active_hanabi < max_active_hanabi {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(handles.flame_beam_embers.clone()),
@@ -3515,7 +3538,7 @@ fn process_vfx_events_system(
                         },
                     ));
                 }
-                if active_hanabi < MAX_ACTIVE_HANABI {
+                if active_hanabi < max_active_hanabi {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(handles.flame_beam_smoke.clone()),
@@ -3526,7 +3549,7 @@ fn process_vfx_events_system(
                         },
                     ));
                 }
-                if hit_any && active_hanabi < MAX_ACTIVE_HANABI {
+                if hit_any && active_hanabi < max_active_hanabi {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(handles.flame_beam_embers.clone()),
@@ -3735,6 +3758,14 @@ struct VfxLifetimeQueries<'w, 's> {
     fireball_q: Query<'w, 's, (Entity, &'static mut Transform, &'static mut ExplosionFireballInstance), (Without<BloodGroundDecal>, Without<ShockwaveRingInstance>, Without<WaterExplosionInstance>)>,
     water_exp_q: Query<'w, 's, (Entity, &'static mut Transform, &'static mut WaterExplosionInstance), (Without<BloodGroundDecal>, Without<ShockwaveRingInstance>, Without<ExplosionFireballInstance>)>,
     decal_q: Query<'w, 's, (Entity, &'static mut BloodGroundDecal)>,
+    vanguard_active_q: Query<'w, 's, (), With<MeshMaterial3d<VanguardBulletMaterial>>>,
+    frost_active_q: Query<'w, 's, (), With<MeshMaterial3d<FrostBulletMaterial>>>,
+    iron_active_q: Query<'w, 's, (), With<MeshMaterial3d<IronBulletMaterial>>>,
+    pyro_active_q: Query<'w, 's, (), With<MeshMaterial3d<PyroBulletMaterial>>>,
+    pistol_active_q: Query<'w, 's, (), With<MeshMaterial3d<PistolBulletMaterial>>>,
+    kinetic_active_q: Query<'w, 's, (), With<MeshMaterial3d<KineticBulletMaterial>>>,
+    dart_active_q: Query<'w, 's, (), With<MeshMaterial3d<DartBulletMaterial>>>,
+    portal_active_q: Query<'w, 's, (), With<MeshMaterial3d<TeleportPortalMaterial>>>,
 }
 
 #[derive(SystemParam)]
@@ -3858,6 +3889,7 @@ fn cleanup_ingame_vfx_on_exit_system(
 fn update_vfx_lifetimes_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
     world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
     mut pool: ResMut<VfxMaterialPool>,
     mut mats: VfxLifetimeMaterials,
@@ -3872,29 +3904,46 @@ fn update_vfx_lifetimes_system(
     let dt = time.delta();
     let t = time.elapsed_secs();
 
-    for (_, mat) in mats.vanguard_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    // فقط متریال‌هایی که واقعاً در صحنه فعال هستند آپدیت می‌شوند تا از آپلود بی‌مورد بافر GPU جلوگیری شود
+    if !q.vanguard_active_q.is_empty() {
+        for (_, mat) in mats.vanguard_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.frost_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.frost_active_q.is_empty() {
+        for (_, mat) in mats.frost_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.iron_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.iron_active_q.is_empty() {
+        for (_, mat) in mats.iron_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.pyro_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.pyro_active_q.is_empty() {
+        for (_, mat) in mats.pyro_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.pistol_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.pistol_active_q.is_empty() {
+        for (_, mat) in mats.pistol_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.kinetic_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.kinetic_active_q.is_empty() {
+        for (_, mat) in mats.kinetic_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.dart_mats.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.dart_active_q.is_empty() {
+        for (_, mat) in mats.dart_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
-    for (_, mat) in mats.teleport_portal_materials.iter_mut() {
-        mat.uniforms.params.x = t;
+    if !q.portal_active_q.is_empty() {
+        for (_, mat) in mats.teleport_portal_materials.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
     }
 
     for (ent, mut os) in &mut q.one_shot_q {
@@ -3921,7 +3970,7 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.y = t;
         }
         if tr.timer.is_finished() {
-            if pool.free_trail_mats.len() < MAX_POOLED_TRAIL_MATS {
+            if pool.free_trail_mats.len() < config.performance.vfx_max_pooled_trail_mats {
                 pool.free_trail_mats.push(tr.mat_handle.clone());
             }
             safe_despawn(&mut commands, ent);
@@ -3935,7 +3984,7 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = frac;
         }
         if fl.timer.is_finished() {
-            if pool.free_flash_mats.len() < MAX_POOLED_FLASH_MATS {
+            if pool.free_flash_mats.len() < config.performance.vfx_max_pooled_flash_mats {
                 pool.free_flash_mats.push(fl.mat_handle.clone());
             }
             safe_despawn(&mut commands, ent);
@@ -3952,7 +4001,7 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = frac;
         }
         if ring.timer.is_finished() {
-            if pool.free_ring_mats.len() < MAX_POOLED_RING_MATS {
+            if pool.free_ring_mats.len() < config.performance.vfx_max_pooled_ring_mats {
                 pool.free_ring_mats.push(ring.mat_handle.clone());
             }
             safe_despawn(&mut commands, ent);
@@ -3995,7 +4044,7 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = frac;
         }
         if dec.timer.is_finished() {
-            if pool.free_blood_mats.len() < MAX_POOLED_BLOOD_MATS {
+            if pool.free_blood_mats.len() < config.performance.vfx_max_pooled_blood_mats {
                 pool.free_blood_mats.push(dec.mat_handle.clone());
             }
             safe_despawn(&mut commands, ent);
@@ -4690,6 +4739,9 @@ fn update_weather_vfx_system(
     mut rain_q: Query<(Entity, &mut WeatherRainMesh, &MeshMaterial3d<WeatherRainMaterial>, &mut Transform), (Without<WeatherSnowMesh>, Without<WeatherRainGroundMesh>)>,
     rain_ground_q: Query<Entity, (With<WeatherRainGroundMesh>, Without<WeatherRainMesh>, Without<WeatherSnowMesh>)>,
     mut snow_q: Query<(Entity, &mut WeatherSnowMesh, &MeshMaterial3d<WeatherSnowMaterial>, &mut Transform), Without<WeatherRainMesh>>,
+    mut cached_rain_mesh: Local<Option<Handle<Mesh>>>,
+    mut cached_rain_ground_mesh: Local<Option<Handle<Mesh>>>,
+    mut cached_snow_mesh: Local<Option<Handle<Mesh>>>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
@@ -4699,7 +4751,7 @@ fn update_weather_vfx_system(
 
     let want_rain = weather_state.active_weather == Some(WeatherKind::Rainy);
     if want_rain && rain_q.is_empty() {
-        let mesh = meshes.add(build_weather_curtain_mesh(54.0, 32.0, false));
+        let mesh = cached_rain_mesh.get_or_insert_with(|| meshes.add(build_weather_curtain_mesh(54.0, 32.0, false))).clone();
         let c = w.rain_drop_color_rgba;
         let mat = rain_mats.add(WeatherRainMaterial {
             uniforms: WeatherShaderUniforms {
@@ -4716,7 +4768,7 @@ fn update_weather_vfx_system(
             NotShadowCaster,
         ));
         if rain_ground_q.is_empty() {
-            let g_mesh = meshes.add(build_weather_terrain_splash_mesh(&config.map.canyon));
+            let g_mesh = cached_rain_ground_mesh.get_or_insert_with(|| meshes.add(build_weather_terrain_splash_mesh(&config.map.canyon))).clone();
             commands.spawn((
                 WeatherRainGroundMesh,
                 Mesh3d(g_mesh),
@@ -4748,7 +4800,7 @@ fn update_weather_vfx_system(
 
     let want_snow = weather_state.active_weather == Some(WeatherKind::Snowy);
     if want_snow && snow_q.is_empty() {
-        let mesh = meshes.add(build_weather_curtain_mesh(56.0, 32.0, false));
+        let mesh = cached_snow_mesh.get_or_insert_with(|| meshes.add(build_weather_curtain_mesh(56.0, 32.0, false))).clone();
         let c = w.snow_flake_color_rgba;
         let mat = snow_mats.add(WeatherSnowMaterial {
             uniforms: WeatherShaderUniforms {
@@ -8966,7 +9018,7 @@ fn update_rock_debris_chunks_system(
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct BulletShaderPrewarmDummy {
     frames_left: u8,
 }
@@ -8988,18 +9040,16 @@ fn prewarm_bullet_vfx_shaders_system(
     if *did_spawn || registry.entries.is_empty() {
         return;
     }
-    let Ok(cam_gtf) = cam_q.single() else {
+    // استفاده از iter().next() به جای single() تا وجود دوربین‌های استودیو مانع prewarm نشود
+    let Some(cam_gtf) = cam_q.iter().next() else {
         return;
     };
     *did_spawn = true;
     let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 4.0;
     let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.0001));
-    for source in registry.entries.keys() {
-        registry.spawn_bullet_entity(
-            &mut commands,
-            source,
-            tf,
-            BulletShaderPrewarmDummy { frames_left: 2 },
-        );
-    }
+    registry.spawn_all_prewarm_dummies(
+        &mut commands,
+        tf,
+        BulletShaderPrewarmDummy { frames_left: 3 },
+    );
 }

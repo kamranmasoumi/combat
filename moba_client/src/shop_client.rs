@@ -6282,6 +6282,7 @@ fn format_buff_timer_short(remaining_secs: f32) -> String {
 #[allow(clippy::too_many_arguments)]
 fn update_hud_buffs_bar_system(
     mut commands: Commands,
+    time: Res<Time>,
     asset_server: Res<AssetServer>,
     config: Res<GameConfig>,
     mut icon_cache: ResMut<ItemIconCache>,
@@ -6292,6 +6293,7 @@ fn update_hud_buffs_bar_system(
     mut timer_text_q: Query<(&HudBuffTimerText, &mut Text)>,
     mut last_layout_key: Local<Vec<(String, String, String, bool)>>,
     mut last_in_game: Local<bool>,
+    mut grad_accum: Local<f32>,
 ) {
     let Ok((ent, mut node, children_opt)) = container_q.single_mut() else {
         return;
@@ -6307,33 +6309,47 @@ fn update_hud_buffs_bar_system(
     }
 
     let bh = &config.buff_hud;
-    let layout_key: Vec<(String, String, String, bool)> = ctx
-        .active_buffs
-        .iter()
-        .map(|b| (b.id.clone(), b.item_id.clone(), b.short_tag.clone(), b.is_timed))
-        .collect();
+    // مقایسه بدون تخصیص حافظه (Zero-Allocation) برای تشخیص تغییر ساختار باف‌ها
+    let layout_same = *last_in_game == ctx.in_game
+        && last_layout_key.len() == ctx.active_buffs.len()
+        && last_layout_key.iter().zip(ctx.active_buffs.iter()).all(|(prev, cur)| {
+            prev.0 == cur.id
+                && prev.1 == cur.item_id
+                && prev.2 == cur.short_tag
+                && prev.3 == cur.is_timed
+        });
 
     // فقط وقتی لیست یا نوع دایره‌ها تغییر کرده باشد، نودها را بازسازی می‌کنیم؛
-    // برای تایمرهای در حال کاهش، گرادیان و متن درجا آپدیت می‌شوند تا Hover قطع نشود!
-    if *last_in_game == ctx.in_game && *last_layout_key == layout_key {
-        for (btn, mut grad) in &mut circle_grad_q {
-            if let Some(buff) = ctx.active_buffs.iter().find(|b| b.id == btn.buff_id) {
-                if buff.is_timed {
-                    *grad = build_buff_conic_gradient(buff, bh);
+    // برای تایمرهای در حال کاهش، گرادیان با نرخ کانفیگ‌شده آپدیت می‌شود تا فشار UI کم شود!
+    if layout_same {
+        *grad_accum += time.delta_secs();
+        if *grad_accum >= config.performance.shop_buff_gradient_refresh_interval_secs {
+            *grad_accum = 0.0;
+            for (btn, mut grad) in &mut circle_grad_q {
+                if let Some(buff) = ctx.active_buffs.iter().find(|b| b.id == btn.buff_id) {
+                    if buff.is_timed {
+                        *grad = build_buff_conic_gradient(buff, bh);
+                    }
                 }
             }
-        }
-        for (timer_tag, mut text) in &mut timer_text_q {
-            if let Some(buff) = ctx.active_buffs.iter().find(|b| b.id == timer_tag.buff_id) {
-                let next_txt = format_buff_timer_short(buff.remaining_secs);
-                if **text != next_txt {
-                    **text = next_txt;
+            for (timer_tag, mut text) in &mut timer_text_q {
+                if let Some(buff) = ctx.active_buffs.iter().find(|b| b.id == timer_tag.buff_id) {
+                    let next_txt = format_buff_timer_short(buff.remaining_secs);
+                    if **text != next_txt {
+                        **text = next_txt;
+                    }
                 }
             }
         }
         return;
     }
 
+    let layout_key: Vec<(String, String, String, bool)> = ctx
+        .active_buffs
+        .iter()
+        .map(|b| (b.id.clone(), b.item_id.clone(), b.short_tag.clone(), b.is_timed))
+        .collect();
+    *grad_accum = 0.0;
     *last_in_game = ctx.in_game;
     *last_layout_key = layout_key;
 
@@ -6712,7 +6728,9 @@ fn shop_hover_tooltip_system(
         return;
     };
     if !ctx.in_game || ui_state.is_dragging_item {
-        tip_node.display = Display::None;
+        if tip_node.display != Display::None {
+            tip_node.display = Display::None;
+        }
         *last_target = None;
         *hide_grace = 0.0;
         return;

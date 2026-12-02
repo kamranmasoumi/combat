@@ -828,6 +828,52 @@ impl GameConfig {
         assert!(vn.trail_decal_lifetime_secs.is_finite() && vn.trail_decal_lifetime_secs > 0.0, "venom_slow_vfx.trail_decal_lifetime_secs باید مثبت باشد");
         assert!(vn.trail_decal_y_offset.is_finite() && vn.trail_decal_y_offset >= 0.0, "venom_slow_vfx.trail_decal_y_offset نامعتبر است");
         assert!(vn.trail_decal_gloss_strength.is_finite() && vn.trail_decal_gloss_strength >= 0.0 && vn.trail_decal_gloss_strength <= 2.0, "venom_slow_vfx.trail_decal_gloss_strength نامعتبر است");
+        let sc = &self.fx.static_conduit_vfx;
+        assert!(!sc.icon_shader_path.trim().is_empty(), "static_conduit_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!sc.aura_shader_path.trim().is_empty(), "static_conduit_vfx.aura_shader_path نمی‌تواند خالی باشد");
+        assert!(sc.bloom_intensity.is_finite() && sc.bloom_intensity > 0.0, "static_conduit_vfx.bloom_intensity باید مثبت باشد");
+        assert!(sc.pulse_speed.is_finite() && sc.pulse_speed > 0.0, "static_conduit_vfx.pulse_speed باید مثبت باشد");
+        assert!(sc.min_alpha.is_finite() && sc.max_alpha.is_finite() && sc.min_alpha >= 0.0 && sc.max_alpha <= 1.0 && sc.max_alpha >= sc.min_alpha, "static_conduit_vfx.alpha نامعتبر است");
+        assert!(sc.quad_width.is_finite() && sc.quad_width > 0.0 && sc.quad_height.is_finite() && sc.quad_height > 0.0, "static_conduit_vfx.quad_size باید مثبت باشد");
+        assert!(sc.base_height.is_finite() && sc.base_height > 0.0, "static_conduit_vfx.base_height باید مثبت باشد");
+        assert!(sc.overlap_y_offset.is_finite() && sc.overlap_y_offset > 0.0, "static_conduit_vfx.overlap_y_offset باید مثبت باشد");
+        assert!(sc.shake_duration_secs.is_finite() && sc.shake_duration_secs > 0.0, "static_conduit_vfx.shake_duration_secs باید مثبت باشد");
+        assert!(sc.shake_amplitude.is_finite() && sc.shake_amplitude >= 0.0, "static_conduit_vfx.shake_amplitude نامعتبر است");
+        assert!(sc.shake_frequency.is_finite() && sc.shake_frequency > 0.0, "static_conduit_vfx.shake_frequency باید مثبت باشد");
+        assert!(sc.shake_scale_punch.is_finite() && sc.shake_scale_punch >= 0.0, "static_conduit_vfx.shake_scale_punch نامعتبر است");
+        assert!(sc.stack_burst_capacity > 0 && sc.stack_burst_count.is_finite() && sc.stack_burst_count > 0.0, "static_conduit_vfx.stack_burst نامعتبر است");
+        assert!(sc.stack_burst_spawn_radius.is_finite() && sc.stack_burst_spawn_radius > 0.0, "static_conduit_vfx.stack_burst_spawn_radius باید مثبت باشد");
+        assert!(sc.stack_burst_speed_min.is_finite() && sc.stack_burst_speed_max.is_finite() && sc.stack_burst_speed_min >= 0.0 && sc.stack_burst_speed_max >= sc.stack_burst_speed_min, "static_conduit_vfx.stack_burst_speed نامعتبر است");
+        assert!(sc.stack_burst_lifetime_min_secs.is_finite() && sc.stack_burst_lifetime_max_secs.is_finite() && sc.stack_burst_lifetime_min_secs > 0.0 && sc.stack_burst_lifetime_max_secs >= sc.stack_burst_lifetime_min_secs, "static_conduit_vfx.stack_burst_lifetime نامعتبر است");
+        assert!(sc.stack_burst_drag.is_finite() && sc.stack_burst_drag >= 0.0 && sc.stack_burst_despawn_margin_secs.is_finite() && sc.stack_burst_despawn_margin_secs >= 0.0, "static_conduit_vfx.stack_burst_drag نامعتبر است");
+        assert!(sc.stack_burst_size_start.is_finite() && sc.stack_burst_size_start > 0.0 && sc.stack_burst_size_end.is_finite() && sc.stack_burst_size_end > 0.0, "static_conduit_vfx.stack_burst_size باید مثبت باشد");
+        assert!(sc.aura_radius.is_finite() && sc.aura_radius > 0.0 && sc.aura_height.is_finite() && sc.aura_height > 0.0 && sc.aura_y_offset.is_finite() && sc.aura_y_offset >= 0.0 && sc.aura_arc_speed.is_finite() && sc.aura_arc_speed > 0.0, "static_conduit_vfx.aura نامعتبر است");
+        assert!(sc.body_spark_interval_secs.is_finite() && sc.body_spark_interval_secs > 0.0 && sc.body_spark_y_offset.is_finite() && sc.body_spark_y_offset >= 0.0 && sc.body_spark_capacity > 0 && sc.body_spark_burst_count.is_finite() && sc.body_spark_burst_count > 0.0 && sc.body_spark_spawn_radius.is_finite() && sc.body_spark_spawn_radius > 0.0, "static_conduit_vfx.body_spark نامعتبر است");
+        assert!(sc.body_spark_speed_min.is_finite() && sc.body_spark_speed_max.is_finite() && sc.body_spark_speed_min >= 0.0 && sc.body_spark_speed_max >= sc.body_spark_speed_min && sc.body_spark_lifetime_min_secs.is_finite() && sc.body_spark_lifetime_max_secs.is_finite() && sc.body_spark_lifetime_min_secs > 0.0 && sc.body_spark_lifetime_max_secs >= sc.body_spark_lifetime_min_secs, "static_conduit_vfx.body_spark_motion نامعتبر است");
+        assert!(sc.body_spark_drag.is_finite() && sc.body_spark_drag >= 0.0 && sc.body_spark_despawn_margin_secs.is_finite() && sc.body_spark_despawn_margin_secs >= 0.0 && sc.body_spark_size_start.is_finite() && sc.body_spark_size_start > 0.0 && sc.body_spark_size_end.is_finite() && sc.body_spark_size_end > 0.0, "static_conduit_vfx.body_spark_size نامعتبر است");
+        let cz = &self.fx.cauterize_vfx;
+        assert!(!cz.icon_shader_path.trim().is_empty(), "cauterize_vfx.icon_shader_path نمی‌تواند خالی باشد");
+        assert!(!cz.aura_shader_path.trim().is_empty(), "cauterize_vfx.aura_shader_path نمی‌تواند خالی باشد");
+        assert!(cz.bloom_intensity.is_finite() && cz.bloom_intensity > 0.0, "cauterize_vfx.bloom_intensity باید مثبت باشد");
+        assert!(cz.pulse_speed.is_finite() && cz.pulse_speed > 0.0, "cauterize_vfx.pulse_speed باید مثبت باشد");
+        assert!(cz.min_alpha.is_finite() && cz.max_alpha.is_finite() && cz.min_alpha >= 0.0 && cz.max_alpha <= 1.0 && cz.max_alpha >= cz.min_alpha, "cauterize_vfx.alpha نامعتبر است");
+        assert!(cz.quad_width.is_finite() && cz.quad_width > 0.0 && cz.quad_height.is_finite() && cz.quad_height > 0.0, "cauterize_vfx.quad_size باید مثبت باشد");
+        assert!(cz.base_height.is_finite() && cz.base_height > 0.0, "cauterize_vfx.base_height باید مثبت باشد");
+        assert!(cz.overlap_y_offset.is_finite() && cz.overlap_y_offset > 0.0, "cauterize_vfx.overlap_y_offset باید مثبت باشد");
+        assert!(cz.shake_duration_secs.is_finite() && cz.shake_duration_secs > 0.0, "cauterize_vfx.shake_duration_secs باید مثبت باشد");
+        assert!(cz.shake_amplitude.is_finite() && cz.shake_amplitude >= 0.0, "cauterize_vfx.shake_amplitude نامعتبر است");
+        assert!(cz.shake_frequency.is_finite() && cz.shake_frequency > 0.0, "cauterize_vfx.shake_frequency باید مثبت باشد");
+        assert!(cz.shake_scale_punch.is_finite() && cz.shake_scale_punch >= 0.0, "cauterize_vfx.shake_scale_punch نامعتبر است");
+        assert!(cz.stack_burst_capacity > 0 && cz.stack_burst_count.is_finite() && cz.stack_burst_count > 0.0, "cauterize_vfx.stack_burst نامعتبر است");
+        assert!(cz.stack_burst_spawn_radius.is_finite() && cz.stack_burst_spawn_radius > 0.0, "cauterize_vfx.stack_burst_spawn_radius باید مثبت باشد");
+        assert!(cz.stack_burst_speed_min.is_finite() && cz.stack_burst_speed_max.is_finite() && cz.stack_burst_speed_min >= 0.0 && cz.stack_burst_speed_max >= cz.stack_burst_speed_min, "cauterize_vfx.stack_burst_speed نامعتبر است");
+        assert!(cz.stack_burst_lifetime_min_secs.is_finite() && cz.stack_burst_lifetime_max_secs.is_finite() && cz.stack_burst_lifetime_min_secs > 0.0 && cz.stack_burst_lifetime_max_secs >= cz.stack_burst_lifetime_min_secs, "cauterize_vfx.stack_burst_lifetime نامعتبر است");
+        assert!(cz.stack_burst_drag.is_finite() && cz.stack_burst_drag >= 0.0 && cz.stack_burst_despawn_margin_secs.is_finite() && cz.stack_burst_despawn_margin_secs >= 0.0, "cauterize_vfx.stack_burst_drag نامعتبر است");
+        assert!(cz.stack_burst_size_start.is_finite() && cz.stack_burst_size_start > 0.0 && cz.stack_burst_size_end.is_finite() && cz.stack_burst_size_end > 0.0, "cauterize_vfx.stack_burst_size باید مثبت باشد");
+        assert!(cz.aura_radius.is_finite() && cz.aura_radius > 0.0 && cz.aura_height.is_finite() && cz.aura_height > 0.0 && cz.aura_y_offset.is_finite() && cz.aura_y_offset >= 0.0 && cz.aura_flame_speed.is_finite() && cz.aura_flame_speed > 0.0, "cauterize_vfx.aura نامعتبر است");
+        assert!(cz.body_spark_interval_secs.is_finite() && cz.body_spark_interval_secs > 0.0 && cz.body_spark_y_offset.is_finite() && cz.body_spark_y_offset >= 0.0 && cz.body_spark_capacity > 0 && cz.body_spark_burst_count.is_finite() && cz.body_spark_burst_count > 0.0 && cz.body_spark_spawn_radius.is_finite() && cz.body_spark_spawn_radius > 0.0, "cauterize_vfx.body_spark نامعتبر است");
+        assert!(cz.body_spark_speed_min.is_finite() && cz.body_spark_speed_max.is_finite() && cz.body_spark_speed_min >= 0.0 && cz.body_spark_speed_max >= cz.body_spark_speed_min && cz.body_spark_rise_accel.is_finite() && cz.body_spark_lifetime_min_secs.is_finite() && cz.body_spark_lifetime_max_secs.is_finite() && cz.body_spark_lifetime_min_secs > 0.0 && cz.body_spark_lifetime_max_secs >= cz.body_spark_lifetime_min_secs, "cauterize_vfx.body_spark_motion نامعتبر است");
+        assert!(cz.body_spark_drag.is_finite() && cz.body_spark_drag >= 0.0 && cz.body_spark_despawn_margin_secs.is_finite() && cz.body_spark_despawn_margin_secs >= 0.0 && cz.body_spark_size_start.is_finite() && cz.body_spark_size_start > 0.0 && cz.body_spark_size_end.is_finite() && cz.body_spark_size_end > 0.0, "cauterize_vfx.body_spark_size نامعتبر است");
         let a = &self.audio;
         for (lbl, path, vol) in [
             ("grenade_smoke_detonate", &a.grenade_smoke_detonate_sound, a.grenade_smoke_detonate_volume),
@@ -3662,6 +3708,103 @@ pub struct VenomSlowVfxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct StaticConduitVfxConfig {
+    pub icon_shader_path: String,
+    pub aura_shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub aura_radius: f32,
+    pub aura_height: f32,
+    pub aura_y_offset: f32,
+    pub aura_arc_speed: f32,
+    pub body_spark_interval_secs: f32,
+    pub body_spark_y_offset: f32,
+    pub body_spark_capacity: u32,
+    pub body_spark_burst_count: f32,
+    pub body_spark_spawn_radius: f32,
+    pub body_spark_speed_min: f32,
+    pub body_spark_speed_max: f32,
+    pub body_spark_lifetime_min_secs: f32,
+    pub body_spark_lifetime_max_secs: f32,
+    pub body_spark_drag: f32,
+    pub body_spark_despawn_margin_secs: f32,
+    pub body_spark_size_start: f32,
+    pub body_spark_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CauterizeVfxConfig {
+    pub icon_shader_path: String,
+    pub aura_shader_path: String,
+    pub core_color_rgb: (f32, f32, f32),
+    pub edge_color_rgb: (f32, f32, f32),
+    pub bloom_intensity: f32,
+    pub pulse_speed: f32,
+    pub min_alpha: f32,
+    pub max_alpha: f32,
+    pub quad_width: f32,
+    pub quad_height: f32,
+    pub base_height: f32,
+    pub overlap_y_offset: f32,
+    pub shake_duration_secs: f32,
+    pub shake_amplitude: f32,
+    pub shake_frequency: f32,
+    pub shake_scale_punch: f32,
+    pub stack_burst_capacity: u32,
+    pub stack_burst_count: f32,
+    pub stack_burst_spawn_radius: f32,
+    pub stack_burst_speed_min: f32,
+    pub stack_burst_speed_max: f32,
+    pub stack_burst_lifetime_min_secs: f32,
+    pub stack_burst_lifetime_max_secs: f32,
+    pub stack_burst_drag: f32,
+    pub stack_burst_despawn_margin_secs: f32,
+    pub stack_burst_size_start: f32,
+    pub stack_burst_size_end: f32,
+    pub aura_radius: f32,
+    pub aura_height: f32,
+    pub aura_y_offset: f32,
+    pub aura_flame_speed: f32,
+    pub body_spark_interval_secs: f32,
+    pub body_spark_y_offset: f32,
+    pub body_spark_capacity: u32,
+    pub body_spark_burst_count: f32,
+    pub body_spark_spawn_radius: f32,
+    pub body_spark_speed_min: f32,
+    pub body_spark_speed_max: f32,
+    pub body_spark_rise_accel: f32,
+    pub body_spark_lifetime_min_secs: f32,
+    pub body_spark_lifetime_max_secs: f32,
+    pub body_spark_drag: f32,
+    pub body_spark_despawn_margin_secs: f32,
+    pub body_spark_size_start: f32,
+    pub body_spark_size_end: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
@@ -3701,6 +3844,8 @@ pub struct FxConfig {
     pub stamina_drain_vfx: StaminaDrainVfxConfig,
     pub blast_mark_vfx: BlastMarkVfxConfig,
     pub venom_slow_vfx: VenomSlowVfxConfig,
+    pub static_conduit_vfx: StaticConduitVfxConfig,
+    pub cauterize_vfx: CauterizeVfxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5177,6 +5322,8 @@ pub struct HeroSnapshot {
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
     pub pistol_slow_stacks: u32,
+    pub static_conduit_stacks: u32,
+    pub cauterize_stacks: u32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
 }
 
@@ -5298,6 +5445,8 @@ pub struct RemotePlayerSnapshot {
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
     pub pistol_slow_stacks: u32,
+    pub static_conduit_stacks: u32,
+    pub cauterize_stacks: u32,
     pub is_visible: bool,
 }
 
@@ -12083,6 +12232,8 @@ impl AuthoritativeWorldState {
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
                     pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
+                    static_conduit_stacks: if p.static_conduit_remaining > 0.0 { p.static_conduit_stacks } else { 0 },
+                    cauterize_stacks: if p.cauterize_remaining > 0.0 { p.cauterize_stacks } else { 0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -12616,6 +12767,8 @@ impl AuthoritativeWorldState {
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
                 pistol_slow_stacks: if p.pistol_slow_remaining > 0.0 { p.pistol_slow_stacks } else { 0 },
+                static_conduit_stacks: if p.static_conduit_remaining > 0.0 { p.static_conduit_stacks } else { 0 },
+                cauterize_stacks: if p.cauterize_remaining > 0.0 { p.cauterize_stacks } else { 0 },
                 is_visible: true,
             });
         }
@@ -13211,6 +13364,8 @@ impl AuthoritativeWorldState {
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
                 pistol_slow_stacks: if self.pistol_slow_remaining > 0.0 { self.pistol_slow_stacks } else { 0 },
+                static_conduit_stacks: if self.static_conduit_remaining > 0.0 { self.static_conduit_stacks } else { 0 },
+                cauterize_stacks: if self.cauterize_remaining > 0.0 { self.cauterize_stacks } else { 0 },
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -20095,11 +20250,6 @@ fn shared_authoritative_react_system(
                     world.static_conduit_total = v_tot;
                     world.static_conduit_owner_slot = v_own;
                 }
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: impact_pos + Vec3::Y * 1.9,
-                    text: format!("STATIC ({}/{})", v_stacks, cap),
-                    color_rgb: items_cfg.stat_limits.static_conduit_debuff_bar_color_rgb,
-                });
             }
             if dealt_dmg > 0.0
                 && (bullet.on_hit_cauterize_per_stack > 0.0 || bullet.on_hit_burning_fuel_siphon > 0.0)
@@ -20144,12 +20294,6 @@ fn shared_authoritative_react_system(
                         world.cauterize_remaining = v_rem;
                         world.cauterize_total = v_tot;
                     }
-                    let caut_pct = (v_stacks as f32 * v_per).min(v_max_r) * 100.0;
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: impact_pos + Vec3::Y * 1.9,
-                        text: format!("ANTI-HEAL -{:.0}% ({}/{})", caut_pct, v_stacks, cap),
-                        color_rgb: items_cfg.stat_limits.cauterize_debuff_bar_color_rgb,
-                    });
                 }
                 if victim_is_burning && bullet.on_hit_burning_fuel_siphon > 0.0 {
                     if let Some(a_slot) = bullet.owner_slot {

@@ -1039,7 +1039,7 @@ impl GameConfig {
                 }
             }
             BulletVfxSource::Creep => &self.fx.creep_bullet_vfx,
-            BulletVfxSource::Turret => &self.fx.turret_bullet_vfx,
+            BulletVfxSource::Turret | BulletVfxSource::DragonFireball => &self.fx.turret_bullet_vfx,
         }
     }
 
@@ -2212,6 +2212,24 @@ impl GameConfig {
         assert!(fl.center_fill_range > 0.0 && fl.center_fill_range.is_finite(), "fire_lights.center_fill_range باید مثبت باشد");
         assert!((0.0..=0.8).contains(&fl.flicker_amplitude_ratio), "fire_lights.flicker_amplitude_ratio باید بین 0 و 0.8 باشد");
         assert!(fl.flicker_speed > 0.0 && fl.flicker_speed.is_finite(), "fire_lights.flicker_speed باید مثبت باشد");
+        let rd = &self.neutral_camps.roshan_dragon;
+        assert!(!rd.creep_type_id.trim().is_empty(), "roshan_dragon.creep_type_id نباید خالی باشد");
+        assert!(self.neutral_camps.creep_types.contains_key(&rd.creep_type_id), "roshan_dragon.creep_type_id در creep_types یافت نشد");
+        assert!(!rd.anim_roar.trim().is_empty(), "roshan_dragon.anim_roar نباید خالی باشد");
+        assert!(rd.attack_anim_duration_secs > 0.0 && rd.attack_anim_duration_secs.is_finite(), "roshan_dragon.attack_anim_duration_secs باید مثبت باشد");
+        assert!(rd.fireball_release_delay_secs >= 0.0 && rd.fireball_release_delay_secs <= rd.attack_anim_duration_secs, "roshan_dragon.fireball_release_delay_secs باید بین 0 و attack_anim_duration_secs باشد");
+        assert!(rd.fireball_speed > 0.0 && rd.fireball_speed.is_finite(), "roshan_dragon.fireball_speed باید مثبت باشد");
+        assert!(rd.fireball_visual_radius > 0.0 && rd.fireball_visual_radius.is_finite(), "roshan_dragon.fireball_visual_radius باید مثبت باشد");
+        assert!(rd.fireball_aoe_radius > 0.0 && rd.fireball_aoe_radius.is_finite(), "roshan_dragon.fireball_aoe_radius باید مثبت باشد");
+        assert!(rd.fireball_damage > 0.0 && rd.fireball_damage.is_finite(), "roshan_dragon.fireball_damage باید مثبت باشد");
+        assert!(rd.fire_zone_radius > 0.0 && rd.fire_zone_radius.is_finite(), "roshan_dragon.fire_zone_radius باید مثبت باشد");
+        assert!(rd.fire_zone_duration_secs > 0.0 && rd.fire_zone_duration_secs.is_finite(), "roshan_dragon.fire_zone_duration_secs باید مثبت باشد");
+        assert!(rd.fire_zone_dps >= 0.0 && rd.fire_zone_dps.is_finite(), "roshan_dragon.fire_zone_dps باید غیرمنفی باشد");
+        assert!(rd.roar_anim_duration_secs > 0.0 && rd.roar_anim_duration_secs.is_finite(), "roshan_dragon.roar_anim_duration_secs باید مثبت باشد");
+        assert!(rd.roar_effect_trigger_secs >= 0.0 && rd.roar_effect_trigger_secs <= rd.roar_anim_duration_secs, "roshan_dragon.roar_effect_trigger_secs باید بین 0 و roar_anim_duration_secs باشد");
+        assert!(rd.roar_shockwave_radius > 0.0 && rd.roar_shockwave_radius.is_finite(), "roshan_dragon.roar_shockwave_radius باید مثبت باشد");
+        assert!(rd.roar_shockwave_duration_secs > 0.0 && rd.roar_shockwave_duration_secs.is_finite(), "roshan_dragon.roar_shockwave_duration_secs باید مثبت باشد");
+        assert!(rd.roar_sound_volume >= 0.0 && rd.roar_sound_volume.is_finite(), "roshan_dragon.roar_sound_volume نامعتبر است");
     }
 
     pub fn validate_fountains(&self) {
@@ -3606,12 +3624,46 @@ pub struct NeutralCampDef {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RoshanDragonConfig {
+    pub creep_type_id: String,
+    pub disable_hand_rifle: bool,
+    pub anim_roar: String,
+    pub attack_anim_duration_secs: f32,
+    pub fireball_release_delay_secs: f32,
+    pub mouth_offset_up: f32,
+    pub mouth_offset_forward: f32,
+    pub mouth_offset_right: f32,
+    pub fireball_speed: f32,
+    pub fireball_visual_radius: f32,
+    pub fireball_core_color_rgb: (f32, f32, f32),
+    pub fireball_edge_color_rgb: (f32, f32, f32),
+    pub fireball_bloom_intensity: f32,
+    pub fireball_pulse_speed: f32,
+    pub fireball_aoe_radius: f32,
+    pub fireball_damage: f32,
+    pub fire_zone_radius: f32,
+    pub fire_zone_duration_secs: f32,
+    pub fire_zone_dps: f32,
+    pub roar_anim_duration_secs: f32,
+    pub roar_effect_trigger_secs: f32,
+    pub roar_shockwave_radius: f32,
+    pub roar_shockwave_duration_secs: f32,
+    pub roar_shockwave_color_rgb: (f32, f32, f32),
+    pub roar_shockwave_emissive_rgb: (f32, f32, f32),
+    pub roar_camera_shake_trauma_add: f32,
+    pub roar_camera_shake_trauma_max: f32,
+    pub roar_sound_path: String,
+    pub roar_sound_volume: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NeutralCampsConfig {
     pub first_spawn_delay_secs: f32,
     pub respawn_interval_secs: f32,
     pub spawn_spacing: f32,
     pub aggro_leash_radius: f32,
     pub leash_regen_pct_per_sec: f32,
+    pub roshan_dragon: RoshanDragonConfig,
     pub creep_types: HashMap<String, NeutralCreepTypeDef>,
     pub camps: Vec<NeutralCampDef>,
 }
@@ -4757,6 +4809,7 @@ pub enum BulletVfxSource {
     },
     Creep,
     Turret,
+    DragonFireball,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4780,6 +4833,17 @@ pub struct HeroKillRewardEntry {
 pub enum GameplayFxEvent {
     LightningStrike {
         intensity: f32,
+    },
+    BossRoar {
+        pos: Vec3,
+        shockwave_radius: f32,
+        shockwave_duration_secs: f32,
+        color_rgb: (f32, f32, f32),
+        emissive_rgb: (f32, f32, f32),
+        trauma_add: f32,
+        trauma_max: f32,
+        sound_path: String,
+        sound_volume: f32,
     },
     ShotFired {
         muzzle_pos: Vec3,
@@ -4966,6 +5030,7 @@ pub enum CreepAnimState {
     Idle,
     Run,
     Fire,
+    Roar,
     Die,
 }
 
@@ -10035,6 +10100,14 @@ pub struct LaneCreepState {
     pub hero_block_steer_side: f32,
     pub stuck_secs: f32,
     pub stuck_steer_side: f32,
+    pub has_roared: bool,
+    pub roar_active: bool,
+    pub roar_elapsed_secs: f32,
+    pub roar_effect_fired: bool,
+    pub dragon_attack_active: bool,
+    pub dragon_attack_elapsed_secs: f32,
+    pub dragon_attack_fired: bool,
+    pub dragon_attack_target: Option<Vec3>,
 }
 
 #[derive(Clone, Debug)]
@@ -13684,6 +13757,7 @@ impl AuthoritativeWorldState {
         for ev in fx_batch {
             let keep = match ev {
                 GameplayFxEvent::LightningStrike { .. }
+                | GameplayFxEvent::BossRoar { .. }
                 | GameplayFxEvent::HeroKillFeed { .. }
                 | GameplayFxEvent::CreepDenied { .. } => true,
                 GameplayFxEvent::ShotFired { muzzle_pos, .. } => {
@@ -15037,6 +15111,18 @@ fn aggro_creep_and_camp_on_hit(
                 c.is_aggroed = true;
                 if let Some(a_slot) = attacker_slot_opt {
                     c.aggro_target_slot = Some(a_slot);
+                }
+                if !c.has_roared
+                    && c.creep_type_id.as_deref()
+                        == Some(config.neutral_camps.roshan_dragon.creep_type_id.as_str())
+                {
+                    c.has_roared = true;
+                    c.roar_active = true;
+                    c.roar_elapsed_secs = 0.0;
+                    c.roar_effect_fired = false;
+                    c.dragon_attack_active = false;
+                    c.dragon_attack_fired = false;
+                    c.anim_state = CreepAnimState::Roar;
                 }
             }
         }
@@ -22788,6 +22874,7 @@ fn shared_authoritative_react_system(
     }
 
     for (pos, owner_slot, owner_team, dmg, aoe_radius, vfx_source) in aoe_bullet_explosions {
+        let is_dragon_fireball = vfx_source == BulletVfxSource::DragonFireball;
         apply_aoe_explosion(
             &mut commands,
             &config,
@@ -22804,6 +22891,42 @@ fn shared_authoritative_react_system(
             aoe_radius,
             Some(vfx_source),
         );
+        if is_dragon_fireball {
+            let rd = &config.neutral_camps.roshan_dragon;
+            let surface_y = sample_grenade_surface_y_at(
+                &config,
+                &physics_world,
+                pos.x,
+                pos.z,
+                pos.y,
+                |_| true,
+            );
+            let zone_y = if (pos.y - surface_y).abs() <= 0.65 {
+                pos.y
+            } else {
+                surface_y
+            };
+            let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
+            let zone_id = world.next_entity_id;
+            world.next_entity_id += 1;
+            world.grenade_zones.push(ActiveGrenadeZone {
+                id: zone_id,
+                kind: GrenadeZoneKind::Fire,
+                pos: zone_pos,
+                radius: rd.fire_zone_radius,
+                height: config.combat.fire_zone_vertical_tolerance,
+                thickness: 0.0,
+                yaw: 0.0,
+                hp: 0.0,
+                max_hp: 0.0,
+                remaining_secs: rd.fire_zone_duration_secs,
+                total_duration: rd.fire_zone_duration_secs.max(0.1),
+                dps: rd.fire_zone_dps,
+                secondary_strength: 0.0,
+                owner_slot,
+                owner_team,
+            });
+        }
     }
 
 
@@ -25279,6 +25402,14 @@ fn step_lane_creeps_system(
                         hero_block_steer_side: 0.0,
                         stuck_secs: 0.0,
                         stuck_steer_side: 0.0,
+                        has_roared: false,
+                        roar_active: false,
+                        roar_elapsed_secs: 0.0,
+                        roar_effect_fired: false,
+                        dragon_attack_active: false,
+                        dragon_attack_elapsed_secs: 0.0,
+                        dragon_attack_fired: false,
+                        dragon_attack_target: None,
                     });
                 }
             }
@@ -25375,6 +25506,14 @@ fn step_lane_creeps_system(
                     hero_block_steer_side: 0.0,
                     stuck_secs: 0.0,
                     stuck_steer_side: 0.0,
+                    has_roared: false,
+                    roar_active: false,
+                    roar_elapsed_secs: 0.0,
+                    roar_effect_fired: false,
+                    dragon_attack_active: false,
+                    dragon_attack_elapsed_secs: 0.0,
+                    dragon_attack_fired: false,
+                    dragon_attack_target: None,
                 });
             }
         }
@@ -25522,6 +25661,55 @@ fn step_lane_creeps_system(
         let safety_margin = c_stats.collider_radius + config.creeps.river_barrier_margin;
         let obs_radius = c_stats.collider_radius + config.creeps.obstacle_avoid_margin;
         let is_neutral = my_team == TeamId::Neutral;
+        let rd = &config.neutral_camps.roshan_dragon;
+        let is_roshan_dragon = world.creeps[idx].creep_type_id.as_deref()
+            == Some(rd.creep_type_id.as_str());
+
+        // تضمین اجرای غرش اژدها با اولین آسیب از هر منبعی (گلوله، نارنجک، اسکیل یا AOE)
+        if is_roshan_dragon && !world.creeps[idx].has_roared && world.creeps[idx].hp < world.creeps[idx].max_hp {
+            world.creeps[idx].has_roared = true;
+            world.creeps[idx].roar_active = true;
+            world.creeps[idx].roar_elapsed_secs = 0.0;
+            world.creeps[idx].roar_effect_fired = false;
+            world.creeps[idx].dragon_attack_active = false;
+            world.creeps[idx].dragon_attack_fired = false;
+            world.creeps[idx].anim_state = CreepAnimState::Roar;
+        }
+
+        // اجرای کامل انیمیشن غرش (Roar) و سینک دقیق لحظه لرزش دوربین، موج انفجاری و صدای سراسری مپ
+        if is_roshan_dragon && world.creeps[idx].roar_active {
+            if let Some(a_slot) = world.creeps[idx].aggro_target_slot {
+                if let Some(att) = world.players.get(a_slot) {
+                    let to_att = Vec3::new(att.soldier_pos.x - my_pos.x, 0.0, att.soldier_pos.z - my_pos.z);
+                    if to_att.length_squared() > 0.0001 {
+                        world.creeps[idx].facing_dir = to_att.normalize();
+                    }
+                }
+            }
+            world.creeps[idx].roar_elapsed_secs += dt;
+            if !world.creeps[idx].roar_effect_fired
+                && world.creeps[idx].roar_elapsed_secs >= rd.roar_effect_trigger_secs
+            {
+                world.creeps[idx].roar_effect_fired = true;
+                world.pending_fx.push(GameplayFxEvent::BossRoar {
+                    pos: my_pos + Vec3::Y * (c_stats.aim_chest_height * 0.75),
+                    shockwave_radius: rd.roar_shockwave_radius,
+                    shockwave_duration_secs: rd.roar_shockwave_duration_secs,
+                    color_rgb: rd.roar_shockwave_color_rgb,
+                    emissive_rgb: rd.roar_shockwave_emissive_rgb,
+                    trauma_add: rd.roar_camera_shake_trauma_add,
+                    trauma_max: rd.roar_camera_shake_trauma_max,
+                    sound_path: rd.roar_sound_path.clone(),
+                    sound_volume: rd.roar_sound_volume,
+                });
+            }
+            world.creeps[idx].anim_state = CreepAnimState::Roar;
+            if world.creeps[idx].roar_elapsed_secs >= rd.roar_anim_duration_secs {
+                world.creeps[idx].roar_active = false;
+            }
+            continue;
+        }
+
         let dist_to_home = my_pos.distance(my_home);
         let leashed_back = is_neutral && dist_to_home > config.neutral_camps.aggro_leash_radius;
         if leashed_back {
@@ -25820,9 +26008,138 @@ fn step_lane_creeps_system(
                 None
             };
 
+            if is_roshan_dragon && world.creeps[idx].dragon_attack_active {
+                if let Some(aim_target) = clear_aim_opt {
+                    world.creeps[idx].dragon_attack_target = Some(aim_target);
+                }
+                world.creeps[idx].dragon_attack_elapsed_secs += dt;
+                if !world.creeps[idx].dragon_attack_fired
+                    && world.creeps[idx].dragon_attack_elapsed_secs >= rd.fireball_release_delay_secs
+                {
+                    world.creeps[idx].dragon_attack_fired = true;
+                    let fwd = world.creeps[idx].facing_dir.normalize_or_zero();
+                    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+                    let mouth_pos = my_pos
+                        + Vec3::Y * rd.mouth_offset_up
+                        + fwd * rd.mouth_offset_forward
+                        + right * rd.mouth_offset_right;
+                    let aim_target = world.creeps[idx]
+                        .dragon_attack_target
+                        .unwrap_or(mouth_pos + fwd * 8.0);
+                    let shot_dir = (aim_target - mouth_pos).normalize_or_zero();
+                    let b_id = world.next_entity_id;
+                    world.next_entity_id += 1;
+
+                    commands.spawn((
+                        PhysicsBullet {
+                            id: b_id,
+                            owner_slot: None,
+                            owner_creep_id: Some(world.creeps[idx].id),
+                            owner_turret_index: None,
+                            owner_team: my_team,
+                            vfx_source: BulletVfxSource::DragonFireball,
+                            velocity: shot_dir * rd.fireball_speed,
+                            damage: rd.fireball_damage,
+                            remaining_range: c_stats.bullet_max_range,
+                            gravity: 0.0,
+                            aoe_radius: rd.fireball_aoe_radius,
+                            toxic_pool_duration_secs: 0.0,
+                            toxic_pool_dps: 0.0,
+                            toxic_slow_ratio: 0.0,
+                            piercing: false,
+                            remaining_bounces: 0,
+                            bounce_damage_bonus_pct: 0.0,
+                            water_skip_range_bonus: 0.0,
+                            water_skipped: false,
+                            shrapnel_count: 0,
+                            shrapnel_damage_ratio: 0.0,
+                            shrapnel_range: 0.0,
+                            shrapnel_spread_rad: 0.0,
+                            on_hit_self_armor_bonus: 0.0,
+                            on_hit_self_armor_duration_secs: 0.0,
+                            ally_heal_amount: 0.0,
+                            ally_heal_creep_ratio: 0.0,
+                            on_hit_reveal_duration_secs: 0.0,
+                            on_hit_vision_steal_per_stack: 0.0,
+                            on_hit_vision_steal_max_stacks: 0,
+                            on_hit_vision_steal_duration_secs: 0.0,
+                            on_hit_stamina_drain: 0.0,
+                            on_hit_blast_mark_damage_per_stack: 0.0,
+                            on_hit_blast_mark_max_stacks: 0,
+                            on_hit_blast_mark_duration_secs: 0.0,
+                            on_hit_blast_mark_detonate_radius: 0.0,
+                            on_hit_slow_per_stack: 0.0,
+                            on_hit_slow_max_total_ratio: 0.0,
+                            on_hit_slow_max_stacks: 0,
+                            on_hit_slow_duration_secs: 0.0,
+                            on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                            on_hit_static_bonus_dps_pct_max_total: 0.0,
+                            on_hit_static_chain_ratio_per_stack: 0.0,
+                            on_hit_static_chain_ratio_max_total: 0.0,
+                            on_hit_static_chain_radius: 0.0,
+                            on_hit_static_chain_max_targets: 0,
+                            on_hit_static_max_stacks: 0,
+                            on_hit_static_duration_secs: 0.0,
+                            on_hit_cauterize_per_stack: 0.0,
+                            on_hit_cauterize_max_total_ratio: 0.0,
+                            on_hit_cauterize_max_stacks: 0,
+                            on_hit_cauterize_duration_secs: 0.0,
+                            on_hit_burning_fuel_siphon: 0.0,
+                            on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                            on_hit_momentum_move_speed_pct_max_total: 0.0,
+                            on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                            on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                            on_hit_momentum_max_stacks: 0,
+                            on_hit_momentum_duration_secs: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                            on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                            on_hit_magnetic_seek_radius: 0.0,
+                            on_hit_magnetic_max_stacks: 0,
+                            on_hit_magnetic_duration_secs: 0.0,
+                            on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                            on_hit_tremor_dmg_reduction_max_total: 0.0,
+                            on_hit_tremor_max_stacks: 0,
+                            on_hit_tremor_duration_secs: 0.0,
+                            on_hit_triage_heal: 0.0,
+                            on_hit_triage_stamina_restore: 0.0,
+                            on_hit_triage_cooldown_secs: 0.0,
+                            on_hit_triage_enemy_cd_refund_secs: 0.0,
+                            bounces_done: 0,
+                            is_shrapnel: false,
+                            magnetic_charge_stacks: 0,
+                            magnetic_charge_ratio: 0.0,
+                            hit_entity_keys: Vec::new(),
+                        },
+                        Transform::from_translation(mouth_pos),
+                    ));
+                    world.pending_fx.push(GameplayFxEvent::ShotFired {
+                        muzzle_pos: mouth_pos,
+                        shot_dir,
+                        source: ShotAudioSource::Creep,
+                        trauma_add: 0.0,
+                        trauma_max: config.combat.shot_fire_trauma_max,
+                    });
+                }
+                world.creeps[idx].anim_state = CreepAnimState::Fire;
+                if world.creeps[idx].dragon_attack_elapsed_secs >= rd.attack_anim_duration_secs {
+                    world.creeps[idx].dragon_attack_active = false;
+                }
+                continue;
+            }
+
             if let Some(aim_target) = clear_aim_opt {
                 fired_or_aiming = true;
-                if world.creeps[idx].fire_cooldown <= 0.0 {
+                if is_roshan_dragon {
+                    if world.creeps[idx].fire_cooldown <= 0.0 {
+                        world.creeps[idx].dragon_attack_active = true;
+                        world.creeps[idx].dragon_attack_elapsed_secs = 0.0;
+                        world.creeps[idx].dragon_attack_fired = false;
+                        world.creeps[idx].dragon_attack_target = Some(aim_target);
+                        world.creeps[idx].fire_cooldown =
+                            rd.attack_anim_duration_secs.max(c_stats.fire_rate_secs);
+                        world.creeps[idx].fire_anim_timer = rd.attack_anim_duration_secs;
+                    }
+                } else if world.creeps[idx].fire_cooldown <= 0.0 {
                     let (_, _, time_dmg_bonus, time_fr_mult) = lane_creep_time_scaling(
                         config,
                         world.match_elapsed_secs,
@@ -26468,7 +26785,15 @@ fn step_lane_creeps_system(
             * dt;
         creep_move_audit[idx] = (prev_safe_pos, !fired_or_aiming && moved, expected_step);
 
-        world.creeps[idx].anim_state = if fired_or_aiming {
+        world.creeps[idx].anim_state = if is_roshan_dragon {
+            if world.creeps[idx].dragon_attack_active {
+                CreepAnimState::Fire
+            } else if moved {
+                CreepAnimState::Run
+            } else {
+                CreepAnimState::Idle
+            }
+        } else if fired_or_aiming {
             if is_neutral || world.creeps[idx].fire_anim_timer > 0.0 {
                 CreepAnimState::Fire
             } else {

@@ -1427,6 +1427,32 @@ fn init_bullet_vfx_registry_system(
         &mut pistol_mats,
         &mut kinetic_mats,
     );
+
+    let rd = &config.neutral_camps.roshan_dragon;
+    let dragon_uniforms = BulletShaderUniforms {
+        core_color: Vec4::new(
+            rd.fireball_core_color_rgb.0,
+            rd.fireball_core_color_rgb.1,
+            rd.fireball_core_color_rgb.2,
+            1.0,
+        ),
+        edge_color: Vec4::new(
+            rd.fireball_edge_color_rgb.0,
+            rd.fireball_edge_color_rgb.1,
+            rd.fireball_edge_color_rgb.2,
+            1.0,
+        ),
+        params: Vec4::new(0.0, rd.fireball_bloom_intensity, rd.fireball_pulse_speed, 0.0),
+    };
+    registry.entries.insert(
+        BulletVfxSource::DragonFireball,
+        CachedBulletVisualAsset {
+            mesh: meshes.add(Sphere::new(rd.fireball_visual_radius)),
+            material: BulletMaterialHandle::Pyro(pyro_mats.add(PyroBulletMaterial {
+                uniforms: dragon_uniforms,
+            })),
+        },
+    );
 }
 
 fn build_burst_effect(

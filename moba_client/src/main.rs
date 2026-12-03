@@ -353,6 +353,7 @@ fn main() {
         .insert_resource(HeroClickMoveTarget::default())
         .insert_resource(RightClickDragBoxState::default())
         .init_resource::<PendingSimorghPickup>()
+        .init_resource::<PendingBossRoarQueue>()
         .insert_resource(LatestTopBarState::default())
         .insert_resource(LatestHeroKillFeed::default())
         .insert_resource(WeatherLightningFlashState::default())
@@ -464,6 +465,7 @@ fn main() {
                     sync_electric_beams_visual_system,
                     gameplay_fx_system,
                     level_up_vfx_system,
+                    boss_roar_shockwave_vfx_system,
                     roshan_pit_fire_flicker_system,
                     floating_world_popup_system,
                     death_screen_overlay_system,
@@ -913,6 +915,26 @@ struct LatestHeroSnapshot(HeroSnapshot);
 struct LevelUpVfx {
     timer: Timer,
     is_ring: bool,
+}
+
+struct PendingBossRoarFx {
+    pos: Vec3,
+    shockwave_radius: f32,
+    shockwave_duration_secs: f32,
+    color_rgb: (f32, f32, f32),
+    emissive_rgb: (f32, f32, f32),
+    sound_path: String,
+    sound_volume: f32,
+}
+
+#[derive(Resource, Default)]
+struct PendingBossRoarQueue(Vec<PendingBossRoarFx>);
+
+#[derive(Component)]
+struct BossRoarShockwaveVfx {
+    timer: Timer,
+    max_radius: f32,
+    is_dome: bool,
 }
 
 #[derive(Component)]
@@ -2918,6 +2940,7 @@ fn setup_scene(
         &config.creeps.anim_run,
         &config.creeps.anim_idle,
         &config.creeps.anim_fire,
+        None,
         &config.creeps.anim_die,
         &asset_server,
     );
@@ -2927,16 +2950,25 @@ fn setup_scene(
         &config.creeps.anim_run,
         &config.creeps.anim_idle,
         &config.creeps.anim_fire,
+        None,
         &config.creeps.anim_die,
         &asset_server,
     );
+    let roshan_dragon_tid = config.neutral_camps.roshan_dragon.creep_type_id.as_str();
+    let roshan_roar_anim = config.neutral_camps.roshan_dragon.anim_roar.as_str();
     for (tid, ct) in &config.neutral_camps.creep_types {
+        let roar_opt = if tid == roshan_dragon_tid {
+            Some(roshan_roar_anim)
+        } else {
+            None
+        };
         creep_anim_cache.register(
             tid,
             &ct.model_path,
             &ct.anim_run,
             &ct.anim_idle,
             &ct.anim_fire,
+            roar_opt,
             &ct.anim_die,
             &asset_server,
         );
@@ -4807,6 +4839,7 @@ struct TurretFxResources<'w, 's> {
     audio_q: ResMut<'w, AudioEventQueue>,
     vfx_q: ResMut<'w, VfxEventQueue>,
     aura_sync: ResMut<'w, vfx_client::TacticalAuraSyncState>,
+    boss_roar_q: ResMut<'w, PendingBossRoarQueue>,
     turret_gun_q: Query<'w, 's, &'static mut TurretGunBone>,
     turret_muzzle_q: Query<'w, 's, (&'static TurretMuzzlePoint, &'static GlobalTransform)>,
     next_screen: ResMut<'w, NextState<AppScreenState>>,
@@ -5250,6 +5283,7 @@ fn client_receive_snapshot_and_sync_system(
             fx_live_muzzle,
             fx,
             &mut fx_res.aura_sync,
+            &mut fx_res.boss_roar_q,
         );
     }
 
@@ -5331,6 +5365,7 @@ fn spawn_fx_from_server_event(
     live_muzzle_opt: Option<Vec3>,
     event: GameplayFxEvent,
     aura_sync: &mut vfx_client::TacticalAuraSyncState,
+    boss_roar_q: &mut PendingBossRoarQueue,
 ) {
     match event {
         GameplayFxEvent::ShotFired {
@@ -5685,6 +5720,28 @@ fn spawn_fx_from_server_event(
             audio_q.0.push(ClientAudioEvent::ThunderStrike {
                 delay_secs: config.weather.thunder_sound_delay_secs,
                 intensity,
+            });
+        }
+        GameplayFxEvent::BossRoar {
+            pos,
+            shockwave_radius,
+            shockwave_duration_secs,
+            color_rgb,
+            emissive_rgb,
+            trauma_add,
+            trauma_max,
+            sound_path,
+            sound_volume,
+        } => {
+            shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            boss_roar_q.0.push(PendingBossRoarFx {
+                pos,
+                shockwave_radius,
+                shockwave_duration_secs,
+                color_rgb,
+                emissive_rgb,
+                sound_path,
+                sound_volume,
             });
         }
         GameplayFxEvent::ShadowBladeEnded { slot_index: _, pos } => {
@@ -9956,6 +10013,109 @@ fn update_hero_hud_system(
     }
 }
 
+fn boss_roar_shockwave_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    asset_server: Res<AssetServer>,
+    mut pending: ResMut<PendingBossRoarQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &mut Transform, &mut BossRoarShockwaveVfx)>,
+) {
+    for ev in pending.0.drain(..) {
+        // پخش صدای بلند غرش اژدها به‌صورت سراسری در کل مپ برای همه بازیکنان
+        if !ev.sound_path.trim().is_empty() && ev.sound_volume > 0.0 {
+            let full_path = std::path::Path::new("assets").join(&ev.sound_path);
+            if full_path.exists() {
+                commands.spawn((
+                    AudioPlayer::new(asset_server.load(ev.sound_path)),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(bevy::audio::Volume::Linear(ev.sound_volume)),
+                ));
+            } else {
+                warn!(
+                    "فایل صوتی غرش اژدها '{}' در مسیر assets/ یافت نشد!",
+                    ev.sound_path
+                );
+            }
+        }
+
+        // افکت موج انفجاری (حلقه + گنبد موج + فلاش نور گرم)
+        let ring_mat = materials.add(StandardMaterial {
+            base_color: Color::srgba(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2, 0.90),
+            emissive: LinearRgba::new(ev.emissive_rgb.0, ev.emissive_rgb.1, ev.emissive_rgb.2, 1.0),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        });
+        let dome_mat = materials.add(StandardMaterial {
+            base_color: Color::srgba(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2, 0.24),
+            emissive: LinearRgba::new(
+                ev.emissive_rgb.0 * 0.55,
+                ev.emissive_rgb.1 * 0.55,
+                ev.emissive_rgb.2 * 0.55,
+                1.0,
+            ),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        });
+        let ring_mesh = meshes.add(Torus::new(0.84, 1.0));
+        let dome_mesh = meshes.add(Sphere::new(1.0));
+        let dur = ev.shockwave_duration_secs.max(0.1);
+
+        commands.spawn((
+            BossRoarShockwaveVfx {
+                timer: Timer::from_seconds(dur, TimerMode::Once),
+                max_radius: ev.shockwave_radius,
+                is_dome: false,
+            },
+            Mesh3d(ring_mesh),
+            MeshMaterial3d(ring_mat),
+            Transform::from_translation(ev.pos).with_scale(Vec3::new(0.5, 1.8, 0.5)),
+            PointLight {
+                color: Color::srgb(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2),
+                intensity: 520_000.0,
+                range: ev.shockwave_radius * 1.25,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            NotShadowCaster,
+        ));
+        commands.spawn((
+            BossRoarShockwaveVfx {
+                timer: Timer::from_seconds(dur, TimerMode::Once),
+                max_radius: ev.shockwave_radius * 0.72,
+                is_dome: true,
+            },
+            Mesh3d(dome_mesh),
+            MeshMaterial3d(dome_mat),
+            Transform::from_translation(ev.pos).with_scale(Vec3::splat(0.4)),
+            NotShadowCaster,
+        ));
+    }
+
+    let dt = time.delta();
+    for (ent, mut tf, mut fx) in &mut q {
+        fx.timer.tick(dt);
+        if fx.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let p = fx.timer.fraction();
+        let eased = 1.0 - (1.0 - p).powi(3);
+        let r = 0.5 + eased * fx.max_radius;
+        if fx.is_dome {
+            let fade_y = (1.0 - p * 0.65).max(0.15);
+            tf.scale = Vec3::new(r, r * 0.55 * fade_y, r);
+        } else {
+            let thickness = (1.8 * (1.0 - p * 0.85)).max(0.18);
+            tf.scale = Vec3::new(r, thickness, r);
+        }
+    }
+}
+
 fn roshan_pit_fire_flicker_system(
     time: Res<Time>,
     config: Res<GameConfig>,
@@ -10216,6 +10376,7 @@ struct TeamCreepAnimGraph {
     run_node: AnimationNodeIndex,
     idle_node: AnimationNodeIndex,
     fire_node: AnimationNodeIndex,
+    roar_node: Option<AnimationNodeIndex>,
     die_node: AnimationNodeIndex,
 }
 
@@ -10224,6 +10385,7 @@ struct CreepAnimSpec {
     anim_run: String,
     anim_idle: String,
     anim_fire: String,
+    anim_roar: Option<String>,
     anim_die: String,
 }
 
@@ -10242,6 +10404,7 @@ impl CreepModelAnimCache {
         anim_run: &str,
         anim_idle: &str,
         anim_fire: &str,
+        anim_roar: Option<&str>,
         anim_die: &str,
         asset_server: &AssetServer,
     ) {
@@ -10252,6 +10415,7 @@ impl CreepModelAnimCache {
                 anim_run: anim_run.to_string(),
                 anim_idle: anim_idle.to_string(),
                 anim_fire: anim_fire.to_string(),
+                anim_roar: anim_roar.map(|s| s.to_string()),
                 anim_die: anim_die.to_string(),
             },
         );
@@ -10310,7 +10474,11 @@ impl CreepModelAnimCache {
             };
             let run_node = find_node(&spec.anim_run, &["run", "run_forward", "walk_forward"]);
             let idle_node = find_node(&spec.anim_idle, &["idle", "fire"]);
-            let fire_node = find_node(&spec.anim_fire, &["fire", "firing_rifle"]);
+            let fire_node = find_node(&spec.anim_fire, &["attack", "fire", "firing_rifle"]);
+            let roar_node = spec
+                .anim_roar
+                .as_deref()
+                .map(|r_name| find_node(r_name, &["roar", "idle"]));
             let die_node = find_node(&spec.anim_die, &["die", "die_1", "die_2"]);
             let graph_handle = animation_graphs.add(graph);
             self.graphs.insert(
@@ -10320,6 +10488,7 @@ impl CreepModelAnimCache {
                     run_node,
                     idle_node,
                     fire_node,
+                    roar_node,
                     die_node,
                 },
             );
@@ -13896,6 +14065,12 @@ fn sync_lane_creeps_system(
             "lane_dawn"
         };
 
+        let rd = &res.config.neutral_camps.roshan_dragon;
+        let is_dragon_no_rifle = rd.disable_hand_rifle
+            && cs.creep_type_id.as_deref() == Some(rd.creep_type_id.as_str());
+        if is_dragon_no_rifle {
+            vis_comp.weapon_attached = true;
+        }
         if !vis_comp.weapon_attached {
             for desc in children_query.iter_descendants(root_ent) {
                 if let Ok((h_ent, h_name)) = hand_query.get(desc) {
@@ -14003,9 +14178,13 @@ fn sync_lane_creeps_system(
                 CreepAnimState::Run => team_anim.run_node,
                 CreepAnimState::Idle => team_anim.idle_node,
                 CreepAnimState::Fire => team_anim.fire_node,
+                CreepAnimState::Roar => team_anim.roar_node.unwrap_or(team_anim.idle_node),
                 CreepAnimState::Die => team_anim.die_node,
             };
-            let is_looping = anim_state != CreepAnimState::Die;
+            let is_dragon = anim_key == res.config.neutral_camps.roshan_dragon.creep_type_id;
+            let is_looping = anim_state != CreepAnimState::Die
+                && anim_state != CreepAnimState::Roar
+                && !(is_dragon && anim_state == CreepAnimState::Fire);
             if !player.is_playing_animation(target_node) {
                 let active = trans.play(&mut player, target_node, Duration::from_millis(100));
                 if is_looping {

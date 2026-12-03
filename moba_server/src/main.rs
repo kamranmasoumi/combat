@@ -122,6 +122,9 @@ enum SourceTvCommand {
 
 #[derive(Resource)]
 struct SourceTvRelay {
+    /// کانال بدون افت برای دستورات کنترلی کم‌تکرار تماشاگران (Join/Leave/Seek/Speed/Pause/Fog)
+    ctrl_tx: std::sync::mpsc::Sender<SourceTvCommand>,
+    /// کانال محدود برای فریم‌های پرتکرار (RecordFrame / StepBroadcast)
     cmd_tx: std::sync::mpsc::SyncSender<SourceTvCommand>,
     out_rx: std::sync::Mutex<std::sync::mpsc::Receiver<(ClientId, Vec<u8>)>>,
     record_accum: f32,
@@ -130,6 +133,7 @@ struct SourceTvRelay {
 
 impl SourceTvRelay {
     fn spawn(config: GameConfig) -> Self {
+        let (ctrl_tx, ctrl_rx) = std::sync::mpsc::channel::<SourceTvCommand>();
         let (cmd_tx, cmd_rx) = std::sync::mpsc::sync_channel::<SourceTvCommand>(64);
         let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<(ClientId, Vec<u8>)>(256);
 
@@ -140,7 +144,7 @@ impl SourceTvRelay {
                 let mut spectators: HashMap<ClientId, SpectatorSession> = HashMap::new();
                 let mut serialize_buf: Vec<u8> = Vec::with_capacity(65536);
 
-                while let Ok(cmd) = cmd_rx.recv() {
+                let mut handle_cmd = |cmd: SourceTvCommand| {
                     match cmd {
                         SourceTvCommand::RecordFrame {
                             match_time_secs,
@@ -206,7 +210,7 @@ impl SourceTvRelay {
                         }
                         SourceTvCommand::StepBroadcast { dt, now_match_t } => {
                             if spectators.is_empty() || frames.is_empty() {
-                                continue;
+                                return;
                             }
                             let min_t = frames.front().map(|f| f.match_time_secs).unwrap_or(0.0);
                             let spec_count = spectators.len();
@@ -298,14 +302,74 @@ impl SourceTvRelay {
                             }
                         }
                     }
+                };
+
+                loop {
+                    while let Ok(ctrl_cmd) = ctrl_rx.try_recv() {
+                        handle_cmd(ctrl_cmd);
+                    }
+                    match cmd_rx.recv_timeout(Duration::from_millis(8)) {
+                        Ok(frame_cmd) => {
+                            while let Ok(ctrl_cmd) = ctrl_rx.try_recv() {
+                                handle_cmd(ctrl_cmd);
+                            }
+                            handle_cmd(frame_cmd);
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             });
 
         Self {
+            ctrl_tx,
             cmd_tx,
             out_rx: std::sync::Mutex::new(out_rx),
             record_accum: 0.0,
             step_accum: 0.0,
+        }
+    }
+}
+
+struct RedisAuthRequest {
+    client_id: ClientId,
+    ticket_id: String,
+    expected_room: String,
+}
+
+struct RedisAuthResult {
+    client_id: ClientId,
+    ticket_id: String,
+    expected_room: String,
+    payload: Option<RedisTicketPayload>,
+}
+
+#[derive(Resource)]
+struct RedisAuthWorker {
+    req_tx: std::sync::mpsc::Sender<RedisAuthRequest>,
+    res_rx: std::sync::Mutex<std::sync::mpsc::Receiver<RedisAuthResult>>,
+}
+
+impl RedisAuthWorker {
+    fn spawn(redis_addr: String) -> Self {
+        let (req_tx, req_rx) = std::sync::mpsc::channel::<RedisAuthRequest>();
+        let (res_tx, res_rx) = std::sync::mpsc::channel::<RedisAuthResult>();
+        let _ = std::thread::Builder::new()
+            .name("redis-auth-worker".to_string())
+            .spawn(move || {
+                while let Ok(req) = req_rx.recv() {
+                    let payload = verify_ticket_in_redis(&redis_addr, &req.ticket_id);
+                    let _ = res_tx.send(RedisAuthResult {
+                        client_id: req.client_id,
+                        ticket_id: req.ticket_id,
+                        expected_room: req.expected_room,
+                        payload,
+                    });
+                }
+            });
+        Self {
+            req_tx,
+            res_rx: std::sync::Mutex::new(res_rx),
         }
     }
 }
@@ -315,6 +379,7 @@ struct ServerAuthState {
     room_id: Option<String>,
     port: u16,
     pending_auth: HashMap<ClientId, Instant>,
+    inflight_auth: std::collections::HashSet<ClientId>,
     verified_clients: HashMap<ClientId, VerifiedTicketInfo>,
     verified_spectators: HashMap<ClientId, SpectatorSession>,
     result_reported: bool,
@@ -363,6 +428,7 @@ fn main() {
             substeps,
         })
         .insert_resource(SourceTvRelay::spawn(config.clone()))
+        .insert_resource(RedisAuthWorker::spawn(config.network.redis_addr.clone()))
         .insert_resource(config)
         .insert_resource(items_config)
         .insert_resource(world_state)
@@ -371,6 +437,7 @@ fn main() {
             room_id: room_id_opt,
             port: cli_port,
             pending_auth: HashMap::new(),
+            inflight_auth: std::collections::HashSet::new(),
             verified_clients: HashMap::new(),
             verified_spectators: HashMap::new(),
             result_reported: false,
@@ -385,21 +452,18 @@ fn main() {
         .add_systems(
             FixedUpdate,
             (
-                server_network_receive_system.before(MobaPhysicsSet::Drive),
-                server_match_tick_system.before(MobaPhysicsSet::Drive),
-                step_couriers_system
-                    .after(MobaPhysicsSet::Drive)
-                    .before(server_send_snapshot_system),
-                step_teleports_system
-                    .after(MobaPhysicsSet::Drive)
-                    .before(server_send_snapshot_system),
-                step_shadow_blade_system
-                    .after(MobaPhysicsSet::Drive)
-                    .before(server_send_snapshot_system),
-                step_weather_and_environment_system
-                    .after(MobaPhysicsSet::Drive)
-                    .before(server_send_snapshot_system),
-                server_send_snapshot_system.after(MobaPhysicsSet::React),
+                (server_network_receive_system, server_match_tick_system)
+                    .chain()
+                    .before(MobaPhysicsSet::Drive),
+                (
+                    step_couriers_system,
+                    step_teleports_system,
+                    step_shadow_blade_system,
+                    step_weather_and_environment_system,
+                    server_send_snapshot_system,
+                )
+                    .chain()
+                    .after(MobaPhysicsSet::React),
             ),
         )
         .run();
@@ -453,9 +517,7 @@ fn verify_ticket_in_redis(redis_addr: &str, ticket_id: &str) -> Option<RedisTick
     let user_id = extract_json_str(&json_str, "user_id")?;
     let username = extract_json_str(&json_str, "username").unwrap_or_else(|| user_id.clone());
     let role = extract_json_str(&json_str, "role").unwrap_or_else(|| "player".to_string());
-    let is_custom_lobby = extract_json_str(&json_str, "is_custom_lobby")
-        .map(|v| v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let is_custom_lobby = extract_json_bool(&json_str, "is_custom_lobby").unwrap_or(false);
     Some(RedisTicketPayload {
         room_id,
         user_id,
@@ -477,6 +539,29 @@ fn extract_json_str(json: &str, key: &str) -> Option<String> {
     let inner = &after_colon[1..];
     let end_quote = inner.find('"')?;
     Some(inner[..end_quote].to_string())
+}
+
+fn extract_json_bool(json: &str, key: &str) -> Option<bool> {
+    let pattern = format!("\"{}\"", key);
+    let idx = json.find(&pattern)?;
+    let rest = &json[idx + pattern.len()..];
+    let colon = rest.find(':')?;
+    let after_colon = rest[colon + 1..].trim_start();
+    if after_colon.starts_with("true") {
+        Some(true)
+    } else if after_colon.starts_with("false") {
+        Some(false)
+    } else if after_colon.starts_with('"') {
+        let inner = &after_colon[1..];
+        let end_quote = inner.find('"')?;
+        match inner[..end_quote].to_ascii_lowercase().as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 fn post_json_to_django_async(base_http_url: &str, path: &str, json_body: String) {
@@ -706,6 +791,7 @@ fn server_network_receive_system(
     mut match_state: ResMut<AuthoritativeMatchState>,
     mut world: ResMut<AuthoritativeWorldState>,
     mut auth_state: ResMut<ServerAuthState>,
+    auth_worker: Res<RedisAuthWorker>,
     tv_relay: Res<SourceTvRelay>,
     mut scratch: ResMut<ServerScratchBuffers>,
 ) {
@@ -775,7 +861,7 @@ fn server_network_receive_system(
                     }
                 }
                 if let Some(spec) = auth_state.verified_spectators.remove(&client_id) {
-                    let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::SpectatorLeave { client_id });
+                    let _ = tv_relay.ctrl_tx.send(SourceTvCommand::SpectatorLeave { client_id });
                     println!(
                         "[SPECTATOR LEFT] تماشاگر {} ({}) خارج شد (باقی‌مانده: {}).",
                         spec.username,
@@ -810,8 +896,186 @@ fn server_network_receive_system(
             .collect();
         for cid in expired {
             auth_state.pending_auth.remove(&cid);
+            auth_state.inflight_auth.remove(&cid);
             net_inner.server.disconnect(cid);
             println!("[AUTH TIMEOUT] کلاینت {} بدون تیکت معتبر قطع شد.", cid);
+        }
+    }
+
+    // دریافت غیرمسدودکننده (Non-Blocking) پاسخ‌های احراز هویت Redis از ترد پس‌زمینه
+    let mut completed_auths: Vec<RedisAuthResult> = Vec::new();
+    if let Ok(rx) = auth_worker.res_rx.lock() {
+        while let Ok(res) = rx.try_recv() {
+            completed_auths.push(res);
+        }
+    }
+    for auth_res in completed_auths {
+        let client_id = auth_res.client_id;
+        auth_state.inflight_auth.remove(&client_id);
+        if !auth_state.pending_auth.contains_key(&client_id)
+            || auth_state.verified_clients.contains_key(&client_id)
+            || auth_state.verified_spectators.contains_key(&client_id)
+        {
+            continue;
+        }
+        let expected_room = &auth_res.expected_room;
+        let ticket_id = &auth_res.ticket_id;
+        let ticket_opt = auth_res.payload;
+        let room_matches = ticket_opt.as_ref().is_some_and(|t| {
+            t.room_id == *expected_room
+                || t.room_id.replace('_', "-") == expected_room.replace('_', "-")
+        });
+
+        if let (true, Some(t)) = (room_matches, ticket_opt) {
+            if t.role.eq_ignore_ascii_case("spectator") {
+                if auth_state.verified_spectators.len()
+                    >= config.spectator.max_spectators_per_match
+                {
+                    println!(
+                        "[SPECTATOR REJECTED] ظرفیت تماشاگران اتاق {} تکمیل است.",
+                        expected_room
+                    );
+                    auth_state.pending_auth.remove(&client_id);
+                    net_inner.server.disconnect(client_id);
+                    continue;
+                }
+                let delay_secs = if t.is_custom_lobby {
+                    config.spectator.custom_lobby_live_delay_secs
+                } else {
+                    config.spectator.ranked_live_delay_secs
+                };
+                let initial_t = (world.match_elapsed_secs - delay_secs).max(0.0);
+                auth_state.pending_auth.remove(&client_id);
+                let new_session = SpectatorSession {
+                    user_id: t.user_id.clone(),
+                    username: t.username.clone(),
+                    fog_mode: SpectatorFogMode::AllVision,
+                    playback_speed: 1.0,
+                    is_paused: false,
+                    playback_time_secs: initial_t,
+                    following_live: true,
+                    delay_secs,
+                    last_sent_frame_time: -1.0,
+                    last_sent_fog_mode: SpectatorFogMode::AllVision,
+                    last_sent_paused: false,
+                    last_sent_speed: 1.0,
+                    last_sent_viewers: 0,
+                    heartbeat_accum: 1.0,
+                };
+                auth_state.verified_spectators.insert(client_id, new_session.clone());
+                let _ = tv_relay.ctrl_tx.send(SourceTvCommand::SpectatorJoin {
+                    client_id,
+                    session: new_session,
+                });
+                send_initial_configs_to_spectator(
+                    client_id,
+                    &config,
+                    &items_config,
+                    &mut net_inner.server,
+                    &match_state,
+                );
+                notify_django_spectator_count(
+                    &config,
+                    expected_room,
+                    auth_state.port,
+                    auth_state.verified_spectators.len(),
+                );
+                println!(
+                    "[SPECTATOR OK] تماشاگر {} ({}) متصل شد (جمع: {}, تاخیر: {:.0}s).",
+                    t.username,
+                    t.user_id,
+                    auth_state.verified_spectators.len(),
+                    delay_secs
+                );
+                continue;
+            }
+            let stale_cids: Vec<ClientId> = auth_state
+                .verified_clients
+                .iter()
+                .filter(|(&cid, info)| cid != client_id && info.user_id == t.user_id)
+                .map(|(&cid, _)| cid)
+                .collect();
+            for old_cid in stale_cids {
+                auth_state.verified_clients.remove(&old_cid);
+                if let Some(old_slot) = match_state.on_client_disconnected(old_cid) {
+                    if match_state.phase == MatchPhase::InGame {
+                        world.set_slot_connected(old_slot, false, &config);
+                    }
+                }
+                net_inner.server.disconnect(old_cid);
+                println!(
+                    "[AUTH RECONNECT] نشست قبلی {} برای بازیکن {} جایگزین شد.",
+                    old_cid, t.username
+                );
+            }
+            if let Some(slot_idx) = match_state.on_client_connected_with_user(
+                client_id,
+                Some(&t.user_id),
+                &config,
+            ) {
+                auth_state.pending_auth.remove(&client_id);
+                auth_state.verified_clients.insert(
+                    client_id,
+                    VerifiedTicketInfo {
+                        user_id: t.user_id.clone(),
+                        username: t.username.clone(),
+                        ticket_id: ticket_id.clone(),
+                        slot_index: slot_idx,
+                    },
+                );
+                send_initial_configs_and_sync_world(
+                    client_id,
+                    &config,
+                    &items_config,
+                    &mut net_inner.server,
+                    &match_state,
+                    &mut world,
+                    slot_idx,
+                );
+                let live_player = if match_state.phase == MatchPhase::InGame {
+                    world.players.iter().find(|p| p.slot_index == slot_idx)
+                } else {
+                    None
+                };
+                let lobby_hero_id = match_state
+                    .players
+                    .get(slot_idx)
+                    .and_then(|lp| lp.selected_hero_id.as_deref())
+                    .and_then(|hid| resolve_hero_id_1based(&config, hid));
+                notify_django_player_state(
+                    &config,
+                    expected_room,
+                    auth_state.port,
+                    &t.user_id,
+                    ticket_id,
+                    slot_idx,
+                    "connected",
+                    lobby_hero_id,
+                    live_player,
+                );
+                println!(
+                    "[AUTH OK] بازیکن {} ({}) با تیکت معتبر در جایگاه {} متصل شد ({}/{}).",
+                    t.username,
+                    t.user_id,
+                    slot_idx,
+                    match_state.connected_count(),
+                    match_state.required_players
+                );
+            } else {
+                println!(
+                    "[AUTH REJECTED] ظرفیت پر یا ورود تکراری برای {}",
+                    t.user_id
+                );
+                auth_state.pending_auth.remove(&client_id);
+                net_inner.server.disconnect(client_id);
+            }
+        } else {
+            println!(
+                "[AUTH REJECTED] تیکت نامعتبر یا متعلق به اتاق دیگر از کلاینت {}",
+                client_id
+            );
+            auth_state.pending_auth.remove(&client_id);
+            net_inner.server.disconnect(client_id);
         }
     }
 
@@ -845,171 +1109,17 @@ fn server_network_receive_system(
                         if let Some(ref expected_room) = auth_state.room_id.clone() {
                             if auth_state.verified_clients.contains_key(&client_id)
                                 || auth_state.verified_spectators.contains_key(&client_id)
+                                || auth_state.inflight_auth.contains(&client_id)
                             {
                                 continue;
                             }
-                            let ticket_opt =
-                                verify_ticket_in_redis(&config.network.redis_addr, &ticket_id);
-                            let room_matches = ticket_opt.as_ref().is_some_and(|t| {
-                                t.room_id == *expected_room
-                                    || t.room_id.replace('_', "-") == expected_room.replace('_', "-")
+                            auth_state.inflight_auth.insert(client_id);
+                            let _ = auth_worker.req_tx.send(RedisAuthRequest {
+                                client_id,
+                                ticket_id,
+                                expected_room: expected_room.clone(),
                             });
-
-                            if let (true, Some(t)) = (room_matches, ticket_opt) {
-                                if t.role.eq_ignore_ascii_case("spectator") {
-                                    if auth_state.verified_spectators.len()
-                                        >= config.spectator.max_spectators_per_match
-                                    {
-                                        println!(
-                                            "[SPECTATOR REJECTED] ظرفیت تماشاگران اتاق {} تکمیل است.",
-                                            expected_room
-                                        );
-                                        auth_state.pending_auth.remove(&client_id);
-                                        net_inner.server.disconnect(client_id);
-                                        continue;
-                                    }
-                                    let delay_secs = if t.is_custom_lobby {
-                                        config.spectator.custom_lobby_live_delay_secs
-                                    } else {
-                                        config.spectator.ranked_live_delay_secs
-                                    };
-                                    let initial_t = (world.match_elapsed_secs - delay_secs).max(0.0);
-                                    auth_state.pending_auth.remove(&client_id);
-                                    let new_session = SpectatorSession {
-                                        user_id: t.user_id.clone(),
-                                        username: t.username.clone(),
-                                        fog_mode: SpectatorFogMode::AllVision,
-                                        playback_speed: 1.0,
-                                        is_paused: false,
-                                        playback_time_secs: initial_t,
-                                        following_live: true,
-                                        delay_secs,
-                                        last_sent_frame_time: -1.0,
-                                        last_sent_fog_mode: SpectatorFogMode::AllVision,
-                                        last_sent_paused: false,
-                                        last_sent_speed: 1.0,
-                                        last_sent_viewers: 0,
-                                        heartbeat_accum: 1.0,
-                                    };
-                                    auth_state.verified_spectators.insert(client_id, new_session.clone());
-                                    let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::SpectatorJoin {
-                                        client_id,
-                                        session: new_session,
-                                    });
-                                    send_initial_configs_to_spectator(
-                                        client_id,
-                                        &config,
-                                        &items_config,
-                                        &mut net_inner.server,
-                                        &match_state,
-                                    );
-                                    notify_django_spectator_count(
-                                        &config,
-                                        expected_room,
-                                        auth_state.port,
-                                        auth_state.verified_spectators.len(),
-                                    );
-                                    println!(
-                                        "[SPECTATOR OK] تماشاگر {} ({}) متصل شد (جمع: {}, تاخیر: {:.0}s).",
-                                        t.username,
-                                        t.user_id,
-                                        auth_state.verified_spectators.len(),
-                                        delay_secs
-                                    );
-                                    continue;
-                                }
-                                let stale_cids: Vec<ClientId> = auth_state
-                                    .verified_clients
-                                    .iter()
-                                    .filter(|(&cid, info)| cid != client_id && info.user_id == t.user_id)
-                                    .map(|(&cid, _)| cid)
-                                    .collect();
-                                for old_cid in stale_cids {
-                                    auth_state.verified_clients.remove(&old_cid);
-                                    if let Some(old_slot) = match_state.on_client_disconnected(old_cid) {
-                                        if match_state.phase == MatchPhase::InGame {
-                                            world.set_slot_connected(old_slot, false, &config);
-                                        }
-                                    }
-                                    net_inner.server.disconnect(old_cid);
-                                    println!(
-                                        "[AUTH RECONNECT] نشست قبلی {} برای بازیکن {} جایگزین شد.",
-                                        old_cid, t.username
-                                    );
-                                }
-                                if let Some(slot_idx) = match_state.on_client_connected_with_user(
-                                    client_id,
-                                    Some(&t.user_id),
-                                    &config,
-                                ) {
-                                    auth_state.pending_auth.remove(&client_id);
-                                    auth_state.verified_clients.insert(
-                                        client_id,
-                                        VerifiedTicketInfo {
-                                            user_id: t.user_id.clone(),
-                                            username: t.username.clone(),
-                                            ticket_id: ticket_id.clone(),
-                                            slot_index: slot_idx,
-                                        },
-                                    );
-                                    send_initial_configs_and_sync_world(
-                                        client_id,
-                                        &config,
-                                        &items_config,
-                                        &mut net_inner.server,
-                                        &match_state,
-                                        &mut world,
-                                        slot_idx,
-                                    );
-                                    let live_player = if match_state.phase == MatchPhase::InGame {
-                                        world.players.iter().find(|p| p.slot_index == slot_idx)
-                                    } else {
-                                        None
-                                    };
-                                    let lobby_hero_id = match_state
-                                        .players
-                                        .get(slot_idx)
-                                        .and_then(|lp| lp.selected_hero_id.as_deref())
-                                        .and_then(|hid| resolve_hero_id_1based(&config, hid));
-                                    notify_django_player_state(
-                                        &config,
-                                        expected_room,
-                                        auth_state.port,
-                                        &t.user_id,
-                                        &ticket_id,
-                                        slot_idx,
-                                        "connected",
-                                        lobby_hero_id,
-                                        live_player,
-                                    );
-                                    println!(
-                                        "[AUTH OK] بازیکن {} ({}) با تیکت معتبر در جایگاه {} متصل شد ({}/{}).",
-                                        t.username,
-                                        t.user_id,
-                                        slot_idx,
-                                        match_state.connected_count(),
-                                        match_state.required_players
-                                    );
-                                } else {
-                                    println!(
-                                        "[AUTH REJECTED] ظرفیت پر یا ورود تکراری برای {}",
-                                        t.user_id
-                                    );
-                                    auth_state.pending_auth.remove(&client_id);
-                                    net_inner.server.disconnect(client_id);
-                                }
-                            } else {
-                                println!(
-                                    "[AUTH REJECTED] تیکت نامعتبر یا متعلق به اتاق دیگر از کلاینت {}",
-                                    client_id
-                                );
-                                auth_state.pending_auth.remove(&client_id);
-                                net_inner.server.disconnect(client_id);
-                            }
                         }
-                    }
-                    _ if !is_authenticated => {
-                        continue;
                     }
                     ClientLobbyMessage::SelectHero { hero_id } => {
                         if match_state.try_select_hero(client_id, &hero_id, &config) {
@@ -1300,7 +1410,7 @@ fn server_network_receive_system(
                     ClientLobbyMessage::SpectatorSetFogMode { mode } => {
                         if let Some(spec) = auth_state.verified_spectators.get_mut(&client_id) {
                             spec.fog_mode = mode;
-                            let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::SetFogMode { client_id, mode });
+                            let _ = tv_relay.ctrl_tx.send(SourceTvCommand::SetFogMode { client_id, mode });
                         }
                     }
                     ClientLobbyMessage::SpectatorSetSpeed { speed } => {
@@ -1316,12 +1426,12 @@ fn server_network_receive_system(
                                         .partial_cmp(&(*b - speed).abs())
                                         .unwrap_or(std::cmp::Ordering::Equal)
                                 })
-                                .unwrap_or(1.0);
+                                .expect("spectator.playback_speeds در config.ron نباید خالی باشد");
                             spec.playback_speed = valid_speed;
                             if valid_speed < 1.0 {
                                 spec.following_live = false;
                             }
-                            let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::SetSpeed {
+                            let _ = tv_relay.ctrl_tx.send(SourceTvCommand::SetSpeed {
                                 client_id,
                                 speed: valid_speed,
                             });
@@ -1333,14 +1443,14 @@ fn server_network_receive_system(
                             if spec.is_paused {
                                 spec.following_live = false;
                             }
-                            let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::TogglePause { client_id });
+                            let _ = tv_relay.ctrl_tx.send(SourceTvCommand::TogglePause { client_id });
                         }
                     }
                     ClientLobbyMessage::SpectatorSeekTo { target_time_secs } => {
                         if let Some(spec) = auth_state.verified_spectators.get_mut(&client_id) {
                             spec.playback_time_secs = target_time_secs.max(0.0);
                             spec.following_live = false;
-                            let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::SeekTo {
+                            let _ = tv_relay.ctrl_tx.send(SourceTvCommand::SeekTo {
                                 client_id,
                                 target_time_secs,
                             });
@@ -1351,7 +1461,7 @@ fn server_network_receive_system(
                             spec.is_paused = false;
                             spec.playback_speed = 1.0;
                             spec.following_live = true;
-                            let _ = tv_relay.cmd_tx.try_send(SourceTvCommand::JumpLive { client_id });
+                            let _ = tv_relay.ctrl_tx.send(SourceTvCommand::JumpLive { client_id });
                         }
                     }
                     // امنیت سرور آنلاین: دستورات Demo Hero هرگز روی سرور اصلی اجرا نمی‌شوند

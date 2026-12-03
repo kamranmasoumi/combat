@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy_hanabi::prelude::{
-    AccelModifier, Attribute, ColorOverLifetimeModifier, EffectAsset, ExprWriter, HanabiPlugin,
+    AccelModifier, Attribute, ColorOverLifetimeModifier, EffectAsset, ExprWriter, HanabiMainCamera,
+    HanabiPlugin,
     LinearDragModifier, OrientMode, OrientModifier, ParticleEffect, SetAttributeModifier,
     SetPositionSphereModifier, SetVelocitySphereModifier, ShapeDimension, SizeOverLifetimeModifier,
     SpawnerSettings,
@@ -868,10 +869,18 @@ impl BulletVfxRegistry {
         for source in self.entries.keys() {
             self.spawn_bullet_entity(commands, source, transform, marker.clone());
         }
-        if let Some(first_asset) = self.entries.values().next() {
+        let graviton_key = BulletVfxSource::Hero {
+            hero_id: "hero_graviton_warden".to_string(),
+            weapon_kind: WeaponKind::RicochetRail,
+        };
+        if let Some(graviton_asset) = self
+            .entries
+            .get(&graviton_key)
+            .or_else(|| self.entries.values().next())
+        {
             for mat_h in &self.graviton_charged_mats {
                 commands.spawn((
-                    Mesh3d(first_asset.mesh.clone()),
+                    Mesh3d(graviton_asset.mesh.clone()),
                     MeshMaterial3d(mat_h.clone()),
                     transform,
                     Visibility::Visible,
@@ -1124,6 +1133,7 @@ impl Plugin for MobaVfxPlugin {
             .init_resource::<VfxMaterialPool>()
             .init_resource::<BulletVfxRegistry>()
             .init_resource::<WeatherVfxState>()
+            .init_resource::<BulletShaderPrewarmState>()
             .add_systems(
                 Startup,
                 (
@@ -2720,7 +2730,7 @@ struct VfxProcessMaterials<'w, 's> {
     stamina_splatter_materials: ResMut<'w, Assets<StaminaDrainSplatterMaterial>>,
     fireball_materials: ResMut<'w, Assets<ExplosionFireballMaterial>>,
     water_exp_materials: ResMut<'w, Assets<WaterExplosionMaterial>>,
-    cam_q: Query<'w, 's, &'static Transform, With<Camera3d>>,
+    cam_q: Query<'w, 's, &'static Transform, (With<Camera3d>, With<HanabiMainCamera>)>,
     active_lights_q: Query<'w, 's, (), With<OneShotLightFade>>,
 }
 
@@ -3749,6 +3759,24 @@ struct VfxLifetimeMaterials<'w> {
 }
 
 #[derive(SystemParam)]
+struct ExtraBulletLifetimeMaterials<'w> {
+    venom_mats: ResMut<'w, Assets<VenomBulletMaterial>>,
+    electric_mats: ResMut<'w, Assets<ElectricBulletMaterial>>,
+    flame_mats: ResMut<'w, Assets<FlameBulletMaterial>>,
+    blade_mats: ResMut<'w, Assets<BladeBulletMaterial>>,
+    boulder_mats: ResMut<'w, Assets<BoulderBulletMaterial>>,
+}
+
+#[derive(SystemParam)]
+struct ExtraBulletLifetimeQueries<'w, 's> {
+    venom_active_q: Query<'w, 's, (), With<MeshMaterial3d<VenomBulletMaterial>>>,
+    electric_active_q: Query<'w, 's, (), With<MeshMaterial3d<ElectricBulletMaterial>>>,
+    flame_active_q: Query<'w, 's, (), With<MeshMaterial3d<FlameBulletMaterial>>>,
+    blade_active_q: Query<'w, 's, (), With<MeshMaterial3d<BladeBulletMaterial>>>,
+    boulder_active_q: Query<'w, 's, (), With<MeshMaterial3d<BoulderBulletMaterial>>>,
+}
+
+#[derive(SystemParam)]
 struct VfxLifetimeQueries<'w, 's> {
     one_shot_q: Query<'w, 's, (Entity, &'static mut OneShotVfxDespawn)>,
     light_q: Query<'w, 's, (Entity, &'static mut PointLight, &'static mut OneShotLightFade)>,
@@ -3776,6 +3804,10 @@ struct HeroPistolVfxCleanupStates<'w> {
     cauterize_sparks: ResMut<'w, CauterizeSparkState>,
     momentum_wind: ResMut<'w, MomentumWindTrailState>,
     tremor_smoke: ResMut<'w, TremorSmokeState>,
+    tactical_auras: ResMut<'w, TacticalAuraSyncState>,
+    weather_state: ResMut<'w, WeatherVfxState>,
+    material_pool: ResMut<'w, VfxMaterialPool>,
+    prewarm_state: ResMut<'w, BulletShaderPrewarmState>,
 }
 
 #[derive(SystemParam)]
@@ -3809,6 +3841,20 @@ struct HeroPistolVfxCleanupQueries<'w, 's> {
         Entity,
         Or<(With<TremorWeakenIconEntity>, With<TremorShadowAuraEntity>)>,
     >,
+    extra_cleanup_q: Query<
+        'w,
+        's,
+        Entity,
+        Or<(
+            With<HeroPersistentAuraVfx>,
+            With<TransientTacticalAuraVfx>,
+            With<RockDebrisChunk>,
+            With<BulletShaderPrewarmDummy>,
+            With<WeatherRainMesh>,
+            With<WeatherRainGroundMesh>,
+            With<WeatherSnowMesh>,
+        )>,
+    >,
 }
 
 fn cleanup_ingame_vfx_on_exit_system(
@@ -3826,6 +3872,19 @@ fn cleanup_ingame_vfx_on_exit_system(
     states.cauterize_sparks.spark_timers.clear();
     states.momentum_wind.last_wind_pos.clear();
     states.tremor_smoke.smoke_timers.clear();
+    states.tactical_auras.heroes.clear();
+    states.tactical_auras.pending_reflect_pulses.clear();
+    states.tactical_auras.pending_lifesteal_heals.clear();
+    states.tactical_auras.pending_tactical_pulses.clear();
+    states.weather_state.active_weather = None;
+    states.material_pool.free_trail_mats.clear();
+    states.material_pool.free_flash_mats.clear();
+    states.material_pool.free_ring_mats.clear();
+    states.material_pool.free_blood_mats.clear();
+    states.prewarm_state.did_spawn = false;
+    for ent in &hero_vfx.extra_cleanup_q {
+        safe_despawn(&mut commands, ent);
+    }
     for ent in &hero_vfx.tracker_q {
         safe_despawn(&mut commands, ent);
     }
@@ -3886,6 +3945,7 @@ fn cleanup_ingame_vfx_on_exit_system(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_vfx_lifetimes_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -3893,7 +3953,9 @@ fn update_vfx_lifetimes_system(
     world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
     mut pool: ResMut<VfxMaterialPool>,
     mut mats: VfxLifetimeMaterials,
+    mut extra_mats: ExtraBulletLifetimeMaterials,
     mut q: VfxLifetimeQueries,
+    extra_q: ExtraBulletLifetimeQueries,
 ) {
     if world_opt
         .as_ref()
@@ -3937,6 +3999,31 @@ fn update_vfx_lifetimes_system(
     }
     if !q.dart_active_q.is_empty() {
         for (_, mat) in mats.dart_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.venom_active_q.is_empty() {
+        for (_, mat) in extra_mats.venom_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.electric_active_q.is_empty() {
+        for (_, mat) in extra_mats.electric_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.flame_active_q.is_empty() {
+        for (_, mat) in extra_mats.flame_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.blade_active_q.is_empty() {
+        for (_, mat) in extra_mats.blade_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.boulder_active_q.is_empty() {
+        for (_, mat) in extra_mats.boulder_mats.iter_mut() {
             mat.uniforms.params.x = t;
         }
     }
@@ -5037,7 +5124,8 @@ fn update_tactical_auras_vfx_system(
             continue;
         }
         existing_keys.push((aura.slot_index, aura.kind));
-        let hpos = hero_opt.unwrap().pos;
+        let Some(hero) = hero_opt else { continue; };
+        let hpos = hero.pos;
         aura.hit_pulse = (aura.hit_pulse - dt * 5.8).max(0.0);
 
         match aura.kind {
@@ -5232,7 +5320,7 @@ fn update_target_tracker_vfx_system(
     mut smoke_state: ResMut<TargetTrackerSmokeTrailState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut tracker_mats: ResMut<Assets<TargetTrackerMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut tracker_q: Query<(
         Entity,
         &TargetTrackerVfxEntity,
@@ -5260,7 +5348,7 @@ fn update_target_tracker_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_keys.push((vfx.slot_index, vfx.part));
 
         if vfx.part == 0 {
@@ -5466,7 +5554,7 @@ fn update_vision_steal_vfx_system(
     sync: Res<TacticalAuraSyncState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut vision_mats: ResMut<Assets<VisionStealMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut vision_q: Query<(
         Entity,
         &mut VisionStealVfxEntity,
@@ -5505,7 +5593,7 @@ fn update_vision_steal_vfx_system(
             continue;
         }
 
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_keys.push((vfx.slot_index, vfx.is_buff));
 
         // محاسبه ارتفاع پایه (اگر همزمان باف و دیباف روی یک هیرو باشد، با فاصله عمودی نمایش داده می‌شوند)
@@ -5768,7 +5856,7 @@ fn update_blast_mark_vfx_system(
     sync: Res<TacticalAuraSyncState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut blast_mats: ResMut<Assets<BlastMarkMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut blast_q: Query<(
         Entity,
         &mut BlastMarkVfxEntity,
@@ -5801,7 +5889,7 @@ fn update_blast_mark_vfx_system(
             continue;
         }
 
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_slots.push(vfx.slot_index);
 
         // اگر همزمان آیکون Vision Steal روی هدف فعال باشد، با فاصله عمودی نمایش داده می‌شود تا روی هم نیفتند
@@ -6002,7 +6090,7 @@ fn update_venom_slow_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut icon_mats: ResMut<Assets<VenomSlowMaterial>>,
     mut splatter_mats: ResMut<Assets<VenomSlowSplatterMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<(
         Entity,
         &mut VenomSlowVfxEntity,
@@ -6052,7 +6140,7 @@ fn update_venom_slow_vfx_system(
             continue;
         }
 
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_slots.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -6351,7 +6439,7 @@ fn update_static_conduit_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut icon_mats: ResMut<Assets<StaticConduitMaterial>>,
     mut aura_mats: ResMut<Assets<ElectricShockAuraMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<
         (
             Entity,
@@ -6395,7 +6483,7 @@ fn update_static_conduit_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_icons.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -6453,7 +6541,7 @@ fn update_static_conduit_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_auras.push(aura.slot_index);
         tf.translation = h.pos + Vec3::Y * (cfg.aura_y_offset * h.hero_scale);
         tf.scale = Vec3::splat(h.hero_scale);
@@ -6678,7 +6766,7 @@ fn update_cauterize_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut icon_mats: ResMut<Assets<BlazeBurnMaterial>>,
     mut aura_mats: ResMut<Assets<BlazeFireAuraMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<
         (
             Entity,
@@ -6722,7 +6810,7 @@ fn update_cauterize_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_icons.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -6781,7 +6869,7 @@ fn update_cauterize_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_auras.push(aura.slot_index);
         tf.translation = h.pos + Vec3::Y * (cfg.aura_y_offset * h.hero_scale);
         tf.scale = Vec3::splat(h.hero_scale);
@@ -7046,7 +7134,7 @@ fn update_momentum_vfx_system(
     mut icon_mats: ResMut<Assets<MomentumIconMaterial>>,
     mut wind_mats: ResMut<Assets<MomentumWindMaterial>>,
     mut orb_mats: ResMut<Assets<MomentumOrbMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<
         (
             Entity,
@@ -7109,7 +7197,7 @@ fn update_momentum_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_icons.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -7169,7 +7257,7 @@ fn update_momentum_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_orbs.push(orb.slot_index);
 
         if active_stacks > orb.last_stacks {
@@ -7462,7 +7550,7 @@ fn update_magnetic_lock_vfx_system(
     mut icon_mats: ResMut<Assets<MagneticLockMaterial>>,
     mut orb_mats: ResMut<Assets<MagneticOrbMaterial>>,
     mut graviton_bullet_mats: ResMut<Assets<GravitonBulletMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<
         (
             Entity,
@@ -7512,7 +7600,7 @@ fn update_magnetic_lock_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_icons.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -7573,7 +7661,7 @@ fn update_magnetic_lock_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_orbs.push(orb.slot_index);
 
         if owned_stacks > orb.last_stacks {
@@ -7805,7 +7893,7 @@ fn update_tremor_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut icon_mats: ResMut<Assets<TremorWeakenMaterial>>,
     mut aura_mats: ResMut<Assets<TremorShadowAuraMaterial>>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut icon_q: Query<
         (
             Entity,
@@ -7849,7 +7937,7 @@ fn update_tremor_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_icons.push(vfx.slot_index);
 
         let overlap_count = (if h.vision_steal_debuff_stacks > 0 { 1.0 } else { 0.0 })
@@ -7911,7 +7999,7 @@ fn update_tremor_vfx_system(
             safe_despawn(&mut commands, ent);
             continue;
         }
-        let h = hero_opt.unwrap();
+        let Some(h) = hero_opt else { continue; };
         existing_auras.push(aura.slot_index);
         tf.translation = h.pos + Vec3::Y * (cfg.aura_y_offset * h.hero_scale);
         tf.scale = Vec3::splat(h.hero_scale);
@@ -9018,6 +9106,11 @@ fn update_rock_debris_chunks_system(
     }
 }
 
+#[derive(Resource, Default)]
+struct BulletShaderPrewarmState {
+    did_spawn: bool,
+}
+
 #[derive(Component, Clone)]
 struct BulletShaderPrewarmDummy {
     frames_left: u8,
@@ -9025,9 +9118,9 @@ struct BulletShaderPrewarmDummy {
 
 fn prewarm_bullet_vfx_shaders_system(
     mut commands: Commands,
-    mut did_spawn: Local<bool>,
+    mut prewarm_state: ResMut<BulletShaderPrewarmState>,
     registry: Res<BulletVfxRegistry>,
-    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut dummy_q: Query<(Entity, &mut BulletShaderPrewarmDummy)>,
 ) {
     for (ent, mut d) in &mut dummy_q {
@@ -9037,14 +9130,14 @@ fn prewarm_bullet_vfx_shaders_system(
             d.frames_left -= 1;
         }
     }
-    if *did_spawn || registry.entries.is_empty() {
+    if prewarm_state.did_spawn || registry.entries.is_empty() {
         return;
     }
-    // استفاده از iter().next() به جای single() تا وجود دوربین‌های استودیو مانع prewarm نشود
+    // فیلتر دقیق با HanabiMainCamera تا Prewarm همیشه جلوی دوربین اصلی HDR/MSAA انجام شود
     let Some(cam_gtf) = cam_q.iter().next() else {
         return;
     };
-    *did_spawn = true;
+    prewarm_state.did_spawn = true;
     let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 4.0;
     let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.0001));
     registry.spawn_all_prewarm_dummies(

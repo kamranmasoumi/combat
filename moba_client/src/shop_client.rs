@@ -3535,6 +3535,7 @@ fn rebuild_hud_inventory_bar_system(
     mut cache: Local<HudBarRebuildCache>,
 ) {
     if !ctx.in_game {
+        *cache = HudBarRebuildCache::default();
         if let Ok(mut cb_node) = hq.cart_bar_q.single_mut() {
             if cb_node.display != Display::None {
                 cb_node.display = Display::None;
@@ -4204,6 +4205,9 @@ fn sell_confirm_modal_system(
     mut sq: SellMenuQueries,
     mut last_state: Local<(Option<usize>, bool, bool, bool, bool, bool, bool, usize)>,
 ) {
+    if !ctx.in_game {
+        *last_state = Default::default();
+    }
     for btn in &sq.accept_q {
         if btn.is_stash {
             audio_q.0.push(ClientAudioEvent::ShopSell);
@@ -6302,8 +6306,9 @@ fn update_hud_buffs_bar_system(
         if node.display != Display::None {
             node.display = Display::None;
             clear_children(&mut commands, children_opt);
-            last_layout_key.clear();
         }
+        last_layout_key.clear();
+        *grad_accum = 0.0;
         *last_in_game = ctx.in_game;
         return;
     }
@@ -6470,10 +6475,10 @@ fn update_hud_buffs_popup_system(
         if popup_node.display != Display::None {
             popup_node.display = Display::None;
             clear_children(&mut commands, popup_children);
-            *last_hovered = None;
-            last_buffs.clear();
-            *hide_grace = 0.0;
         }
+        *last_hovered = None;
+        last_buffs.clear();
+        *hide_grace = 0.0;
         return;
     }
 

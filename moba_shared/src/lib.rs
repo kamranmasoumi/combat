@@ -9970,6 +9970,8 @@ pub struct LaneCreepState {
     pub hero_block_hesitation_timer: f32,
     pub hero_block_cooldown_timer: f32,
     pub hero_block_steer_side: f32,
+    pub stuck_secs: f32,
+    pub stuck_steer_side: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -10623,7 +10625,12 @@ impl PlayerSlotState {
             || self.grenade_slow_remaining > 0.0
             || self.stamina_drain_debuff_remaining > 0.0
             || self.disarm_remaining > 0.0
+            || self.fire_grenade_burn_active
+            || self.vortex_pull_active
             || self.bio_nano_anti_heal_active
+            || self.toxic_slow_multiplier < 0.999
+            || self.sonar_revealed_remaining > 0.0
+            || self.target_tracked_remaining > 0.0
             || self.vision_steal_debuff_remaining > 0.0
             || self.blast_mark_remaining > 0.0
             || self.pistol_slow_remaining > 0.0
@@ -10637,6 +10644,7 @@ impl PlayerSlotState {
         let mut count = 0u32;
         if self.cryo_debuff_remaining > 0.0 { count += 1; }
         self.cryo_debuff_remaining = 0.0;
+        self.cryo_debuff_total_secs = 0.0;
         self.cryo_slow_ratio = 0.0;
         self.cryo_heal_reduction_ratio = 0.0;
         if self.flame_armor_debuff_remaining > 0.0 { count += 1; }
@@ -10660,9 +10668,18 @@ impl PlayerSlotState {
         if self.disarm_remaining > 0.0 { count += 1; }
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
+        if self.fire_grenade_burn_active { count += 1; }
+        self.fire_grenade_burn_active = false;
+        if self.vortex_pull_active { count += 1; }
+        self.vortex_pull_active = false;
         if self.bio_nano_anti_heal_active { count += 1; }
         self.bio_nano_anti_heal_active = false;
         self.bio_nano_anti_heal_ratio = 0.0;
+        if self.toxic_slow_multiplier < 0.999 { count += 1; }
+        self.toxic_slow_multiplier = 1.0;
+        if self.sonar_revealed_remaining > 0.0 { count += 1; }
+        self.sonar_revealed_remaining = 0.0;
+        self.sonar_revealed_total_secs = 0.0;
         if self.vision_steal_debuff_remaining > 0.0 { count += 1; }
         self.vision_steal_debuff_stacks = 0;
         self.vision_steal_debuff_max_stacks = 0;
@@ -10750,7 +10767,7 @@ impl PlayerSlotState {
             } else {
                 0.0
             }
-            - if self.flame_armor_debuff_remaining > 0.0 {
+            - if self.flame_armor_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
                 self.flame_armor_debuff_amount
             } else {
                 0.0
@@ -10781,20 +10798,22 @@ impl PlayerSlotState {
         if self.kinetic_dash_remaining > 0.0 {
             return self.current_move_speed;
         }
-        let cryo_mult = if self.cryo_debuff_remaining > 0.0 {
+        let debuff_immune = self.bullet_immunity_remaining > 0.0;
+        let toxic_mult = if debuff_immune { 1.0 } else { self.toxic_slow_multiplier };
+        let cryo_mult = if !debuff_immune && self.cryo_debuff_remaining > 0.0 {
             (1.0 - self.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
         } else {
             1.0
         };
-        let gren_mult = if self.grenade_slow_remaining > 0.0 {
+        let gren_mult = if !debuff_immune && self.grenade_slow_remaining > 0.0 {
             (1.0 - self.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
         } else {
             1.0
         };
-        let pistol_slow_mult = if self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
+        let pistol_slow_mult = if !debuff_immune && self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
             let ratio = (self.pistol_slow_stacks as f32 * self.pistol_slow_per_stack)
                 .min(self.pistol_slow_max_total_ratio);
-            (1.0 - ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+            (1.0 - ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
         } else {
             1.0
         };
@@ -10805,7 +10824,7 @@ impl PlayerSlotState {
             1.0
         };
         let total_mult = (self.hero_move_speed_multiplier
-            * self.toxic_slow_multiplier
+            * toxic_mult
             * cryo_mult
             * gren_mult
             * pistol_slow_mult
@@ -10825,7 +10844,7 @@ impl PlayerSlotState {
         } else if self.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
             || self.hero_weapon.weapon_kind == WeaponKind::FlameBeam
         {
-            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 {
+            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
                 (1.0 - self.electric_fire_rate_slow_ratio)
                     .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
             } else {
@@ -10843,7 +10862,7 @@ impl PlayerSlotState {
         } else {
             self.hero_weapon.fire_rate_secs
         };
-        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 {
+        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
             (1.0 - self.electric_fire_rate_slow_ratio)
                 .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
         } else {
@@ -10864,7 +10883,7 @@ impl PlayerSlotState {
             return 0.0;
         }
         let hero_def = config.active_hero(self.hero_index);
-        let sonic_mult = if self.sonic_debuff_remaining > 0.0 {
+        let sonic_mult = if self.sonic_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
             (1.0 - self.sonic_vision_reduction_ratio)
                 .clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
         } else {
@@ -10900,7 +10919,10 @@ impl PlayerSlotState {
         } else {
             0.0
         };
-        let loss = if self.vision_steal_debuff_remaining > 0.0 && self.vision_steal_debuff_stacks > 0 {
+        let loss = if self.vision_steal_debuff_remaining > 0.0
+            && self.vision_steal_debuff_stacks > 0
+            && self.bullet_immunity_remaining <= 0.0
+        {
             self.vision_steal_debuff_stacks as f32 * self.vision_steal_debuff_per_stack
         } else {
             0.0
@@ -11317,7 +11339,7 @@ impl AuthoritativeWorldState {
             } else {
                 0.0
             }
-            - if self.flame_armor_debuff_remaining > 0.0 {
+            - if self.flame_armor_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
                 self.flame_armor_debuff_amount
             } else {
                 0.0
@@ -11325,7 +11347,7 @@ impl AuthoritativeWorldState {
     }
 
     pub fn effective_stamina_regen_per_sec(&self) -> f32 {
-        let mult = if self.stamina_drain_debuff_remaining > 0.0 {
+        let mult = if self.stamina_drain_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
             (1.0 - self.stamina_drain_regen_penalty).clamp(0.05, 1.0)
         } else {
             1.0
@@ -11337,20 +11359,22 @@ impl AuthoritativeWorldState {
         if self.kinetic_dash_remaining > 0.0 {
             return self.current_move_speed;
         }
-        let cryo_mult = if self.cryo_debuff_remaining > 0.0 {
+        let debuff_immune = self.bullet_immunity_remaining > 0.0;
+        let toxic_mult = if debuff_immune { 1.0 } else { self.toxic_slow_multiplier };
+        let cryo_mult = if !debuff_immune && self.cryo_debuff_remaining > 0.0 {
             (1.0 - self.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
         } else {
             1.0
         };
-        let gren_mult = if self.grenade_slow_remaining > 0.0 {
+        let gren_mult = if !debuff_immune && self.grenade_slow_remaining > 0.0 {
             (1.0 - self.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
         } else {
             1.0
         };
-        let pistol_slow_mult = if self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
+        let pistol_slow_mult = if !debuff_immune && self.pistol_slow_remaining > 0.0 && self.pistol_slow_stacks > 0 {
             let ratio = (self.pistol_slow_stacks as f32 * self.pistol_slow_per_stack)
                 .min(self.pistol_slow_max_total_ratio);
-            (1.0 - ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
+            (1.0 - ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
         } else {
             1.0
         };
@@ -11361,7 +11385,7 @@ impl AuthoritativeWorldState {
             1.0
         };
         let total_mult = (self.hero_move_speed_multiplier
-            * self.toxic_slow_multiplier
+            * toxic_mult
             * cryo_mult
             * gren_mult
             * pistol_slow_mult
@@ -11381,7 +11405,7 @@ impl AuthoritativeWorldState {
         } else if self.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
             || self.hero_weapon.weapon_kind == WeaponKind::FlameBeam
         {
-            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 {
+            let beam_slow_mult = if self.electric_fire_rate_slow_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
                 (1.0 - self.electric_fire_rate_slow_ratio)
                     .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
             } else {
@@ -11399,7 +11423,7 @@ impl AuthoritativeWorldState {
         } else {
             self.hero_weapon.fire_rate_secs
         };
-        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 {
+        let slow_div = if self.electric_fire_rate_slow_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
             (1.0 - self.electric_fire_rate_slow_ratio)
                 .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
         } else {
@@ -11413,7 +11437,7 @@ impl AuthoritativeWorldState {
             return 0.0;
         }
         let hero_def = config.active_hero(self.hero_index);
-        let sonic_mult = if self.sonic_debuff_remaining > 0.0 {
+        let sonic_mult = if self.sonic_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
             (1.0 - self.sonic_vision_reduction_ratio)
                 .clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
         } else {
@@ -11475,7 +11499,10 @@ impl AuthoritativeWorldState {
         } else {
             0.0
         };
-        let loss = if self.vision_steal_debuff_remaining > 0.0 && self.vision_steal_debuff_stacks > 0 {
+        let loss = if self.vision_steal_debuff_remaining > 0.0
+            && self.vision_steal_debuff_stacks > 0
+            && self.bullet_immunity_remaining <= 0.0
+        {
             self.vision_steal_debuff_stacks as f32 * self.vision_steal_debuff_per_stack
         } else {
             0.0
@@ -11486,7 +11513,10 @@ impl AuthoritativeWorldState {
     pub fn cleanse_all_combat_debuffs(&mut self) {
         self.target_tracked_remaining = 0.0;
         self.target_tracked_total_secs = 0.0;
+        self.sonar_revealed_remaining = 0.0;
+        self.sonar_revealed_total_secs = 0.0;
         self.cryo_debuff_remaining = 0.0;
+        self.cryo_debuff_total_secs = 0.0;
         self.cryo_slow_ratio = 0.0;
         self.cryo_heal_reduction_ratio = 0.0;
         self.flame_armor_debuff_remaining = 0.0;
@@ -11504,8 +11534,11 @@ impl AuthoritativeWorldState {
         self.stamina_drain_regen_penalty = 0.0;
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
+        self.fire_grenade_burn_active = false;
+        self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
         self.bio_nano_anti_heal_ratio = 0.0;
+        self.toxic_slow_multiplier = 1.0;
         self.vision_steal_debuff_stacks = 0;
         self.vision_steal_debuff_max_stacks = 0;
         self.vision_steal_debuff_per_stack = 0.0;
@@ -13855,7 +13888,7 @@ impl AuthoritativeWorldState {
                     } else {
                         fountain_regen_bonus_for_pos(config, self.hero_team, self.soldier_pos)
                     };
-                    let total_anti_heal = (if self.cryo_debuff_remaining > 0.0 {
+                    let total_anti_heal = (if self.cryo_debuff_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0 {
                         self.cryo_heal_reduction_ratio
                     } else {
                         0.0
@@ -16124,7 +16157,7 @@ fn shared_drive_single_player(
     } else {
         // ۲. بازسازی سلامتی در ثانیه (HP Regen پایه + بونوس چشمه تیم خودی با اعمال کاهش درمان Cryo)
         let fountain_bonus = fountain_regen_bonus_for_pos(config, world.hero_team, world.soldier_pos);
-        let total_anti_heal = (if world.cryo_debuff_remaining > 0.0 {
+        let total_anti_heal = (if world.cryo_debuff_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
             world.cryo_heal_reduction_ratio
         } else {
             0.0
@@ -16722,17 +16755,19 @@ fn shared_drive_single_player(
             let is_deep_water = water_depth >= config.physics.deep_water_swim_depth;
 
             let hero_cfg = config.active_hero(world.hero_index);
-            let cryo_slow_mult = if world.cryo_debuff_remaining > 0.0 {
+            let debuff_immune = world.bullet_immunity_remaining > 0.0;
+            let toxic_slow_mult = if debuff_immune { 1.0 } else { world.toxic_slow_multiplier };
+            let cryo_slow_mult = if !debuff_immune && world.cryo_debuff_remaining > 0.0 {
                 (1.0 - world.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
             } else {
                 1.0
             };
-            let gren_slow_mult = if world.grenade_slow_remaining > 0.0 {
+            let gren_slow_mult = if !debuff_immune && world.grenade_slow_remaining > 0.0 {
                 (1.0 - world.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
             } else {
                 1.0
             };
-            let pistol_slow_mult = if world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
+            let pistol_slow_mult = if !debuff_immune && world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
                 let slow_ratio = (world.pistol_slow_stacks as f32 * world.pistol_slow_per_stack)
                     .min(world.pistol_slow_max_total_ratio);
                 (1.0 - slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
@@ -16740,7 +16775,7 @@ fn shared_drive_single_player(
                 1.0
             };
             let momentum_speed_mult = 1.0 + world.momentum_move_speed_bonus();
-            let hero_move_mult = (world.hero_move_speed_multiplier * world.toxic_slow_multiplier * cryo_slow_mult * gren_slow_mult * pistol_slow_mult * momentum_speed_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 }).clamp(items_cfg.stat_limits.min_move_speed_multiplier, items_cfg.stat_limits.max_move_speed_multiplier);
+            let hero_move_mult = (world.hero_move_speed_multiplier * toxic_slow_mult * cryo_slow_mult * gren_slow_mult * pistol_slow_mult * momentum_speed_mult * if world.invisibility_remaining > 0.0 { 1.0 + world.invis_move_speed_bonus_pct } else { 1.0 }).clamp(items_cfg.stat_limits.min_move_speed_multiplier, items_cfg.stat_limits.max_move_speed_multiplier);
             let shallow_mult = hero_cfg.shallow_water_speed_multiplier;
             let deep_mult = hero_cfg.deep_water_speed_multiplier;
 
@@ -16873,17 +16908,19 @@ fn shared_drive_single_player(
                 world.current_move_speed = dash_speed;
                 controller.translation = Some(Vec3::new(delta.x, grav_y, delta.z));
             } else {
-            let cryo_slow_mult = if world.cryo_debuff_remaining > 0.0 {
+            let debuff_immune = world.bullet_immunity_remaining > 0.0;
+            let toxic_slow_mult = if debuff_immune { 1.0 } else { world.toxic_slow_multiplier };
+            let cryo_slow_mult = if !debuff_immune && world.cryo_debuff_remaining > 0.0 {
                 (1.0 - world.cryo_slow_ratio).clamp(items_cfg.stat_limits.min_cryo_slow_multiplier, 1.0)
             } else {
                 1.0
             };
-            let gren_slow_mult = if world.grenade_slow_remaining > 0.0 {
+            let gren_slow_mult = if !debuff_immune && world.grenade_slow_remaining > 0.0 {
                 (1.0 - world.grenade_slow_ratio).clamp(items_cfg.stat_limits.min_grenade_slow_multiplier, 1.0)
             } else {
                 1.0
             };
-            let pistol_slow_mult = if world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
+            let pistol_slow_mult = if !debuff_immune && world.pistol_slow_remaining > 0.0 && world.pistol_slow_stacks > 0 {
                 let slow_ratio = (world.pistol_slow_stacks as f32 * world.pistol_slow_per_stack)
                     .min(world.pistol_slow_max_total_ratio);
                 (1.0 - slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
@@ -16892,7 +16929,7 @@ fn shared_drive_single_player(
             };
             let momentum_speed_mult = 1.0 + world.momentum_move_speed_bonus();
             let hero_move_mult = (world.hero_move_speed_multiplier
-                * world.toxic_slow_multiplier
+                * toxic_slow_mult
                 * cryo_slow_mult
                 * gren_slow_mult
                 * pistol_slow_mult
@@ -16980,7 +17017,7 @@ fn shared_drive_single_player(
 
         // احیای استامینا فقط در حالت‌هایی که مصرف فعال نداریم (ایستاده، راه رفتن، نشستن، شناور، توقف روی صخره)
         if !stamina_drained_this_tick && !world.traversal.is_active {
-            let stamina_regen_mult = if world.stamina_drain_debuff_remaining > 0.0 {
+            let stamina_regen_mult = if world.stamina_drain_debuff_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
                 (1.0 - world.stamina_drain_regen_penalty).clamp(0.05, 1.0)
             } else {
                 1.0
@@ -18303,7 +18340,7 @@ fn step_shooting_and_grenade_spawn(
         world.active_beam_request = None;
         return;
     }
-    if world.disarm_remaining > 0.0 {
+    if world.disarm_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
         world.active_beam_request = None;
         world.firing_anim_remaining = None;
         return;
@@ -18346,7 +18383,7 @@ fn step_shooting_and_grenade_spawn(
             } else {
                 world.aim_world_dir
             };
-            let beam_slow_mult = if world.electric_fire_rate_slow_remaining > 0.0 {
+            let beam_slow_mult = if world.electric_fire_rate_slow_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
                 (1.0 - world.electric_fire_rate_slow_ratio)
                     .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
             } else {
@@ -18386,7 +18423,7 @@ fn step_shooting_and_grenade_spawn(
         }
 
         world.ammo_in_mag -= 1;
-        let slow_div = if world.electric_fire_rate_slow_remaining > 0.0 {
+        let slow_div = if world.electric_fire_rate_slow_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
             (1.0 - world.electric_fire_rate_slow_ratio)
                 .clamp(items_cfg.stat_limits.min_electric_slow_divisor, 1.0)
         } else {
@@ -18558,6 +18595,7 @@ fn step_shooting_and_grenade_spawn(
                             .iter()
                             .filter(|t| {
                                 !t.is_dead
+                                    && t.bullet_immunity_remaining <= 0.0
                                     && t.magnetic_lock_remaining > 0.0
                                     && t.magnetic_lock_owner_slot == Some(world.active_slot)
                             })
@@ -18573,6 +18611,7 @@ fn step_shooting_and_grenade_spawn(
                             .iter()
                             .filter(|t| {
                                 !t.is_dead
+                                    && t.bullet_immunity_remaining <= 0.0
                                     && t.magnetic_lock_remaining > 0.0
                                     && t.magnetic_lock_owner_slot == Some(world.active_slot)
                             })
@@ -18754,7 +18793,7 @@ pub fn apply_combat_damage_to_hero(
             if !world.players[ai].is_dead && ai != victim_idx {
                 let ls = world.players[ai].hero_lifesteal_ratio;
                 if ls > 0.0 {
-                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 && world.players[ai].bullet_immunity_remaining <= 0.0 {
                         world.players[ai].cryo_heal_reduction_ratio
                     } else {
                         0.0
@@ -18917,9 +18956,10 @@ pub fn apply_combat_damage_to_hero(
             }
         }
 
-        // 7c. بازتاب روی تاورها (کانفیگی + کاهش توسط Armor تاور)
+        // 7c. بازتاب روی تاورها (کانفیگی + کاهش توسط Armor تاور + مدیریت کامل نابودی تاور)
         if ra.reflect_applies_to_turrets && raw_return_dmg > 0.0 {
             if let Some(t_idx) = attacker_turret_index {
+                let mut reflected_turret_killed: Option<Vec3> = None;
                 if let Some(tur) = world.turrets.get_mut(t_idx) {
                     if !tur.is_dead && !tur.is_invulnerable {
                         let reflected_dmg = raw_return_dmg
@@ -18934,6 +18974,49 @@ pub fn apply_combat_damage_to_hero(
                                 amount: reflected_dmg,
                                 is_crit: false,
                             });
+                        }
+                        if tur.hp <= 0.0 {
+                            tur.is_dead = true;
+                            tur.aim_target_pos = None;
+                            reflected_turret_killed = Some(tpos);
+                        }
+                    }
+                }
+                if let Some(tur_pos) = reflected_turret_killed {
+                    let gold_b = config.map.turrets[t_idx].gold_bounty;
+                    let xp_b = config.map.turrets[t_idx].xp_bounty;
+                    let killer_team = world.players[victim_idx].hero_team;
+                    world.players[victim_idx].last_hits += 1;
+                    world.players[victim_idx].hero_gold += gold_b;
+                    world.pending_private_fx.push((
+                        victim_slot,
+                        GameplayFxEvent::LastHitGold {
+                            pos: tur_pos + Vec3::Y * 2.5,
+                            gold: gold_b,
+                        },
+                    ));
+                    let eligible: Vec<usize> = world
+                        .players
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| {
+                            !p.is_dead
+                                && p.hero_team == killer_team
+                                && p.soldier_pos.distance(tur_pos) <= p.hero_xp_gain_radius
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if !eligible.is_empty() && xp_b > 0 {
+                        let share = xp_b / (eligible.len() as u32);
+                        let world_inner = &mut *world;
+                        for idx in eligible {
+                            grant_xp_to_player_slot(
+                                &mut world_inner.players[idx],
+                                share,
+                                config,
+                                items_cfg,
+                                &mut world_inner.pending_private_fx,
+                            );
                         }
                     }
                 }
@@ -19020,7 +19103,7 @@ fn apply_creep_combat_effects(
             if !world.players[ai].is_dead {
                 let ls = world.players[ai].hero_lifesteal_ratio * ce.lifesteal_creep_ratio_mult;
                 if ls > 0.0 {
-                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                    let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 && world.players[ai].bullet_immunity_remaining <= 0.0 {
                         world.players[ai].cryo_heal_reduction_ratio
                     } else {
                         0.0
@@ -19084,7 +19167,7 @@ fn apply_building_damage_effects(
     if ce.lifesteal_applies_to_buildings {
         if let Some(ai) = owner_slot.and_then(|s| world.players.iter().position(|p| p.slot_index == s)) {
             if !world.players[ai].is_dead && world.players[ai].hero_lifesteal_ratio > 0.0 {
-                let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 {
+                let total_anti_heal = (if world.players[ai].cryo_debuff_remaining > 0.0 && world.players[ai].bullet_immunity_remaining <= 0.0 {
                     world.players[ai].cryo_heal_reduction_ratio
                 } else {
                     0.0
@@ -19753,6 +19836,7 @@ fn find_magnetic_ricochet_dir(
     for p in &world.players {
         if p.is_dead
             || p.hero_team == owner_team
+            || p.bullet_immunity_remaining > 0.0
             || p.magnetic_lock_remaining <= 0.0
             || p.magnetic_lock_stacks == 0
             || p.magnetic_lock_owner_slot != Some(o_slot)
@@ -19923,6 +20007,13 @@ fn shared_authoritative_react_system(
         return;
     }
     let dt = time.delta_secs();
+
+    // همگام‌سازی قطعی ColliderDisabled برای تاورهایی که از مسیر ReflectArmor نابود شده‌اند
+    for (tur_ent, pt) in &turret_query {
+        if world.turrets.get(pt.index).is_some_and(|t| t.is_dead) {
+            commands.entity(tur_ent).insert(ColliderDisabled);
+        }
+    }
 
     for (p_soldier, soldier_tf) in &soldier_query {
         let slot_idx = p_soldier.slot_index;
@@ -20137,12 +20228,23 @@ fn shared_authoritative_react_system(
                 for p_idx in 0..world.players.len() {
                     if world.players[p_idx].is_dead
                         || world.players[p_idx].hero_team == owner_team
-                        || world.players[p_idx].bullet_immunity_remaining > 0.0
                     {
                         continue;
                     }
                     let h_pos = world.players[p_idx].soldier_pos;
                     if h_pos.distance(pos) <= aoe_radius {
+                        if world.players[p_idx].bullet_immunity_remaining > 0.0 {
+                            if world.players[p_idx].popup_throttle_remaining <= 0.0 {
+                                world.players[p_idx].popup_throttle_remaining =
+                                    items_cfg.combat_effects.popup_throttle_secs;
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: h_pos + Vec3::Y * 2.1,
+                                    text: "IMMUNE".to_string(),
+                                    color_rgb: items_cfg.combat_effects.immune_popup_color_rgb,
+                                });
+                            }
+                            continue;
+                        }
                         let is_active_slot = world.players[p_idx].slot_index == world.active_slot;
                         match g_kind {
                             GrenadeKind::Sonic => {
@@ -20530,7 +20632,7 @@ fn shared_authoritative_react_system(
             }
             // حالت درمان هم‌تیمی با تیر دوگانه (Dual-Impact Dart): بدون Evasion، بدون ReflectArmor، بدون Lifesteal و بدون Aggro دشمن
             if world.players[enemy_idx].hero_team == bullet.owner_team && bullet.ally_heal_amount > 0.0 {
-                let total_anti_heal = (if world.players[enemy_idx].cryo_debuff_remaining > 0.0 {
+                let total_anti_heal = (if world.players[enemy_idx].cryo_debuff_remaining > 0.0 && world.players[enemy_idx].bullet_immunity_remaining <= 0.0 {
                     world.players[enemy_idx].cryo_heal_reduction_ratio
                 } else {
                     0.0
@@ -22583,24 +22685,27 @@ fn shared_authoritative_react_system(
 
         if let Some(enemy_idx) = hit_hero {
             hit_any_target = true;
-            if is_flame {
-                world.players[enemy_idx].flame_armor_debuff_remaining = debuff_dur;
-                world.players[enemy_idx].flame_armor_debuff_amount = armor_red;
-                if world.players[enemy_idx].slot_index == world.active_slot {
-                    world.flame_armor_debuff_remaining = debuff_dur;
-                    world.flame_armor_debuff_amount = armor_red;
-                }
-            } else {
-                world.players[enemy_idx].electric_fire_rate_slow_remaining = debuff_dur;
-                world.players[enemy_idx].electric_fire_rate_slow_ratio = slow_ratio;
-                if world.players[enemy_idx].slot_index == world.active_slot {
-                    world.electric_fire_rate_slow_remaining = debuff_dur;
-                    world.electric_fire_rate_slow_ratio = slow_ratio;
+            if world.players[enemy_idx].bullet_immunity_remaining <= 0.0 {
+                if is_flame {
+                    world.players[enemy_idx].flame_armor_debuff_remaining = debuff_dur;
+                    world.players[enemy_idx].flame_armor_debuff_amount = armor_red;
+                    if world.players[enemy_idx].slot_index == world.active_slot {
+                        world.flame_armor_debuff_remaining = debuff_dur;
+                        world.flame_armor_debuff_amount = armor_red;
+                    }
+                } else {
+                    world.players[enemy_idx].electric_fire_rate_slow_remaining = debuff_dur;
+                    world.players[enemy_idx].electric_fire_rate_slow_ratio = slow_ratio;
+                    if world.players[enemy_idx].slot_index == world.active_slot {
+                        world.electric_fire_rate_slow_remaining = debuff_dur;
+                        world.electric_fire_rate_slow_ratio = slow_ratio;
+                    }
                 }
             }
             let static_arc_info = if !is_flame {
                 let target_p = &world.players[enemy_idx];
-                if target_p.static_conduit_remaining > 0.0
+                if target_p.bullet_immunity_remaining <= 0.0
+                    && target_p.static_conduit_remaining > 0.0
                     && target_p.static_conduit_stacks > 0
                     && target_p.static_conduit_owner_slot == Some(owner_slot)
                 {
@@ -22938,10 +23043,12 @@ fn shared_authoritative_react_system(
             let h_pos = world.players[p_idx].soldier_pos;
             let flat_d = Vec2::new(h_pos.x - pool.pos.x, h_pos.z - pool.pos.z).length();
             if flat_d <= pool.radius && (h_pos.y - pool.pos.y).abs() <= pool.vertical_tolerance {
-                world.players[p_idx].toxic_slow_multiplier =
-                    world.players[p_idx].toxic_slow_multiplier.min(slow_mult);
-                if world.players[p_idx].slot_index == world.active_slot {
-                    world.toxic_slow_multiplier = world.toxic_slow_multiplier.min(slow_mult);
+                if world.players[p_idx].bullet_immunity_remaining <= 0.0 {
+                    world.players[p_idx].toxic_slow_multiplier =
+                        world.players[p_idx].toxic_slow_multiplier.min(slow_mult);
+                    if world.players[p_idx].slot_index == world.active_slot {
+                        world.toxic_slow_multiplier = world.toxic_slow_multiplier.min(slow_mult);
+                    }
                 }
                 apply_combat_damage_to_hero(
                     &mut world,
@@ -23116,7 +23223,7 @@ fn shared_authoritative_react_system(
                     if world.players[p_idx].slot_index == world.active_slot {
                         world.bio_nano_heal_active = true;
                     }
-                    let total_anti_heal = (if world.players[p_idx].cryo_debuff_remaining > 0.0 {
+                    let total_anti_heal = (if world.players[p_idx].cryo_debuff_remaining > 0.0 && world.players[p_idx].bullet_immunity_remaining <= 0.0 {
                         world.players[p_idx].cryo_heal_reduction_ratio
                     } else {
                         0.0
@@ -23231,9 +23338,11 @@ fn shared_authoritative_react_system(
                 let h_pos = world.players[p_idx].soldier_pos;
                 let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
                 if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
-                    world.players[p_idx].fire_grenade_burn_active = true;
-                    if world.players[p_idx].slot_index == world.active_slot {
-                        world.fire_grenade_burn_active = true;
+                    if world.players[p_idx].bullet_immunity_remaining <= 0.0 {
+                        world.players[p_idx].fire_grenade_burn_active = true;
+                        if world.players[p_idx].slot_index == world.active_slot {
+                            world.fire_grenade_burn_active = true;
+                        }
                     }
                     apply_combat_damage_to_hero(
                         &mut world,
@@ -23431,7 +23540,7 @@ fn shared_authoritative_react_system(
                     h,
                     world.match_elapsed_secs,
                     world.current_weather,
-                    if p.sonic_debuff_remaining > 0.0 {
+                    if p.sonic_debuff_remaining > 0.0 && p.bullet_immunity_remaining <= 0.0 {
                         (1.0 - p.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
                     } else {
                         1.0
@@ -23592,7 +23701,7 @@ fn shared_authoritative_react_system(
             let courier_mult = config.effective_vision_multiplier(elapsed_secs, config.day_night.night_courier_vision_multiplier);
             let cur_weather = world.current_weather;
             let hero_alive = !world.is_dead;
-            let sonic_v_mult = if world.sonic_debuff_remaining > 0.0 {
+            let sonic_v_mult = if world.sonic_debuff_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
                 (1.0 - world.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
             } else {
                 1.0
@@ -23788,7 +23897,7 @@ fn recompute_team_3d_los_visibility(
         let h = config.active_hero(p.hero_index);
         if !p.is_dead {
             let eye = SharedFogOfWar::hero_eye_height(config, p.effective_stance, p.hero_scale);
-            let sonic_m = if p.sonic_debuff_remaining > 0.0 {
+            let sonic_m = if p.sonic_debuff_remaining > 0.0 && p.bullet_immunity_remaining <= 0.0 {
                 (1.0 - p.sonic_vision_reduction_ratio).clamp(items_cfg.stat_limits.min_sonic_vision_multiplier, 1.0)
             } else {
                 1.0
@@ -24544,6 +24653,9 @@ fn steer_dir_around_obstacles(
     if let Some((corner, _)) = best_corner {
         let to_corner = (corner - cur_xz).normalize_or_zero();
         if to_corner.length_squared() > 1e-6 {
+            if hit_dist <= obs_radius * 1.6 {
+                return Vec3::new(to_corner.x, 0.0, to_corner.y);
+            }
             let urgency = (1.0 - (hit_dist / lookahead).clamp(0.0, 1.0)) * 0.65 + 0.35;
             let blended = (dir2 + to_corner * (config.creeps.obstacle_avoid_steer_strength * urgency))
                 .normalize_or_zero();
@@ -24847,6 +24959,8 @@ fn step_lane_creeps_system(
                         hero_block_hesitation_timer: 0.0,
                         hero_block_cooldown_timer: 0.0,
                         hero_block_steer_side: 0.0,
+                        stuck_secs: 0.0,
+                        stuck_steer_side: 0.0,
                     });
                 }
             }
@@ -24912,6 +25026,8 @@ fn step_lane_creeps_system(
                     hero_block_hesitation_timer: 0.0,
                     hero_block_cooldown_timer: 0.0,
                     hero_block_steer_side: 0.0,
+                    stuck_secs: 0.0,
+                    stuck_steer_side: 0.0,
                 });
             }
         }
@@ -25027,6 +25143,7 @@ fn step_lane_creeps_system(
 
     let query_groups = soldier_collision_groups();
     let c_len = world.creeps.len();
+    let mut creep_move_audit: Vec<(Vec3, bool, f32)> = vec![(Vec3::ZERO, false, 0.0); c_len];
 
     for idx in 0..c_len {
         if world.creeps[idx].is_dead {
@@ -25574,8 +25691,11 @@ fn step_lane_creeps_system(
                     segment_crosses_river_barrier(config, my_xz, wp_xz, safety_margin);
 
                 if direct_blocked || dist_from_lane > config.creeps.lane_rejoin_max_deviation {
-                    if !segment_crosses_river_barrier(config, my_xz, nearest_pt, safety_margin)
-                        && dist_from_lane > lane_def.width * 0.40
+                    let can_rejoin_centerline =
+                        !segment_crosses_river_barrier(config, my_xz, nearest_pt, safety_margin);
+                    if can_rejoin_centerline
+                        && (dist_from_lane > lane_def.width * 0.40
+                            || (direct_blocked && dist_from_lane > 0.35))
                     {
                         let rejoined_wp = match my_team {
                             TeamId::Dawn => (nearest_seg + 1).min(wp_len.saturating_sub(1)),
@@ -25589,18 +25709,32 @@ fn step_lane_creeps_system(
                             move_target_opt = Some((to_rejoin, d_rejoin));
                         }
                     } else if direct_blocked {
-                        // یافتن نزدیک‌ترین Waypoint قابل‌دسترس بدون عبور از رودخانه تا سرباز از روی پل عبور کند
-                        let mut best_reach_wp: Option<(usize, f32)> = None;
+                        // یافتن نزدیک‌ترین Waypoint قابل‌دسترس بدون پینگ‌پنگ روی Waypoint فعلی
+                        // اولویت با Waypointهای رو‌به‌جلو در جهت تیم است و Waypointهای داخل شعاع رسیدن رد می‌شوند
+                        let min_skip_d = config.creeps.waypoint_reach_dist * 1.05;
+                        let mut best_fwd_wp: Option<(usize, f32)> = None;
+                        let mut best_any_wp: Option<(usize, f32)> = None;
                         for (wi, &(wx, _wy, wz)) in lane_def.waypoints.iter().enumerate() {
                             let cand_xz = Vec2::new(wx, wz);
+                            let d = my_xz.distance(cand_xz);
+                            if d <= min_skip_d {
+                                continue;
+                            }
                             if !segment_crosses_river_barrier(config, my_xz, cand_xz, safety_margin) {
-                                let d = my_xz.distance(cand_xz);
-                                if best_reach_wp.map_or(true, |(_, bd)| d < bd) {
-                                    best_reach_wp = Some((wi, d));
+                                let is_forward = match my_team {
+                                    TeamId::Dawn => wi >= wp_idx,
+                                    TeamId::Dusk => wi <= wp_idx,
+                                    TeamId::Neutral => true,
+                                };
+                                if is_forward && best_fwd_wp.map_or(true, |(_, bd)| d < bd) {
+                                    best_fwd_wp = Some((wi, d));
+                                }
+                                if best_any_wp.map_or(true, |(_, bd)| d < bd) {
+                                    best_any_wp = Some((wi, d));
                                 }
                             }
                         }
-                        if let Some((best_wi, _)) = best_reach_wp {
+                        if let Some((best_wi, _)) = best_fwd_wp.or(best_any_wp) {
                             wp_idx = best_wi;
                             world.creeps[idx].waypoint_index = best_wi;
                         }
@@ -25755,8 +25889,57 @@ fn step_lane_creeps_system(
                         world.creeps[idx].facing_dir = dir;
                         moved = false;
                     } else {
-                        if best_steer_vec.length_squared() > 0.0001 {
-                            let steered2 = (fwd2 + best_steer_vec).normalize_or_zero();
+                        // هدایت نرم به طرفین هنگام مسدودشدن مسیر توسط سربازهای دیگر (جلوگیری از قفل‌شدن صف سربازها در مرکز و لاین‌ها)
+                        let mut creep_steer_vec = Vec2::ZERO;
+                        let creep_avoid_r = c_stats.collider_radius * 2.0 + 0.85;
+                        for &(other_id, _o_team, o_pos, o_dead, _o_aggro) in &creep_snap {
+                            if other_id == my_id || o_dead || (my_pos.y - o_pos.y).abs() > 1.8 {
+                                continue;
+                            }
+                            let to_other = Vec2::new(o_pos.x - my_pos.x, o_pos.z - my_pos.z);
+                            let d_other = to_other.length();
+                            if d_other < creep_avoid_r && d_other > 0.001 {
+                                let to_other_dir = to_other / d_other;
+                                let front_dot = to_other_dir.dot(fwd2);
+                                if front_dot > 0.35 {
+                                    let perp = Vec2::new(-to_other_dir.y, to_other_dir.x);
+                                    let cross = fwd2.x * to_other_dir.y - fwd2.y * to_other_dir.x;
+                                    let mut c_side = if world.creeps[idx].stuck_steer_side != 0.0 {
+                                        world.creeps[idx].stuck_steer_side
+                                    } else if cross.abs() > 0.08 {
+                                        if cross > 0.0 { -1.0 } else { 1.0 }
+                                    } else if (my_id & 1) == 0 {
+                                        1.0
+                                    } else {
+                                        -1.0
+                                    };
+                                    let probe = Vec2::new(my_pos.x, my_pos.z) + perp * (c_side * (c_stats.collider_radius * 2.0 + 0.4));
+                                    if !is_creep_walkable_xz(config, &dynamic_walls, probe.x, my_pos.y, probe.y, c_stats.hitbox_height, safety_margin, obs_radius) {
+                                        c_side = -c_side;
+                                    }
+                                    let prox = ((creep_avoid_r - d_other) / creep_avoid_r).clamp(0.0, 1.0);
+                                    creep_steer_vec += perp * (c_side * prox * 1.15);
+                                }
+                            }
+                        }
+
+                        // در صورت گیر افتادن واقعی (عدم پیشروی علی‌رغم تلاش برای حرکت)، انحراف مماسی قطعی برای خروج از بن‌بست
+                        let mut stuck_escape_vec = Vec2::ZERO;
+                        if world.creeps[idx].stuck_secs >= 0.25 {
+                            let esc_side = if world.creeps[idx].stuck_steer_side != 0.0 {
+                                world.creeps[idx].stuck_steer_side
+                            } else if (my_id & 1) == 0 {
+                                1.0
+                            } else {
+                                -1.0
+                            };
+                            let perp = Vec2::new(-fwd2.y, fwd2.x);
+                            stuck_escape_vec = perp * (esc_side * 1.65);
+                        }
+
+                        let combined_steer = best_steer_vec + creep_steer_vec + stuck_escape_vec;
+                        if combined_steer.length_squared() > 0.0001 {
+                            let steered2 = (fwd2 + combined_steer).normalize_or_zero();
                             if steered2.length_squared() > 0.0001 {
                                 dir = Vec3::new(steered2.x, 0.0, steered2.y);
                             }
@@ -25768,7 +25951,7 @@ fn step_lane_creeps_system(
                         let goal_xz = Vec2::new(my_pos.x + to_wp.x, my_pos.z + to_wp.z);
                         let avoid_dir = steer_dir_around_obstacles(
                             config,
-                    &dynamic_walls,
+                            &dynamic_walls,
                             my_id,
                             cur_pos,
                             dir,
@@ -25779,7 +25962,7 @@ fn step_lane_creeps_system(
                         );
                         let (nx, nz, steered_dir, did_move) = steer_creep_step_avoiding_river(
                             config,
-                    &dynamic_walls,
+                            &dynamic_walls,
                             cur_pos.x,
                             cur_pos.y,
                             cur_pos.z,
@@ -25832,12 +26015,14 @@ fn step_lane_creeps_system(
             if hit.normal.y > 0.5 && hit.point.y >= min_safe_ground_y {
                 world.creeps[idx].pos.y = hit.point.y;
             } else if inside_canyon {
-                // جلوگیری قطعی از سقوط به بستر رودخانه یا پرواز در هوا
+                // جلوگیری قطعی از سقوط به بستر رودخانه؛ ریست وضعیت حرکت تا انیمیشن درجا تکرار نشود
                 world.creeps[idx].pos = prev_safe_pos;
+                moved = false;
             }
         } else if inside_canyon {
-            // هرگز سرباز را به داخل آب نمی‌اندازیم؛ به آخرین موقعیت امن روی لبه یا پل برمی‌گردانیم
+            // هرگز سرباز را به داخل آب نمی‌اندازیم؛ به آخرین موقعیت امن برمی‌گردانیم و حرکت را متوقف ثبت می‌کنیم
             world.creeps[idx].pos = prev_safe_pos;
+            moved = false;
         }
 
         // جلوگیری از ورود و گیر افتادن سربازان پشت پایه تاورها (به همراه لغزش مماسی دور تاور)
@@ -25931,6 +26116,11 @@ fn step_lane_creeps_system(
         world.creeps[idx].pos.x = ox;
         world.creeps[idx].pos.z = oz;
 
+        let expected_step = c_stats.move_speed
+            * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team)
+            * dt;
+        creep_move_audit[idx] = (prev_safe_pos, !fired_or_aiming && moved, expected_step);
+
         world.creeps[idx].anim_state = if fired_or_aiming {
             if is_neutral || world.creeps[idx].fire_anim_timer > 0.0 {
                 CreepAnimState::Fire
@@ -25963,10 +26153,20 @@ fn step_lane_creeps_system(
             );
             let dist = delta.length();
             if dist < min_creep_dist {
-                let push_dir = if dist > 0.0001 {
+                let base_push = if dist > 0.0001 {
                     delta / dist
                 } else {
-                    Vec2::new(1.0, 0.0)
+                    let s = if (world.creeps[i].id & 1) == 0 { 1.0 } else { -1.0 };
+                    Vec2::new(0.0, s)
+                };
+                // شکستن بن‌بست خطی (مثلاً روی محور دقیق z=0 لاین وسط): افزودن انحراف جانبی ملایم هنگام برخورد رو‌در‌رو
+                let fi = Vec2::new(world.creeps[i].facing_dir.x, world.creeps[i].facing_dir.z).normalize_or_zero();
+                let push_dir = if fi.length_squared() > 0.01 && base_push.dot(fi).abs() > 0.90 {
+                    let perp = Vec2::new(-base_push.y, base_push.x);
+                    let lat_sign = if world.creeps[i].id < world.creeps[j].id { 1.0 } else { -1.0 };
+                    (base_push + perp * (lat_sign * 0.45)).normalize_or_zero()
+                } else {
+                    base_push
                 };
                 let sep_margin = config.creeps.collider_radius + config.creeps.river_barrier_margin;
                 let sep_obs_r = config.creeps.collider_radius + config.creeps.obstacle_avoid_margin;
@@ -26048,6 +26248,35 @@ fn step_lane_creeps_system(
         );
         world.creeps[i].pos.x = ox;
         world.creeps[i].pos.z = oz;
+
+        // پایش پیشروی واقعی پس از جداسازی و موانع: تشخیص گیر افتادن و فعال‌سازی مسیر فرار در تیک بعدی
+        let (prev_pos, intended_move, expected_step) = creep_move_audit[i];
+        if intended_move && expected_step > 1e-4 {
+            let net_xz = Vec2::new(
+                world.creeps[i].pos.x - prev_pos.x,
+                world.creeps[i].pos.z - prev_pos.z,
+            )
+            .length();
+            if net_xz < expected_step * 0.25 {
+                let prev_stuck = world.creeps[i].stuck_secs;
+                let new_stuck = (prev_stuck + dt).min(10.0);
+                world.creeps[i].stuck_secs = new_stuck;
+                if world.creeps[i].stuck_steer_side == 0.0 {
+                    world.creeps[i].stuck_steer_side = if (world.creeps[i].id & 1) == 0 { 1.0 } else { -1.0 };
+                } else if ((prev_stuck / 1.2).floor() as i32) != ((new_stuck / 1.2).floor() as i32) {
+                    world.creeps[i].stuck_steer_side = -world.creeps[i].stuck_steer_side;
+                }
+                if net_xz < expected_step * 0.15 && new_stuck >= 0.25 {
+                    world.creeps[i].anim_state = CreepAnimState::Idle;
+                }
+            } else {
+                world.creeps[i].stuck_secs = 0.0;
+                world.creeps[i].stuck_steer_side = 0.0;
+            }
+        } else {
+            world.creeps[i].stuck_secs = 0.0;
+            world.creeps[i].stuck_steer_side = 0.0;
+        }
     }
 }
 

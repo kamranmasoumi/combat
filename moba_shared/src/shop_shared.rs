@@ -1170,29 +1170,49 @@ impl ItemsConfig {
     }
 }
 
-/// پایان فوری نامرئی بودن Shadow Blade اگر بازیکن دیگر آیتم Shadow Blade در اینونتوری نداشته باشد
+/// پایان فوری باف‌های اکتیو وابسته به مالکیت آیتم (Shadow Blade، Reflect Armor و Quantum Phase Shield)
+/// اگر بازیکن آیتم مربوطه را بفروشد، به Stash منتقل کند یا به پیک بدهد
 pub fn clear_shadow_blade_invis_if_unowned(
     p: &mut PlayerSlotState,
     items_cfg: &ItemsConfig,
     pending_fx: &mut Vec<GameplayFxEvent>,
 ) {
-    if p.invisibility_remaining <= 0.0 {
-        return;
-    }
-    let still_owns_sb = p.inventory.iter().any(|it| {
-        items_cfg
-            .get_item(&it.item_id)
-            .is_some_and(|d| d.active_ability == ItemActiveAbility::ShadowBlade)
-    });
-    if !still_owns_sb {
-        p.invisibility_remaining = 0.0;
-        p.invisibility_total_secs = 0.0;
-        p.invis_move_speed_bonus_pct = 0.0;
-        p.is_revealed_by_turret = false;
-        pending_fx.push(GameplayFxEvent::ShadowBladeEnded {
-            slot_index: p.slot_index,
-            pos: p.soldier_pos,
+    if p.invisibility_remaining > 0.0 {
+        let still_owns_sb = p.inventory.iter().any(|it| {
+            items_cfg
+                .get_item(&it.item_id)
+                .is_some_and(|d| d.active_ability == ItemActiveAbility::ShadowBlade)
         });
+        if !still_owns_sb {
+            p.invisibility_remaining = 0.0;
+            p.invisibility_total_secs = 0.0;
+            p.invis_move_speed_bonus_pct = 0.0;
+            p.is_revealed_by_turret = false;
+            pending_fx.push(GameplayFxEvent::ShadowBladeEnded {
+                slot_index: p.slot_index,
+                pos: p.soldier_pos,
+            });
+        }
+    }
+    if p.reflect_armor_remaining > 0.0 {
+        let still_owns_ra = p.inventory.iter().any(|it| {
+            items_cfg
+                .get_item(&it.item_id)
+                .is_some_and(|d| d.active_ability == ItemActiveAbility::ReflectArmor)
+        });
+        if !still_owns_ra {
+            p.reflect_armor_remaining = 0.0;
+        }
+    }
+    if p.bullet_immunity_remaining > 0.0 {
+        let still_owns_bi = p.inventory.iter().any(|it| {
+            items_cfg
+                .get_item(&it.item_id)
+                .is_some_and(|d| d.active_ability == ItemActiveAbility::BulletImmunity)
+        });
+        if !still_owns_bi {
+            p.bullet_immunity_remaining = 0.0;
+        }
     }
 }
 
@@ -1302,14 +1322,16 @@ pub fn recompute_player_slot_stats(
     } else {
         1.0
     };
-    let cryo_mult = if p.cryo_debuff_remaining > 0.0 {
+    let debuff_immune = p.bullet_immunity_remaining > 0.0;
+    let toxic_mult = if debuff_immune { 1.0 } else { p.toxic_slow_multiplier };
+    let cryo_mult = if !debuff_immune && p.cryo_debuff_remaining > 0.0 {
         (1.0 - p.cryo_slow_ratio).clamp(lim.min_cryo_slow_multiplier, 1.0)
     } else {
         1.0
     };
     p.current_move_speed = config.soldier.run_speed
         * p.hero_move_speed_multiplier
-        * p.toxic_slow_multiplier
+        * toxic_mult
         * cryo_mult
         * invis_mult;
 
@@ -2896,7 +2918,7 @@ pub fn try_cycle_item_mode(
     let Some(p) = world.players.get_mut(slot_index) else {
         return false;
     };
-    if p.is_dead || p.mode_cycle_cooldown_remaining > 0.0 {
+    if p.is_dead || p.null_mute_remaining > 0.0 || p.mode_cycle_cooldown_remaining > 0.0 {
         return false;
     }
     let Some(inv_item) = p.inventory.iter_mut().find(|it| it.slot == inv_index) else {
@@ -3901,6 +3923,7 @@ pub fn try_start_teleport(
         return false;
     };
     if p.is_dead
+        || p.null_mute_remaining > 0.0
         || (!config.gameplay_rules.allow_teleport_in_water && p.in_water)
         || p.traversal.is_active
         || p.wall_climb_mountain_index.is_some()
@@ -4037,6 +4060,13 @@ pub fn step_teleports_system(
             p.teleport_cooldown_remaining = (p.teleport_cooldown_remaining - dt).max(0.0);
         }
 
+        if p.is_dead {
+            if let Some(tp) = p.active_teleport.take() {
+                canceled_slots.push((p.slot_index, tp.origin_pos));
+            }
+            continue;
+        }
+
         if config.gameplay_rules.cancel_teleport_on_building_destroyed {
         if let Some(tb) = p.active_teleport.as_ref().and_then(|tp| tp.target_building) {
             let target_destroyed = match tb {
@@ -4110,12 +4140,14 @@ pub fn step_teleports_system(
     }
 
     for (slot_idx, origin_pos, dest_pos, _) in completed_slots {
-        for (ps, mut tf) in &mut soldier_q {
-            if ps.slot_index == slot_idx {
-                let scale = world.players.get(slot_idx).map(|p| p.hero_scale).unwrap_or(1.0);
-                tf.translation = dest_pos
-                    + Vec3::Y * (config.physics.soldier_capsule_center_y * scale);
-                break;
+        if let Some(player_slot) = world.players.get(slot_idx) {
+            let scale = player_slot.hero_scale;
+            for (ps, mut tf) in &mut soldier_q {
+                if ps.slot_index == slot_idx {
+                    tf.translation = dest_pos
+                        + Vec3::Y * (config.physics.soldier_capsule_center_y * scale);
+                    break;
+                }
             }
         }
         world.pending_fx.push(GameplayFxEvent::TeleportCompleted {
@@ -4219,6 +4251,7 @@ pub fn step_shadow_blade_system(
         if p.cryo_debuff_remaining > 0.0 {
             p.cryo_debuff_remaining = (p.cryo_debuff_remaining - dt).max(0.0);
             if p.cryo_debuff_remaining <= 0.0 {
+                p.cryo_debuff_total_secs = 0.0;
                 p.cryo_slow_ratio = 0.0;
                 p.cryo_heal_reduction_ratio = 0.0;
             }
@@ -4228,6 +4261,9 @@ pub fn step_shadow_blade_system(
         }
         if p.sonar_revealed_remaining > 0.0 {
             p.sonar_revealed_remaining = (p.sonar_revealed_remaining - dt).max(0.0);
+            if p.sonar_revealed_remaining <= 0.0 {
+                p.sonar_revealed_total_secs = 0.0;
+            }
         }
         if p.target_tracked_remaining > 0.0 {
             p.target_tracked_remaining = (p.target_tracked_remaining - dt).max(0.0);
@@ -4329,86 +4365,34 @@ pub fn try_activate_item_ability(
             true
         }
         ItemActiveAbility::BulletImmunity => {
-            let p = &mut world.players[slot_index];
-            if p.null_mute_remaining > 0.0 || p.bullet_immunity_cooldown_remaining > 0.0 {
-                return false;
-            }
             let cfg = &items_cfg.bullet_immunity;
-            p.bullet_immunity_remaining = cfg.duration_secs;
-            p.bullet_immunity_total_secs = cfg.duration_secs;
-            p.bullet_immunity_cooldown_remaining = cfg.cooldown_secs;
-            if cfg.cleanse_debuffs_on_activate {
-                p.cryo_debuff_remaining = 0.0;
-                p.cryo_slow_ratio = 0.0;
-                p.cryo_heal_reduction_ratio = 0.0;
-                p.flame_armor_debuff_remaining = 0.0;
-                p.flame_armor_debuff_amount = 0.0;
-                p.electric_fire_rate_slow_remaining = 0.0;
-                p.electric_fire_rate_slow_ratio = 0.0;
-                p.sonic_debuff_remaining = 0.0;
-                p.sonic_debuff_total = 0.0;
-                p.sonic_vision_reduction_ratio = 0.0;
-                p.grenade_slow_remaining = 0.0;
-                p.grenade_slow_total = 0.0;
-                p.grenade_slow_ratio = 0.0;
-                p.stamina_drain_debuff_remaining = 0.0;
-                p.stamina_drain_debuff_total = 0.0;
-                p.stamina_drain_regen_penalty = 0.0;
-                p.disarm_remaining = 0.0;
-                p.disarm_total = 0.0;
-                p.bio_nano_anti_heal_active = false;
-                p.bio_nano_anti_heal_ratio = 0.0;
-                p.vision_steal_debuff_stacks = 0;
-                p.vision_steal_debuff_max_stacks = 0;
-                p.vision_steal_debuff_per_stack = 0.0;
-                p.vision_steal_debuff_remaining = 0.0;
-                p.vision_steal_debuff_total = 0.0;
-                p.blast_mark_stacks = 0;
-                p.blast_mark_max_stacks = 0;
-                p.blast_mark_damage_per_stack = 0.0;
-                p.blast_mark_detonate_radius = 0.0;
-                p.blast_mark_remaining = 0.0;
-                p.blast_mark_total = 0.0;
-                p.blast_mark_owner_slot = None;
-                p.pistol_slow_stacks = 0;
-                p.pistol_slow_max_stacks = 0;
-                p.pistol_slow_per_stack = 0.0;
-                p.pistol_slow_max_total_ratio = 0.0;
-                p.pistol_slow_remaining = 0.0;
-                p.pistol_slow_total = 0.0;
-                p.static_conduit_stacks = 0;
-                p.static_conduit_max_stacks = 0;
-                p.static_conduit_bonus_dps_pct_per_stack = 0.0;
-                p.static_conduit_bonus_dps_pct_max_total = 0.0;
-                p.static_conduit_chain_ratio_per_stack = 0.0;
-                p.static_conduit_chain_ratio_max_total = 0.0;
-                p.static_conduit_chain_radius = 0.0;
-                p.static_conduit_chain_max_targets = 0;
-                p.static_conduit_remaining = 0.0;
-                p.static_conduit_total = 0.0;
-                p.static_conduit_owner_slot = None;
-                p.cauterize_stacks = 0;
-                p.cauterize_max_stacks = 0;
-                p.cauterize_per_stack = 0.0;
-                p.cauterize_max_total_ratio = 0.0;
-                p.cauterize_remaining = 0.0;
-                p.cauterize_total = 0.0;
-                p.magnetic_lock_stacks = 0;
-                p.magnetic_lock_max_stacks = 0;
-                p.magnetic_lock_bounce_dmg_pct_per_stack = 0.0;
-                p.magnetic_lock_bounce_dmg_pct_max_total = 0.0;
-                p.magnetic_lock_seek_radius = 0.0;
-                p.magnetic_lock_remaining = 0.0;
-                p.magnetic_lock_total = 0.0;
-                p.magnetic_lock_owner_slot = None;
-                p.tremor_stacks = 0;
-                p.tremor_max_stacks = 0;
-                p.tremor_dmg_reduction_per_stack = 0.0;
-                p.tremor_dmg_reduction_max_total = 0.0;
-                p.tremor_remaining = 0.0;
-                p.tremor_total = 0.0;
+            let (p_slot, pos) = {
+                let p = &mut world.players[slot_index];
+                if p.null_mute_remaining > 0.0 || p.bullet_immunity_cooldown_remaining > 0.0 {
+                    return false;
+                }
+                p.bullet_immunity_remaining = cfg.duration_secs;
+                p.bullet_immunity_total_secs = cfg.duration_secs;
+                p.bullet_immunity_cooldown_remaining = cfg.cooldown_secs;
+                if cfg.cleanse_debuffs_on_activate {
+                    let _ = p.cleanse_all_combat_debuffs();
+                    if p.invisibility_remaining > 0.0 {
+                        p.is_revealed_by_turret = false;
+                    }
+                }
+                (p.slot_index, p.soldier_pos)
+            };
+            if p_slot == world.active_slot {
+                world.bullet_immunity_remaining = cfg.duration_secs;
+                world.bullet_immunity_total_secs = cfg.duration_secs;
+                world.bullet_immunity_cooldown_remaining = cfg.cooldown_secs;
+                if cfg.cleanse_debuffs_on_activate {
+                    world.cleanse_all_combat_debuffs();
+                    if world.invisibility_remaining > 0.0 {
+                        world.is_revealed_by_turret = false;
+                    }
+                }
             }
-            let pos = p.soldier_pos;
             world.pending_fx.push(GameplayFxEvent::CombatPopup {
                 pos: pos + Vec3::Y * 2.1,
                 text: "PHASE SHIELD".to_string(),
@@ -4502,6 +4486,7 @@ pub fn try_activate_item_ability(
             };
             let cfg = &items_cfg.sonar_reveal;
             let mut revealed_positions: Vec<Vec3> = Vec::new();
+            let mut immune_positions: Vec<Vec3> = Vec::new();
             for enemy in &mut world.players {
                 if enemy.is_dead || enemy.hero_team == caster_team {
                     continue;
@@ -4512,6 +4497,14 @@ pub fn try_activate_item_ability(
                 )
                 .length();
                 if flat_d <= cfg.radius {
+                    if enemy.bullet_immunity_remaining > 0.0 {
+                        if enemy.popup_throttle_remaining <= 0.0 {
+                            enemy.popup_throttle_remaining =
+                                items_cfg.combat_effects.popup_throttle_secs;
+                            immune_positions.push(enemy.soldier_pos);
+                        }
+                        continue;
+                    }
                     enemy.sonar_revealed_remaining = cfg.reveal_duration_secs;
                     enemy.sonar_revealed_total_secs = cfg.reveal_duration_secs;
                     if enemy.invisibility_remaining > 0.0 {
@@ -4531,6 +4524,13 @@ pub fn try_activate_item_ability(
                     pos: epos + Vec3::Y * 2.1,
                     text: "DETECTED!".to_string(),
                     color_rgb: items_cfg.combat_effects.sonar_popup_color_rgb,
+                });
+            }
+            for epos in immune_positions {
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: epos + Vec3::Y * 2.1,
+                    text: "IMMUNE".to_string(),
+                    color_rgb: items_cfg.combat_effects.immune_popup_color_rgb,
                 });
             }
             true

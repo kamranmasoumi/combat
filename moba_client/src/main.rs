@@ -1325,7 +1325,7 @@ fn on_enter_ingame_connect_system(
     mut spectator: ResMut<ClientSpectatorState>,
     mut camera_control: ResMut<CameraControlState>,
     mut tuner: ResMut<WeaponTuner>,
-    mut cam_q: Query<&mut Camera, With<Camera3d>>,
+    mut cam_q: Query<&mut Camera, With<MobaCamera>>,
 ) {
     post_match.started = false;
     post_match.countdown_secs = POST_MATCH_COUNTDOWN_SECS;
@@ -3308,8 +3308,8 @@ fn sync_electric_beams_visual_system(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut flame_materials: ResMut<Assets<FlameBeamMaterial>>,
     mut vfx_q: ResMut<VfxEventQueue>,
-    cam_q: Query<&Transform, (With<Camera3d>, Without<PointLight>)>,
-    mut light_q: Query<(&mut Transform, &mut PointLight), Without<Camera3d>>,
+    cam_q: Query<&Transform, (With<MobaCamera>, Without<PointLight>)>,
+    mut light_q: Query<(&mut Transform, &mut PointLight), Without<MobaCamera>>,
     mut beam_q: Query<(Entity, &mut ElectricBeamVisual, &mut Visibility)>,
 ) {
     if !match_flow.is_in_game() {
@@ -9973,6 +9973,7 @@ impl CreepModelAnimCache {
     fn build_pending(
         &mut self,
         gltf_assets: &Assets<Gltf>,
+        clip_assets: &Assets<AnimationClip>,
         animation_graphs: &mut Assets<AnimationGraph>,
     ) {
         for (key, spec) in &self.specs {
@@ -9981,13 +9982,29 @@ impl CreepModelAnimCache {
             }
             let Some(handle) = self.gltf_handles.get(&spec.model_path) else { continue };
             let Some(gltf) = gltf_assets.get(handle) else { continue };
+            if !gltf
+                .named_animations
+                .values()
+                .all(|clip_h| clip_assets.get(clip_h).is_some())
+            {
+                continue;
+            }
 
             let mut graph = AnimationGraph::new();
             let mut nodes = HashMap::new();
-            for (name, clip_h) in &gltf.named_animations {
-                let node_idx = graph.add_clip(clip_h.clone(), 1.0, graph.root);
-                nodes.insert(name.to_string(), node_idx);
+            let mut sorted_names: Vec<String> = gltf
+                .named_animations
+                .keys()
+                .map(|n| n.to_string())
+                .collect();
+            sorted_names.sort();
+            for name in &sorted_names {
+                if let Some(clip_h) = gltf.named_animations.get(name.as_str()) {
+                    let node_idx = graph.add_clip(clip_h.clone(), 1.0, graph.root);
+                    nodes.insert(name.clone(), node_idx);
+                }
             }
+            let first_sorted_node = sorted_names.first().and_then(|n| nodes.get(n)).copied();
             let find_node = |target: &str, fallbacks: &[&str]| -> AnimationNodeIndex {
                 if let Some(&idx) = nodes.get(target) {
                     return idx;
@@ -9997,7 +10014,7 @@ impl CreepModelAnimCache {
                         return idx;
                     }
                 }
-                *nodes.values().next().unwrap_or_else(|| {
+                first_sorted_node.unwrap_or_else(|| {
                     panic!("فایل GLB سرباز '{}' هیچ انیمیشنی ندارد!", spec.model_path)
                 })
             };
@@ -13501,6 +13518,7 @@ struct CreepAssetParams<'w> {
     render_state: Res<'w, ClientRenderState>,
     latest_creeps: Res<'w, LatestCreeps>,
     gltf_assets: Res<'w, Assets<Gltf>>,
+    clip_assets: Res<'w, Assets<AnimationClip>>,
     animation_graphs: ResMut<'w, Assets<AnimationGraph>>,
     creep_anim_cache: ResMut<'w, CreepModelAnimCache>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
@@ -13516,15 +13534,18 @@ fn sync_lane_creeps_system(
     player_check_query: Query<(Option<&CreepAnimPlayer>, Option<&AnimationGraphHandle>), With<AnimationPlayer>>,
     mut anim_player_query: Query<(&CreepAnimPlayer, &mut AnimationPlayer, &mut AnimationTransitions)>,
     mut existing_query: Query<(Entity, &mut CreepVisual, &mut Transform, &mut Visibility)>,
-    cam_query: Query<&Transform, (With<Camera3d>, Without<CreepVisual>)>,
+    cam_query: Query<&Transform, (With<MobaCamera>, Without<CreepVisual>)>,
     mut mat_mesh_query: Query<(
         &mut MeshMaterial3d<StandardMaterial>,
         Option<&CreepSavedMaterial>,
     )>,
 ) {
     // ۱. ساخت تدریجی گراف انیمیشن برای هر مدل سرباز (تیم Dawn، تیم Dusk و تمام انواع سربازان کمپ‌های جنگلی)
-    res.creep_anim_cache
-        .build_pending(&res.gltf_assets, &mut res.animation_graphs);
+    res.creep_anim_cache.build_pending(
+        &res.gltf_assets,
+        &res.clip_assets,
+        &mut res.animation_graphs,
+    );
 
     if !res.match_flow.is_in_game() {
         return;
@@ -22052,10 +22073,20 @@ fn on_enter_boot_loading_system(
     };
 
     // دوربین اختصاصی پس‌زمینه (برای رندر UI در فاز ۱ و Prewarm شیدرها در فاز ۲)
-    commands.spawn((
+    // هم‌ترازسازی دقیق Msaa / Hdr / Bloom با دوربین اصلی بازی تا Pipelineهای GPU دقیقاً برای رندر اصلی کامپایل شوند
+    let boot_msaa = match config.lighting.msaa_samples {
+        1 => Msaa::Off,
+        2 => Msaa::Sample2,
+        4 => Msaa::Sample4,
+        8 => Msaa::Sample8,
+        other => panic!("lighting.msaa_samples نامعتبر است: {}", other),
+    };
+    let mut boot_cam_cmds = commands.spawn((
         BootLoadingEntity,
         BootLoadingCamera,
         Camera3d::default(),
+        boot_msaa,
+        Hdr,
         Camera {
             order: 20,
             clear_color: bevy::camera::ClearColorConfig::Custom(Color::BLACK),
@@ -22063,6 +22094,9 @@ fn on_enter_boot_loading_system(
         },
         Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    if config.lighting.bloom_enabled {
+        boot_cam_cmds.insert(Bloom::NATURAL);
+    }
 
     // صفحه تمام‌صفحه سیاه: در فاز ۱ ویدیو پخش می‌شود، در فاز ۲ فقط صفحه سیاه خالی با لودینگ ظریف پایین-راست
     commands
@@ -22567,13 +22601,21 @@ fn update_boot_loading_system(
                             } else if boot_state.pending_graviton_idx
                                 < registry.graviton_charged_mats.len()
                             {
-                                if let Some(first_asset) = registry.entries.values().next() {
+                                let graviton_key = BulletVfxSource::Hero {
+                                    hero_id: "hero_graviton_warden".to_string(),
+                                    weapon_kind: WeaponKind::RicochetRail,
+                                };
+                                if let Some(graviton_asset) = registry
+                                    .entries
+                                    .get(&graviton_key)
+                                    .or_else(|| registry.entries.values().next())
+                                {
                                     let mat_h = registry.graviton_charged_mats
                                         [boot_state.pending_graviton_idx]
                                         .clone();
                                     commands.spawn((
                                         BootLoadingEntity,
-                                        Mesh3d(first_asset.mesh.clone()),
+                                        Mesh3d(graviton_asset.mesh.clone()),
                                         MeshMaterial3d(mat_h),
                                         tf,
                                         Visibility::Visible,

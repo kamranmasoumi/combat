@@ -344,7 +344,7 @@ fn main() {
             hand_entity: None,
         })
         .insert_resource(tuner)
-        .insert_resource(CameraShake { trauma: 0.0 })
+        .insert_resource(CameraShake { trauma: 0.0, roar_remaining_secs: 0.0, roar_total_secs: 0.0, roar_intensity: 0.0 })
         .insert_resource(LatestHeroSnapshot(initial_hero_snapshot))
         .insert_resource(LatestRemotePlayers::default())
         .insert_resource(LatestCreeps::default())
@@ -871,6 +871,9 @@ struct WeaponAttachmentStatus {
 #[derive(Resource)]
 struct CameraShake {
     trauma: f32,
+    roar_remaining_secs: f32,
+    roar_total_secs: f32,
+    roar_intensity: f32,
 }
 
 const MINIMAP_MARGIN_PX: f32 = 16.0;
@@ -919,12 +922,17 @@ struct LevelUpVfx {
 
 struct PendingBossRoarFx {
     pos: Vec3,
+    ground_y: f32,
     shockwave_radius: f32,
     shockwave_duration_secs: f32,
-    color_rgb: (f32, f32, f32),
-    emissive_rgb: (f32, f32, f32),
-    sound_path: String,
-    sound_volume: f32,
+    air_wave_color_rgb: (f32, f32, f32),
+    air_wave_alpha: f32,
+    dust_count: usize,
+    dust_color_rgb: (f32, f32, f32),
+    dust_alpha: f32,
+    dust_speed_min: f32,
+    dust_speed_max: f32,
+    dust_lifetime_secs: f32,
 }
 
 #[derive(Resource, Default)]
@@ -935,6 +943,18 @@ struct BossRoarShockwaveVfx {
     timer: Timer,
     max_radius: f32,
     is_dome: bool,
+    base_alpha: f32,
+    mat_handle: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct BossRoarDustPuff {
+    timer: Timer,
+    vel: Vec3,
+    base_scale: f32,
+    max_scale: f32,
+    base_alpha: f32,
+    mat_handle: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -3264,6 +3284,7 @@ fn sync_grenade_zones_visual_system(
     match_flow: Res<ClientMatchFlow>,
     render_state: Res<ClientRenderState>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut zone_mats: GrenadeZoneMaterials,
     mut zone_q: Query<(Entity, &GrenadeZoneVisual, &GrenadeZoneVisualHandle, &mut Transform)>,
 ) {
@@ -3386,22 +3407,55 @@ fn sync_grenade_zones_visual_system(
                         params: Vec4::new(t_secs, 1.0, seed, 3.2),
                     },
                 });
-                commands.spawn((
-                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
-                    GrenadeZoneVisualHandle::Fire(mat_h.clone()),
-                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
-                    MeshMaterial3d(mat_h),
-                    Transform::from_translation(snap.pos + Vec3::Y * 0.08)
-                        .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
-                    PointLight {
-                        color: Color::srgb(fc.0, fc.1, fc.2),
-                        intensity: 180_000.0,
-                        range: (snap.radius * 2.2).clamp(6.0, 18.0),
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    NotShadowCaster,
-                ));
+                let flame_mat = std_materials.add(StandardMaterial {
+                    base_color: Color::srgba(fc.0, fc.1, fc.2, 0.82),
+                    emissive: LinearRgba::new(fc.0 * 7.5, fc.1 * 4.5, fc.2 * 1.2, 1.0),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    ..default()
+                });
+                let flame_edge_mat = std_materials.add(StandardMaterial {
+                    base_color: Color::srgba(fe.0, fe.1, fe.2, 0.72),
+                    emissive: LinearRgba::new(fe.0 * 6.0, fe.1 * 2.6, fe.2 * 0.6, 1.0),
+                    alpha_mode: AlphaMode::Blend,
+                    unlit: true,
+                    ..default()
+                });
+                let flame_mesh = meshes.add(Capsule3d::new(0.10, 0.45));
+                commands
+                    .spawn((
+                        GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                        GrenadeZoneVisualHandle::Fire(mat_h.clone()),
+                        Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                        MeshMaterial3d(mat_h),
+                        Transform::from_translation(snap.pos + Vec3::Y * 0.12)
+                            .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
+                        PointLight {
+                            color: Color::srgb(fc.0, fc.1, fc.2),
+                            intensity: 220_000.0,
+                            range: (snap.radius * 2.4).clamp(6.0, 18.0),
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                        NotShadowCaster,
+                    ))
+                    .with_children(|fire_root| {
+                        // زبانه‌های سه‌بعدی آتش روی کف زمین تا حتی روی کف سنگی ناهموار غار کاملاً واضح باشند
+                        let inv_r = 1.0 / snap.radius.max(0.5);
+                        for i in 0..8_usize {
+                            let ang = (i as f32 / 8.0) * std::f32::consts::TAU;
+                            let ring_d = if i % 2 == 0 { 0.48 } else { 0.24 };
+                            let h = if i % 2 == 0 { 0.42 } else { 0.62 };
+                            let mat = if i % 2 == 0 { flame_edge_mat.clone() } else { flame_mat.clone() };
+                            fire_root.spawn((
+                                Mesh3d(flame_mesh.clone()),
+                                MeshMaterial3d(mat),
+                                Transform::from_xyz(ang.cos() * ring_d, h * 0.55, ang.sin() * ring_d)
+                                    .with_scale(Vec3::new(inv_r * 1.15, h * 1.35, inv_r * 1.15)),
+                                NotShadowCaster,
+                            ));
+                        }
+                    });
             }
             GrenadeZoneKind::Vision => {
                 let vc = ge.vision_color_rgb;
@@ -5724,24 +5778,43 @@ fn spawn_fx_from_server_event(
         }
         GameplayFxEvent::BossRoar {
             pos,
+            ground_y,
             shockwave_radius,
             shockwave_duration_secs,
-            color_rgb,
-            emissive_rgb,
-            trauma_add,
-            trauma_max,
+            air_wave_color_rgb,
+            air_wave_alpha,
+            dust_count,
+            dust_color_rgb,
+            dust_alpha,
+            dust_speed_min,
+            dust_speed_max,
+            dust_lifetime_secs,
+            shake_duration_secs,
+            shake_intensity,
             sound_path,
             sound_volume,
         } => {
-            shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            shake.trauma = (shake.trauma + 0.65).min(1.0);
+            shake.roar_remaining_secs = shake_duration_secs;
+            shake.roar_total_secs = shake_duration_secs.max(0.05);
+            shake.roar_intensity = shake_intensity;
+            audio_q.0.push(ClientAudioEvent::BossRoar {
+                sound_path,
+                volume: sound_volume,
+            });
             boss_roar_q.0.push(PendingBossRoarFx {
                 pos,
+                ground_y,
                 shockwave_radius,
                 shockwave_duration_secs,
-                color_rgb,
-                emissive_rgb,
-                sound_path,
-                sound_volume,
+                air_wave_color_rgb,
+                air_wave_alpha,
+                dust_count,
+                dust_color_rgb,
+                dust_alpha,
+                dust_speed_min,
+                dust_speed_max,
+                dust_lifetime_secs,
             });
         }
         GameplayFxEvent::ShadowBladeEnded { slot_index: _, pos } => {
@@ -7026,6 +7099,18 @@ fn camera_follow_system(
     shake.trauma = (shake.trauma - config.camera.trauma_decay_rate * dt).max(0.0);
     let shake_power = shake.trauma * shake.trauma;
 
+    let mut roar_rumble = Vec3::ZERO;
+    if shake.roar_remaining_secs > 0.0 {
+        shake.roar_remaining_secs = (shake.roar_remaining_secs - dt).max(0.0);
+        let frac = (shake.roar_remaining_secs / shake.roar_total_secs.max(0.05)).clamp(0.0, 1.0);
+        let env = frac * frac;
+        let t_q = time.elapsed_secs();
+        let qx = (t_q * 47.0).sin() * 0.65 + (render_state.next_fx_rand() - 0.5) * 0.7;
+        let qy = (t_q * 59.0).cos() * 0.45 + (render_state.next_fx_rand() - 0.5) * 0.5;
+        let qz = (t_q * 53.0).sin() * 0.65 + (render_state.next_fx_rand() - 0.5) * 0.7;
+        roar_rumble = Vec3::new(qx, qy, qz) * (shake.roar_intensity * env);
+    }
+
     let rx = render_state.next_fx_rand();
     let ry = render_state.next_fx_rand();
     let rz = render_state.next_fx_rand();
@@ -7034,7 +7119,7 @@ fn camera_follow_system(
         (rx - 0.5) * amp.0 * shake_power,
         (ry - 0.5) * amp.1 * shake_power,
         (rz - 0.5) * amp.2 * shake_power,
-    );
+    ) + roar_rumble;
 
     let mut desired_lead = Vec3::ZERO;
     if ex.camera_control.free_look_target.is_none()
@@ -10013,105 +10098,164 @@ fn update_hero_hud_system(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn boss_roar_shockwave_vfx_system(
     mut commands: Commands,
     time: Res<Time>,
-    asset_server: Res<AssetServer>,
     mut pending: ResMut<PendingBossRoarQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut q: Query<(Entity, &mut Transform, &mut BossRoarShockwaveVfx)>,
+    mut wave_q: Query<
+        (Entity, &mut Transform, &mut BossRoarShockwaveVfx),
+        Without<BossRoarDustPuff>,
+    >,
+    mut dust_q: Query<
+        (Entity, &mut Transform, &mut BossRoarDustPuff),
+        Without<BossRoarShockwaveVfx>,
+    >,
 ) {
     for ev in pending.0.drain(..) {
-        // پخش صدای بلند غرش اژدها به‌صورت سراسری در کل مپ برای همه بازیکنان
-        if !ev.sound_path.trim().is_empty() && ev.sound_volume > 0.0 {
-            let full_path = std::path::Path::new("assets").join(&ev.sound_path);
-            if full_path.exists() {
-                commands.spawn((
-                    AudioPlayer::new(asset_server.load(ev.sound_path)),
-                    PlaybackSettings::DESPAWN
-                        .with_volume(bevy::audio::Volume::Linear(ev.sound_volume)),
-                ));
-            } else {
-                warn!(
-                    "فایل صوتی غرش اژدها '{}' در مسیر assets/ یافت نشد!",
-                    ev.sound_path
-                );
-            }
+        let dur = ev.shockwave_duration_secs.max(0.1);
+        let c = ev.air_wave_color_rgb;
+
+        // ۱. موج فشرده‌سازی هوا (تقریباً نامرئی و شیشه‌ای-بادی، بدون رنگ نارنجی)
+        let ring_mesh = meshes.add(Torus::new(0.92, 1.0));
+        let dome_mesh = meshes.add(Sphere::new(1.0));
+
+        for (scale_mult, alpha_mult, y_off) in [(1.0_f32, 1.0_f32, 0.25_f32), (0.76_f32, 0.65_f32, 0.85_f32)] {
+            let base_alpha = (ev.air_wave_alpha * alpha_mult).clamp(0.02, 0.45);
+            let ring_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(c.0, c.1, c.2, base_alpha),
+                emissive: LinearRgba::new(c.0 * 0.35, c.1 * 0.38, c.2 * 0.45, 1.0),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.08,
+                reflectance: 0.9,
+                unlit: true,
+                ..default()
+            });
+            commands.spawn((
+                BossRoarShockwaveVfx {
+                    timer: Timer::from_seconds(dur, TimerMode::Once),
+                    max_radius: ev.shockwave_radius * scale_mult,
+                    is_dome: false,
+                    base_alpha,
+                    mat_handle: ring_mat.clone(),
+                },
+                Mesh3d(ring_mesh.clone()),
+                MeshMaterial3d(ring_mat),
+                Transform::from_xyz(ev.pos.x, ev.ground_y + y_off, ev.pos.z)
+                    .with_scale(Vec3::new(0.6, 0.45, 0.6)),
+                NotShadowCaster,
+            ));
         }
 
-        // افکت موج انفجاری (حلقه + گنبد موج + فلاش نور گرم)
-        let ring_mat = materials.add(StandardMaterial {
-            base_color: Color::srgba(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2, 0.90),
-            emissive: LinearRgba::new(ev.emissive_rgb.0, ev.emissive_rgb.1, ev.emissive_rgb.2, 1.0),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            ..default()
-        });
+        let dome_alpha = (ev.air_wave_alpha * 0.42).clamp(0.015, 0.20);
         let dome_mat = materials.add(StandardMaterial {
-            base_color: Color::srgba(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2, 0.24),
-            emissive: LinearRgba::new(
-                ev.emissive_rgb.0 * 0.55,
-                ev.emissive_rgb.1 * 0.55,
-                ev.emissive_rgb.2 * 0.55,
-                1.0,
-            ),
+            base_color: Color::srgba(c.0, c.1, c.2, dome_alpha),
+            emissive: LinearRgba::new(c.0 * 0.20, c.1 * 0.24, c.2 * 0.30, 1.0),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             cull_mode: None,
             ..default()
         });
-        let ring_mesh = meshes.add(Torus::new(0.84, 1.0));
-        let dome_mesh = meshes.add(Sphere::new(1.0));
-        let dur = ev.shockwave_duration_secs.max(0.1);
-
         commands.spawn((
             BossRoarShockwaveVfx {
-                timer: Timer::from_seconds(dur, TimerMode::Once),
-                max_radius: ev.shockwave_radius,
-                is_dome: false,
-            },
-            Mesh3d(ring_mesh),
-            MeshMaterial3d(ring_mat),
-            Transform::from_translation(ev.pos).with_scale(Vec3::new(0.5, 1.8, 0.5)),
-            PointLight {
-                color: Color::srgb(ev.color_rgb.0, ev.color_rgb.1, ev.color_rgb.2),
-                intensity: 520_000.0,
-                range: ev.shockwave_radius * 1.25,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            NotShadowCaster,
-        ));
-        commands.spawn((
-            BossRoarShockwaveVfx {
-                timer: Timer::from_seconds(dur, TimerMode::Once),
-                max_radius: ev.shockwave_radius * 0.72,
+                timer: Timer::from_seconds(dur * 0.9, TimerMode::Once),
+                max_radius: ev.shockwave_radius * 0.88,
                 is_dome: true,
+                base_alpha: dome_alpha,
+                mat_handle: dome_mat.clone(),
             },
             Mesh3d(dome_mesh),
             MeshMaterial3d(dome_mat),
-            Transform::from_translation(ev.pos).with_scale(Vec3::splat(0.4)),
+            Transform::from_xyz(ev.pos.x, ev.ground_y + 0.35, ev.pos.z).with_scale(Vec3::splat(0.5)),
             NotShadowCaster,
         ));
+
+        // ۲. گرد و خاک غلیظ که از روی کف غار به تمام اطراف پرتاب می‌شود و بالا می‌رود
+        let dust_mesh = meshes.add(Sphere::new(0.45));
+        let count = ev.dust_count.max(1);
+        let dc = ev.dust_color_rgb;
+        for i in 0..count {
+            let fi = i as f32;
+            let frac = fi / count as f32;
+            let angle = frac * std::f32::consts::TAU + ((i * 37) % 11) as f32 * 0.04;
+            let jitter = ((i * 53 + 17) % 100) as f32 / 100.0;
+            let speed = ev.dust_speed_min + jitter * (ev.dust_speed_max - ev.dust_speed_min);
+            let start_r = 0.8 + jitter * 1.4;
+            let up_speed = 1.4 + (1.0 - jitter) * 2.2;
+            let dust_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(dc.0, dc.1, dc.2, ev.dust_alpha),
+                perceptual_roughness: 0.98,
+                alpha_mode: AlphaMode::Blend,
+                unlit: false,
+                ..default()
+            });
+            commands.spawn((
+                BossRoarDustPuff {
+                    timer: Timer::from_seconds(
+                        ev.dust_lifetime_secs * (0.78 + jitter * 0.38),
+                        TimerMode::Once,
+                    ),
+                    vel: Vec3::new(angle.cos() * speed, up_speed, angle.sin() * speed),
+                    base_scale: 0.55 + jitter * 0.45,
+                    max_scale: 1.9 + jitter * 1.5,
+                    base_alpha: ev.dust_alpha,
+                    mat_handle: dust_mat.clone(),
+                },
+                Mesh3d(dust_mesh.clone()),
+                MeshMaterial3d(dust_mat),
+                Transform::from_xyz(
+                    ev.pos.x + angle.cos() * start_r,
+                    ev.ground_y + 0.16,
+                    ev.pos.z + angle.sin() * start_r,
+                )
+                .with_scale(Vec3::new(0.7, 0.45, 0.7)),
+                NotShadowCaster,
+            ));
+        }
     }
 
-    let dt = time.delta();
-    for (ent, mut tf, mut fx) in &mut q {
-        fx.timer.tick(dt);
+    let dt_dur = time.delta();
+    let dt = time.delta_secs();
+    for (ent, mut tf, mut fx) in &mut wave_q {
+        fx.timer.tick(dt_dur);
         if fx.timer.is_finished() {
             safe_despawn(&mut commands, ent);
             continue;
         }
         let p = fx.timer.fraction();
         let eased = 1.0 - (1.0 - p).powi(3);
-        let r = 0.5 + eased * fx.max_radius;
+        let r = 0.6 + eased * fx.max_radius;
         if fx.is_dome {
-            let fade_y = (1.0 - p * 0.65).max(0.15);
-            tf.scale = Vec3::new(r, r * 0.55 * fade_y, r);
+            tf.scale = Vec3::new(r, r * 0.52, r);
         } else {
-            let thickness = (1.8 * (1.0 - p * 0.85)).max(0.18);
-            tf.scale = Vec3::new(r, thickness, r);
+            let h = (0.55 + p * 0.65).min(1.2);
+            tf.scale = Vec3::new(r, h, r);
+        }
+        if let Some(mut mat) = materials.get_mut(&fx.mat_handle) {
+            let fade = (1.0 - p).powi(2);
+            mat.base_color.set_alpha(fx.base_alpha * fade);
+        }
+    }
+
+    for (ent, mut tf, mut dust) in &mut dust_q {
+        dust.timer.tick(dt_dur);
+        if dust.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let p = dust.timer.fraction();
+        let drag = (1.0 - 2.4 * dt).max(0.25);
+        dust.vel.x *= drag;
+        dust.vel.z *= drag;
+        dust.vel.y = (dust.vel.y - 1.35 * dt).max(0.15);
+        tf.translation += dust.vel * dt;
+        let s = dust.base_scale + (dust.max_scale - dust.base_scale) * (1.0 - (1.0 - p).powi(2));
+        tf.scale = Vec3::new(s, s * 0.62, s);
+        if let Some(mut mat) = materials.get_mut(&dust.mat_handle) {
+            let fade = (1.0 - p).powf(1.4);
+            mat.base_color.set_alpha(dust.base_alpha * fade);
         }
     }
 }

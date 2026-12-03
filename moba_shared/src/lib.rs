@@ -2229,6 +2229,12 @@ impl GameConfig {
         assert!(rd.roar_effect_trigger_secs >= 0.0 && rd.roar_effect_trigger_secs <= rd.roar_anim_duration_secs, "roshan_dragon.roar_effect_trigger_secs باید بین 0 و roar_anim_duration_secs باشد");
         assert!(rd.roar_shockwave_radius > 0.0 && rd.roar_shockwave_radius.is_finite(), "roshan_dragon.roar_shockwave_radius باید مثبت باشد");
         assert!(rd.roar_shockwave_duration_secs > 0.0 && rd.roar_shockwave_duration_secs.is_finite(), "roshan_dragon.roar_shockwave_duration_secs باید مثبت باشد");
+        assert!((0.0..=1.0).contains(&rd.roar_air_wave_alpha), "roshan_dragon.roar_air_wave_alpha باید بین 0 و 1 باشد");
+        assert!((0.0..=1.0).contains(&rd.roar_dust_alpha), "roshan_dragon.roar_dust_alpha باید بین 0 و 1 باشد");
+        assert!(rd.roar_dust_speed_min > 0.0 && rd.roar_dust_speed_max >= rd.roar_dust_speed_min, "roshan_dragon.roar_dust_speed نامعتبر است");
+        assert!(rd.roar_dust_lifetime_secs > 0.0 && rd.roar_dust_lifetime_secs.is_finite(), "roshan_dragon.roar_dust_lifetime_secs باید مثبت باشد");
+        assert!(rd.roar_camera_shake_duration_secs > 0.0 && rd.roar_camera_shake_duration_secs.is_finite(), "roshan_dragon.roar_camera_shake_duration_secs باید مثبت باشد");
+        assert!(rd.roar_camera_shake_intensity >= 0.0 && rd.roar_camera_shake_intensity.is_finite(), "roshan_dragon.roar_camera_shake_intensity نامعتبر است");
         assert!(rd.roar_sound_volume >= 0.0 && rd.roar_sound_volume.is_finite(), "roshan_dragon.roar_sound_volume نامعتبر است");
     }
 
@@ -3644,14 +3650,21 @@ pub struct RoshanDragonConfig {
     pub fire_zone_radius: f32,
     pub fire_zone_duration_secs: f32,
     pub fire_zone_dps: f32,
+    pub fire_zone_ground_y_offset: f32,
     pub roar_anim_duration_secs: f32,
     pub roar_effect_trigger_secs: f32,
     pub roar_shockwave_radius: f32,
     pub roar_shockwave_duration_secs: f32,
-    pub roar_shockwave_color_rgb: (f32, f32, f32),
-    pub roar_shockwave_emissive_rgb: (f32, f32, f32),
-    pub roar_camera_shake_trauma_add: f32,
-    pub roar_camera_shake_trauma_max: f32,
+    pub roar_air_wave_color_rgb: (f32, f32, f32),
+    pub roar_air_wave_alpha: f32,
+    pub roar_dust_particle_count: usize,
+    pub roar_dust_color_rgb: (f32, f32, f32),
+    pub roar_dust_alpha: f32,
+    pub roar_dust_speed_min: f32,
+    pub roar_dust_speed_max: f32,
+    pub roar_dust_lifetime_secs: f32,
+    pub roar_camera_shake_duration_secs: f32,
+    pub roar_camera_shake_intensity: f32,
     pub roar_sound_path: String,
     pub roar_sound_volume: f32,
 }
@@ -4836,12 +4849,19 @@ pub enum GameplayFxEvent {
     },
     BossRoar {
         pos: Vec3,
+        ground_y: f32,
         shockwave_radius: f32,
         shockwave_duration_secs: f32,
-        color_rgb: (f32, f32, f32),
-        emissive_rgb: (f32, f32, f32),
-        trauma_add: f32,
-        trauma_max: f32,
+        air_wave_color_rgb: (f32, f32, f32),
+        air_wave_alpha: f32,
+        dust_count: usize,
+        dust_color_rgb: (f32, f32, f32),
+        dust_alpha: f32,
+        dust_speed_min: f32,
+        dust_speed_max: f32,
+        dust_lifetime_secs: f32,
+        shake_duration_secs: f32,
+        shake_intensity: f32,
         sound_path: String,
         sound_volume: f32,
     },
@@ -22893,18 +22913,23 @@ fn shared_authoritative_react_system(
         );
         if is_dragon_fireball {
             let rd = &config.neutral_camps.roshan_dragon;
-            let surface_y = sample_grenade_surface_y_at(
-                &config,
-                &physics_world,
+            let zone_y = if is_point_in_roshan_pit_circle(
+                &config.map.roshan_pit,
                 pos.x,
                 pos.z,
-                pos.y,
-                |_| true,
-            );
-            let zone_y = if (pos.y - surface_y).abs() <= 0.65 {
-                pos.y
+                config.map.roshan_pit.outer_radius,
+            ) {
+                config.map.roshan_pit.model_transform.location.1 + 0.15 + rd.fire_zone_ground_y_offset
             } else {
-                surface_y
+                let surface_y = sample_grenade_surface_y_at(
+                    &config,
+                    &physics_world,
+                    pos.x,
+                    pos.z,
+                    pos.y,
+                    |_| true,
+                );
+                surface_y + rd.fire_zone_ground_y_offset
             };
             let zone_pos = Vec3::new(pos.x, zone_y, pos.z);
             let zone_id = world.next_entity_id;
@@ -25691,14 +25716,31 @@ fn step_lane_creeps_system(
                 && world.creeps[idx].roar_elapsed_secs >= rd.roar_effect_trigger_secs
             {
                 world.creeps[idx].roar_effect_fired = true;
+                let roar_ground_y = if is_point_in_roshan_pit_circle(
+                    &config.map.roshan_pit,
+                    my_pos.x,
+                    my_pos.z,
+                    config.map.roshan_pit.outer_radius,
+                ) {
+                    config.map.roshan_pit.model_transform.location.1 + 0.15
+                } else {
+                    my_pos.y
+                };
                 world.pending_fx.push(GameplayFxEvent::BossRoar {
                     pos: my_pos + Vec3::Y * (c_stats.aim_chest_height * 0.75),
+                    ground_y: roar_ground_y,
                     shockwave_radius: rd.roar_shockwave_radius,
                     shockwave_duration_secs: rd.roar_shockwave_duration_secs,
-                    color_rgb: rd.roar_shockwave_color_rgb,
-                    emissive_rgb: rd.roar_shockwave_emissive_rgb,
-                    trauma_add: rd.roar_camera_shake_trauma_add,
-                    trauma_max: rd.roar_camera_shake_trauma_max,
+                    air_wave_color_rgb: rd.roar_air_wave_color_rgb,
+                    air_wave_alpha: rd.roar_air_wave_alpha,
+                    dust_count: rd.roar_dust_particle_count,
+                    dust_color_rgb: rd.roar_dust_color_rgb,
+                    dust_alpha: rd.roar_dust_alpha,
+                    dust_speed_min: rd.roar_dust_speed_min,
+                    dust_speed_max: rd.roar_dust_speed_max,
+                    dust_lifetime_secs: rd.roar_dust_lifetime_secs,
+                    shake_duration_secs: rd.roar_camera_shake_duration_secs,
+                    shake_intensity: rd.roar_camera_shake_intensity,
                     sound_path: rd.roar_sound_path.clone(),
                     sound_volume: rd.roar_sound_volume,
                 });

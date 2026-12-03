@@ -201,6 +201,10 @@ pub enum ClientAudioEvent {
         delay_secs: f32,
         intensity: f32,
     },
+    BossRoar {
+        sound_path: String,
+        volume: f32,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -1014,6 +1018,18 @@ fn process_audio_events_system(
             }
             ClientAudioEvent::ThunderStrike { delay_secs, intensity } => {
                 timers.pending_thunder_timers.push((delay_secs.max(0.0), intensity));
+            }
+            ClientAudioEvent::BossRoar { sound_path, volume } => {
+                play_2d_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    1.0,
+                    AudioCategory::Alerts,
+                    &sound_path,
+                    volume,
+                );
             }
             ClientAudioEvent::ShadowBladeEnd { pos } => {
                 let sb_cfg = &items_cfg.shadow_blade;

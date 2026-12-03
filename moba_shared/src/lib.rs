@@ -2725,6 +2725,13 @@ pub struct PerformanceConfig {
     pub shop_buff_gradient_refresh_interval_secs: f32,
     pub boot_preload_max_wait_secs: f32,
     pub boot_shader_prewarm_frames: u32,
+    pub boot_prewarm_shaders_per_frame: usize,
+    pub intro_video_path: String,
+    pub intro_audio_path: String,
+    pub intro_audio_volume: f32,
+    pub intro_skip_enabled: bool,
+    pub intro_skip_min_elapsed_secs: f32,
+    pub intro_fade_out_secs: f32,
 }
 
 impl GameConfig {
@@ -2761,7 +2768,12 @@ impl GameConfig {
                 && p.vfx_max_active_blood_decals > 0
                 && p.shop_buff_gradient_refresh_interval_secs > 0.0
                 && p.boot_preload_max_wait_secs > 0.0
-                && p.boot_shader_prewarm_frames > 0,
+                && p.boot_shader_prewarm_frames > 0
+                && p.boot_prewarm_shaders_per_frame > 0
+                && !p.intro_video_path.trim().is_empty()
+                && (0.0..=2.0).contains(&p.intro_audio_volume)
+                && p.intro_skip_min_elapsed_secs >= 0.0
+                && p.intro_fade_out_secs >= 0.0,
             "خطای بحرانی کانفیگ: تمام سقف‌ها و بازه‌های زمانی performance باید معتبر و غیرصفر باشند!"
         );
     }

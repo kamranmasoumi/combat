@@ -1,11 +1,11 @@
 GameConfig(
     network: NetworkConfig(
         server_bind_addr: "0.0.0.0:5000",
-        server_public_addr: "46.245.72.142:5000", // 172.21.13.50 or 46.245.72.142
+        server_public_addr: "172.21.13.50:5000", // 172.21.13.50 or 46.245.72.142
         client_bind_addr: "0.0.0.0:0",
-        backend_http_url: "http://46.245.72.142:8000", // 127.0.0.1 or 46.245.72.142
-        backend_ws_url: "ws://46.245.72.142:8000", // 127.0.0.1 or 46.245.72.142
-        redis_addr: "127.0.0.1:6379", // 172.21.13.50 or 127.0.0.1
+        backend_http_url: "http://127.0.0.1:8000", // 127.0.0.1 or 46.245.72.142
+        backend_ws_url: "ws://127.0.0.1:8000", // 127.0.0.1 or 46.245.72.142
+        redis_addr: "172.21.13.50:6379", // 172.21.13.50 or 127.0.0.1
         server_tick_rate_hz: 60.0,
         protocol_id: 7001,
         max_clients: 10,
@@ -671,7 +671,14 @@ GameConfig(
         vfx_max_pooled_blood_mats: 40,
         shop_buff_gradient_refresh_interval_secs: 0.05,
         boot_preload_max_wait_secs: 25.0,
-        boot_shader_prewarm_frames: 6,
+        boot_shader_prewarm_frames: 4,
+        boot_prewarm_shaders_per_frame: 2,
+        intro_video_path: "video/intro.mp4",
+        intro_audio_path: "video/intro_audio.mp3",
+        intro_audio_volume: 0.85,
+        intro_skip_enabled: true,
+        intro_skip_min_elapsed_secs: 1.5,
+        intro_fade_out_secs: 0.35,
     ),
     window: WindowConfig(
         title: "MOBA Tactical Shooter - Ruined Highland Sanctuary (Bevy 0.20 Custom Physics)",
@@ -1060,8 +1067,8 @@ GameConfig(
             ),
             pistol: HeroWeaponDef(
                 weapon_kind: Pistol,
-                magazine_size: 6,
-                fire_rate_secs: 0.62,
+                magazine_size: 10,
+                fire_rate_secs: 0.38,
                 reload_duration_secs: 1.75,
                 damage: 11.0,
                 projectile_speed: 88.0,
@@ -1092,7 +1099,7 @@ GameConfig(
                 on_hit_self_armor_duration_secs: 0.0,
                 ally_heal_amount: 0.0,
                 ally_heal_creep_ratio: 0.0,
-                on_hit_reveal_duration_secs: 1.6,
+                on_hit_reveal_duration_secs: 2.5,
                 on_hit_vision_steal_per_stack: 0.0,
                 on_hit_vision_steal_max_stacks: 0,
                 on_hit_vision_steal_duration_secs: 0.0,
@@ -1177,7 +1184,7 @@ GameConfig(
                 ally_heal_per_level: 0.0,
                 pistol_damage_per_level: 1.4,
                 pistol_fire_rate_reduction_per_level: 0.011,
-                pistol_reveal_duration_per_level: 0.10,
+                pistol_reveal_duration_per_level: 0.30,
                 pistol_vision_steal_per_level: 0.0,
                 pistol_vision_steal_duration_per_level: 0.0,
                 pistol_stamina_drain_per_level: 0.0,

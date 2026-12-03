@@ -21685,9 +21685,12 @@ fn grenade_preview_visual_system(
 }
 
 // =============================================================================
-// سیستم استاندارد لود اولیه و Prewarm کامل مدل‌ها، تکسچرها و شیدرهای بازی (BootLoading)
-// تمام فایل‌های GLB، آیکون‌ها و شیدرهای WESL یک‌بار در شروع بازی روی RAM و GPU کامپایل
-// و قفل (Pin) می‌شوند تا هنگام ورود به بازی هیچ مدل یا شیدری جا نیفتد یا افت فریم ایجاد نکند.
+// سیستم استاندارد پخش ویدیوی اینترو + لود کامل Assets و Prewarm تکه‌تکه شیدرها در پس‌زمینه
+// - ویدیوی MP4 (H.264) روی ترد جداگانه با openh264 + mp4 دیکود و استریم می‌شود (رم ثابت، بدون DLL خارجی)
+// - صدای ویدیو همزمان با AudioPlayer داخلی Bevy پخش می‌شود
+// - تمام مدل‌های GLB، تکسچرها و شیدرهای WESL در پس‌زمینه روی RAM قفل (Pin) می‌شوند
+// - کامپایل شیدرهای GPU به صورت تکه‌تکه (boot_prewarm_shaders_per_frame در هر فریم) انجام می‌شود
+//   تا ویدیو کاملاً روان پخش شود و هیچ مکثی (Stutter) ایجاد نشود.
 // =============================================================================
 
 #[derive(Resource, Clone, Copy)]
@@ -21699,13 +21702,45 @@ struct GlobalPreloadedAssets {
     pinned_handles: Vec<bevy::asset::UntypedHandle>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum BootIntroPhase {
+    #[default]
+    PlayingVideo,
+    FadingToBlack,
+    LoadingAssets,
+}
+
+struct DecodedIntroFrame {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    pts_secs: f64,
+}
+
 #[derive(Resource, Default)]
 struct BootLoadingState {
+    phase: BootIntroPhase,
     elapsed_secs: f32,
-    shaders_prewarm_spawned: bool,
-    prewarm_frames_remaining: u32,
-    total_assets: usize,
-    loaded_assets: usize,
+    loading_elapsed_secs: f32,
+    video_elapsed_secs: f64,
+    first_frame_shown: bool,
+    video_finished: bool,
+    intro_audio_handle: Option<Handle<AudioSource>>,
+    audio_ready: bool,
+    audio_started: bool,
+    assets_kickstarted: bool,
+    assets_done: bool,
+    prewarm_queue_initialized: bool,
+    pending_prewarm_sources: Vec<moba_shared::BulletVfxSource>,
+    total_prewarm_items: usize,
+    pending_graviton_idx: usize,
+    prewarm_done: bool,
+    fade_out_elapsed: f32,
+    video_image_handle: Option<Handle<Image>>,
+    frame_rx: Option<std::sync::Mutex<std::sync::mpsc::Receiver<DecodedIntroFrame>>>,
+    recycle_tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    pending_frame: Option<DecodedIntroFrame>,
+    stop_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 #[derive(Component, Clone)]
@@ -21715,16 +21750,197 @@ struct BootLoadingEntity;
 struct BootLoadingCamera;
 
 #[derive(Component)]
-struct BootLoadingProgressFill;
+struct BootPrewarmDummy {
+    frames_left: u32,
+}
 
 #[derive(Component)]
-struct BootLoadingStatusText;
+struct IntroVideoImageNode;
 
 #[derive(Component)]
-struct BootLoadingPctText;
+struct IntroAudioEntity;
 
 #[derive(Component)]
-struct BootLoadingSubText;
+struct IntroCornerHintText;
+
+#[derive(Component)]
+struct IntroLoadingWidget;
+
+#[derive(Component)]
+struct IntroLoadingBarFill;
+
+#[derive(Component)]
+struct IntroLoadingDot;
+
+#[derive(Component)]
+struct IntroFadeOverlay;
+
+fn spawn_mp4_decoder_thread(
+    video_path: std::path::PathBuf,
+    stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    recycle_rx: std::sync::mpsc::Receiver<Vec<u8>>,
+) -> std::sync::mpsc::Receiver<DecodedIntroFrame> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<DecodedIntroFrame>(12);
+    std::thread::spawn(move || {
+        use openh264::formats::YUVSource;
+        use std::io::BufReader;
+
+        let file = match std::fs::File::open(&video_path) {
+            Ok(f) => f,
+            Err(e) => {
+                warn!("فایل ویدیوی اینترو '{}' باز نشد: {}", video_path.display(), e);
+                return;
+            }
+        };
+        let size = match file.metadata() {
+            Ok(m) => m.len(),
+            Err(_) => return,
+        };
+        let mut reader = match mp4::Mp4Reader::read_header(BufReader::new(file), size) {
+            Ok(r) => r,
+            Err(e) => {
+                warn!("خواندن هدر MP4 '{}' شکست خورد: {}", video_path.display(), e);
+                return;
+            }
+        };
+
+        let mut video_track_info: Option<(u32, u32, u32, Vec<u8>, Vec<u8>)> = None;
+        for track in reader.tracks().values() {
+            if matches!(track.track_type(), Ok(mp4::TrackType::Video)) {
+                let tid = track.track_id();
+                let timescale = track.timescale().max(1);
+                let sample_count = track.sample_count();
+                let sps = track.sequence_parameter_set().map(|s| s.to_vec()).unwrap_or_default();
+                let pps = track.picture_parameter_set().map(|p| p.to_vec()).unwrap_or_default();
+                video_track_info = Some((tid, timescale, sample_count, sps, pps));
+                break;
+            }
+        }
+        let Some((track_id, timescale, sample_count, sps, pps)) = video_track_info else {
+            warn!("هیچ ترک ویدیویی در فایل '{}' یافت نشد.", video_path.display());
+            return;
+        };
+
+        let mut decoder = match openh264::decoder::Decoder::new() {
+            Ok(d) => d,
+            Err(e) => {
+                warn!("راه‌اندازی دیکودر OpenH264 شکست خورد: {:?}", e);
+                return;
+            }
+        };
+
+        let mut nal_buf = Vec::with_capacity(256 * 1024);
+        if !sps.is_empty() {
+            nal_buf.clear();
+            nal_buf.extend_from_slice(&[0, 0, 0, 1]);
+            nal_buf.extend_from_slice(&sps);
+            let _ = decoder.decode(&nal_buf);
+        }
+        if !pps.is_empty() {
+            nal_buf.clear();
+            nal_buf.extend_from_slice(&[0, 0, 0, 1]);
+            nal_buf.extend_from_slice(&pps);
+            let _ = decoder.decode(&nal_buf);
+        }
+
+        let mut decoded_frames = 0u32;
+        let mut decode_errors = 0u32;
+        let mut last_pts_secs = 0.0f64;
+
+        for sample_idx in 1..=sample_count {
+            if stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let Ok(Some(sample)) = reader.read_sample(track_id, sample_idx) else {
+                continue;
+            };
+            let pts_ticks = (sample.start_time as i64) + (sample.rendering_offset as i64);
+            let raw_pts_secs = (pts_ticks.max(0) as f64) / (timescale as f64);
+            let pts_secs = if decoded_frames == 0 {
+                raw_pts_secs
+            } else {
+                raw_pts_secs.max(last_pts_secs)
+            };
+
+            // ارسال تک‌تک NAL Unitها به OpenH264 (تبدیل طول ۴ بایتی AVCC به Annex-B)
+            let bytes = sample.bytes.as_ref();
+            let mut cursor = 0usize;
+            let mut channel_closed = false;
+            while cursor + 4 <= bytes.len() {
+                let nal_len = u32::from_be_bytes([
+                    bytes[cursor],
+                    bytes[cursor + 1],
+                    bytes[cursor + 2],
+                    bytes[cursor + 3],
+                ]) as usize;
+                cursor += 4;
+                if nal_len == 0 || cursor + nal_len > bytes.len() {
+                    break;
+                }
+                nal_buf.clear();
+                nal_buf.extend_from_slice(&[0, 0, 0, 1]);
+                nal_buf.extend_from_slice(&bytes[cursor..cursor + nal_len]);
+                cursor += nal_len;
+
+                match decoder.decode(&nal_buf) {
+                    Ok(Some(yuv)) => {
+                        let (w, h) = yuv.dimensions();
+                        if w == 0 || h == 0 {
+                            continue;
+                        }
+                        let needed = w * h * 4;
+                        let mut rgba = match recycle_rx.try_recv() {
+                            Ok(mut buf) => {
+                                if buf.len() != needed {
+                                    buf.resize(needed, 0);
+                                }
+                                buf
+                            }
+                            Err(_) => vec![0u8; needed],
+                        };
+                        yuv.write_rgba8(&mut rgba);
+                        decoded_frames += 1;
+                        if decoded_frames == 1 {
+                            info!(
+                                "اولین فریم ویدیوی اینترو دیکود شد: {}x{} (تعداد کل سمپل‌ها: {})",
+                                w, h, sample_count
+                            );
+                        }
+                        last_pts_secs = pts_secs;
+                        let frame = DecodedIntroFrame {
+                            width: w as u32,
+                            height: h as u32,
+                            rgba,
+                            pts_secs,
+                        };
+                        if tx.send(frame).is_err() {
+                            channel_closed = true;
+                            break;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        decode_errors += 1;
+                        if decode_errors == 1 {
+                            warn!(
+                                "خطای دیکود OpenH264 در سمپل {}: {:?} (احتمالاً ویدیو با پروفایل High یا B-frame انکود شده؛ با ffmpeg به Baseline بدون B-frame تبدیل کنید)",
+                                sample_idx, e
+                            );
+                        }
+                    }
+                }
+            }
+            if channel_closed {
+                break;
+            }
+        }
+        info!(
+            "دیکودر ویدیوی اینترو به پایان رسید: {} فریم از {} سمپل دیکود شد (خطاها: {})",
+            decoded_frames, sample_count, decode_errors
+        );
+    });
+    rx
+}
 
 fn collect_files_with_ext_recursive(
     dir: &std::path::Path,
@@ -21757,96 +21973,98 @@ fn collect_files_with_ext_recursive(
 fn on_enter_boot_loading_system(
     mut commands: Commands,
     config: Res<GameConfig>,
-    items_config: Res<ItemsConfig>,
     asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     mut preloaded: ResMut<GlobalPreloadedAssets>,
     mut boot_state: ResMut<BootLoadingState>,
 ) {
     preloaded.pinned_handles.clear();
     let assets_root = client_assets_dir();
 
-    // ۱. جمع‌آوری خودکار تمام شیدرهای WESL موجود در پوشه shaders/
-    let mut shader_paths = std::collections::BTreeSet::<String>::new();
-    collect_files_with_ext_recursive(&assets_root.join("shaders"), &assets_root, "wesl", &mut shader_paths);
-    for sp in &shader_paths {
-        let h: Handle<bevy::shader::Shader> = asset_server.load(sp.clone());
-        preloaded.pinned_handles.push(h.untyped());
-    }
-
-    // ۲. جمع‌آوری تمام مدل‌های GLB از کانفیگ و پوشه models/ (هم Gltf و هم Scene0)
-    let mut glb_paths = std::collections::BTreeSet::<String>::new();
-    collect_files_with_ext_recursive(&assets_root.join("models"), &assets_root, "glb", &mut glb_paths);
-
-    let mut try_add_glb = |path: &str| {
-        let trimmed = path.trim();
-        if !trimmed.is_empty() && assets_root.join(trimmed).is_file() {
-            glb_paths.insert(trimmed.replace('\\', "/"));
-        }
+    // فاز اول: هیچ مدل، شیدر یا تکسچری لود نمی‌شود؛ فقط ویدیوی اینترو و صدایش با ۱۰۰٪ توان سیستم پخش می‌شود
+    let audio_rel = config.performance.intro_audio_path.trim();
+    let intro_audio_handle = if !audio_rel.is_empty() && assets_root.join(audio_rel).is_file() {
+        Some(asset_server.load::<AudioSource>(audio_rel.to_string()))
+    } else {
+        None
     };
-    try_add_glb(&config.animations.model_path);
-    try_add_glb(&config.main_menu.soldier_model_path);
-    try_add_glb(&config.creeps.dawn_model_path);
-    try_add_glb(&config.creeps.dusk_model_path);
-    for hero in &config.heroes {
-        try_add_glb(&hero.model_path);
-        try_add_glb(&hero.weapon_models.primary.model_path);
-        try_add_glb(&hero.weapon_models.pistol.model_path);
-        try_add_glb(&hero.courier.model_path);
-    }
-    for ct in config.neutral_camps.creep_types.values() {
-        try_add_glb(&ct.model_path);
-    }
 
-    for mp in &glb_paths {
-        let gltf_h: Handle<Gltf> = asset_server.load(mp.clone());
-        let scene_h: Handle<WorldAsset> = asset_server.load(format!("{}#Scene0", mp));
-        preloaded.pinned_handles.push(gltf_h.untyped());
-        preloaded.pinned_handles.push(scene_h.untyped());
-    }
+    let placeholder_img = Image::new_fill(
+        Extent3d {
+            width: 2,
+            height: 2,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    let video_img_handle = images.add(placeholder_img);
 
-    // ۳. جمع‌آوری تصاویر پرتره هیروها، پس‌زمینه منو و آیکون‌های شاپ
-    let mut img_paths = std::collections::BTreeSet::<String>::new();
-    if !config.main_menu.background_image_path.trim().is_empty()
-        && assets_root.join(&config.main_menu.background_image_path).is_file()
-    {
-        img_paths.insert(config.main_menu.background_image_path.clone());
-    }
-    for hero in &config.heroes {
-        if !hero.portrait_path.trim().is_empty() && assets_root.join(&hero.portrait_path).is_file() {
-            img_paths.insert(hero.portrait_path.clone());
-        }
-    }
-    for item in &items_config.items {
-        let ip = item.icon_path.trim();
-        if !ip.is_empty() && assets_root.join(ip).is_file() {
-            img_paths.insert(ip.to_string());
-        }
-    }
-    for ip in &img_paths {
-        let img_h: Handle<Image> = asset_server.load(ip.clone());
-        preloaded.pinned_handles.push(img_h.untyped());
-    }
+    let video_full_path = assets_root.join(&config.performance.intro_video_path);
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (recycle_tx, recycle_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
+    let frame_rx = if video_full_path.is_file() {
+        Some(std::sync::Mutex::new(spawn_mp4_decoder_thread(
+            video_full_path,
+            std::sync::Arc::clone(&stop_flag),
+            recycle_rx,
+        )))
+    } else {
+        warn!(
+            "فایل ویدیوی اینترو '{}' یافت نشد؛ مستقیماً وارد فاز لودینگ می‌شود.",
+            video_full_path.display()
+        );
+        None
+    };
 
-    boot_state.elapsed_secs = 0.0;
-    boot_state.shaders_prewarm_spawned = false;
-    boot_state.prewarm_frames_remaining = config.performance.boot_shader_prewarm_frames;
-    boot_state.total_assets = preloaded.pinned_handles.len();
-    boot_state.loaded_assets = 0;
+    let has_video = frame_rx.is_some();
+    let audio_ready = intro_audio_handle.is_none();
 
-    // دوربین اختصاصی لودینگ برای کامپایل واقعی پایپ‌لاین‌های شیدر روی GPU
+    *boot_state = BootLoadingState {
+        phase: if has_video {
+            BootIntroPhase::PlayingVideo
+        } else {
+            BootIntroPhase::LoadingAssets
+        },
+        elapsed_secs: 0.0,
+        loading_elapsed_secs: 0.0,
+        video_elapsed_secs: 0.0,
+        first_frame_shown: false,
+        video_finished: !has_video,
+        intro_audio_handle,
+        audio_ready,
+        audio_started: false,
+        assets_kickstarted: false,
+        assets_done: false,
+        prewarm_queue_initialized: false,
+        pending_prewarm_sources: Vec::new(),
+        total_prewarm_items: 0,
+        pending_graviton_idx: 0,
+        prewarm_done: false,
+        fade_out_elapsed: 0.0,
+        video_image_handle: Some(video_img_handle.clone()),
+        frame_rx,
+        recycle_tx: Some(recycle_tx),
+        pending_frame: None,
+        stop_flag: Some(stop_flag),
+    };
+
+    // دوربین اختصاصی پس‌زمینه (برای رندر UI در فاز ۱ و Prewarm شیدرها در فاز ۲)
     commands.spawn((
         BootLoadingEntity,
         BootLoadingCamera,
         Camera3d::default(),
         Camera {
             order: 20,
-            clear_color: bevy::camera::ClearColorConfig::Custom(Color::srgb(0.018, 0.052, 0.062)),
+            clear_color: bevy::camera::ClearColorConfig::Custom(Color::BLACK),
             ..default()
         },
         Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // رابط کاربری حرفه‌ای صفحه لودینگ اولیه
+    // صفحه تمام‌صفحه سیاه: در فاز ۱ ویدیو پخش می‌شود، در فاز ۲ فقط صفحه سیاه خالی با لودینگ ظریف پایین-راست
     commands
         .spawn((
             BootLoadingEntity,
@@ -21854,107 +22072,116 @@ fn on_enter_boot_loading_system(
             Node {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                padding: UiRect::all(Val::Px(32.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.018, 0.052, 0.062)),
+            BackgroundColor(Color::BLACK),
         ))
         .with_children(|root| {
             root.spawn((
+                IntroVideoImageNode,
+                ImageNode::new(video_img_handle),
                 Node {
-                    width: Val::Px(540.0),
-                    padding: UiRect::all(Val::Px(28.0)),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    row_gap: Val::Px(14.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    display: if has_video {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    },
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.025, 0.082, 0.098, 0.96)),
-                BorderColor::all(Color::srgb(0.24, 0.80, 0.72)),
-            ))
-            .with_children(|card| {
-                card.spawn((
-                    Text::new("JUNGLE SKIRMISH  //  ENGINE INITIALIZATION"),
-                    TextFont {
-                        font_size: FontSize::Px(19.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(0.98, 0.84, 0.36)),
-                ));
+            ));
 
-                card.spawn(Node {
+            // لایه Fade-Out نرم برای سیاه شدن تصویر در پایان ویدیو
+            root.spawn((
+                IntroFadeOverlay,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
                     width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
+                    height: Val::Percent(100.0),
                     ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        BootLoadingStatusText,
-                        Text::new("PRELOADING 3D MODELS, TEXTURES & SHADERS..."),
-                        TextFont {
-                            font_size: FontSize::Px(12.5),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.84, 0.96, 0.95)),
-                    ));
-                    row.spawn((
-                        BootLoadingPctText,
-                        Text::new("0%"),
-                        TextFont {
-                            font_size: FontSize::Px(14.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.30, 0.96, 0.82)),
-                    ));
-                });
+                },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
+            ));
 
-                // نوار پیشرفت (Progress Bar)
-                card.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(14.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.015, 0.040, 0.050)),
-                    BorderColor::all(Color::srgba(0.28, 0.72, 0.68, 0.75)),
-                ))
-                .with_children(|track| {
-                    track.spawn((
-                        BootLoadingProgressFill,
-                        Node {
-                            width: Val::Percent(2.0),
-                            height: Val::Percent(100.0),
-                            border_radius: BorderRadius::all(Val::Px(3.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.24, 0.92, 0.76)),
-                    ));
-                });
-
-                card.spawn((
-                    BootLoadingSubText,
-                    Text::new(format!(
-                        "Caching {} shaders, {} 3D models, {} textures into RAM & GPU...",
-                        shader_paths.len(),
-                        glb_paths.len(),
-                        img_paths.len()
-                    )),
+            // ناحیه گوشه پایین-راست (در فاز ۱ پیام Skip ظریف؛ در فاز ۲ نوشته + نوار لودینگ مفهومی ساده)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(32.0),
+                    bottom: Val::Px(26.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexEnd,
+                    row_gap: Val::Px(8.0),
+                    ..default()
+                },
+            ))
+            .with_children(|corner| {
+                corner.spawn((
+                    IntroCornerHintText,
+                    Text::new(""),
                     TextFont {
-                        font_size: FontSize::Px(11.0),
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
-                    TextColor(Color::srgb(0.60, 0.78, 0.78)),
+                    TextColor(Color::srgba(0.88, 0.94, 0.96, 0.85)),
                 ));
+
+                // ویجت لودینگ مفهومی ساده (فقط در فاز ۲ روی صفحه سیاه نمایش داده می‌شود)
+                corner
+                    .spawn((
+                        IntroLoadingWidget,
+                        Node {
+                            display: if has_video {
+                                Display::None
+                            } else {
+                                Display::Flex
+                            },
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(10.0),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|row| {
+                        row.spawn((
+                            IntroLoadingDot,
+                            Node {
+                                width: Val::Px(7.0),
+                                height: Val::Px(7.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.35, 0.85, 0.95, 0.95)),
+                        ));
+
+                        row.spawn((
+                            Node {
+                                width: Val::Px(132.0),
+                                height: Val::Px(3.0),
+                                overflow: Overflow::clip(),
+                                border_radius: BorderRadius::all(Val::Px(2.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                        ))
+                        .with_children(|track| {
+                            track.spawn((
+                                IntroLoadingBarFill,
+                                Node {
+                                    width: Val::Percent(0.0),
+                                    height: Val::Percent(100.0),
+                                    border_radius: BorderRadius::all(Val::Px(2.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.35, 0.85, 0.95, 0.95)),
+                            ));
+                        });
+                    });
             });
         });
 }
@@ -21962,124 +22189,478 @@ fn on_enter_boot_loading_system(
 #[allow(clippy::too_many_arguments)]
 fn update_boot_loading_system(
     mut commands: Commands,
-    time: Res<Time>,
-    config: Res<GameConfig>,
-    asset_server: Res<AssetServer>,
-    preloaded: Res<GlobalPreloadedAssets>,
-    registry: Res<BulletVfxRegistry>,
-    target: Res<BootTargetState>,
+    (time, config, items_config, asset_server): (
+        Res<Time>,
+        Res<GameConfig>,
+        Res<ItemsConfig>,
+        Res<AssetServer>,
+    ),
+    (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
+    (mut preloaded, registry, target): (
+        ResMut<GlobalPreloadedAssets>,
+        Res<BulletVfxRegistry>,
+        Res<BootTargetState>,
+    ),
+    mut images: ResMut<Assets<Image>>,
     mut boot_state: ResMut<BootLoadingState>,
     mut next_screen: ResMut<NextState<AppScreenState>>,
     cam_q: Query<&GlobalTransform, With<BootLoadingCamera>>,
-    mut fill_q: Query<&mut Node, With<BootLoadingProgressFill>>,
-    mut status_q: Query<
-        &mut Text,
-        (
-            With<BootLoadingStatusText>,
-            Without<BootLoadingPctText>,
-            Without<BootLoadingSubText>,
-        ),
-    >,
-    mut pct_q: Query<
-        &mut Text,
-        (
-            With<BootLoadingPctText>,
-            Without<BootLoadingStatusText>,
-            Without<BootLoadingSubText>,
-        ),
-    >,
-    mut sub_q: Query<
-        &mut Text,
-        (
-            With<BootLoadingSubText>,
-            Without<BootLoadingStatusText>,
-            Without<BootLoadingPctText>,
-        ),
-    >,
+    mut prewarm_dummy_q: Query<(Entity, &mut BootPrewarmDummy)>,
+    audio_q: Query<Entity, With<IntroAudioEntity>>,
+    (mut video_node_q, mut loading_widget_q, mut loading_bar_q, mut hint_q, mut fade_q, mut dot_q): (
+        Query<&mut Node, With<IntroVideoImageNode>>,
+        Query<&mut Node, (With<IntroLoadingWidget>, Without<IntroVideoImageNode>)>,
+        Query<
+            &mut Node,
+            (
+                With<IntroLoadingBarFill>,
+                Without<IntroVideoImageNode>,
+                Without<IntroLoadingWidget>,
+            ),
+        >,
+        Query<&mut Text, With<IntroCornerHintText>>,
+        Query<&mut BackgroundColor, With<IntroFadeOverlay>>,
+        Query<&mut BackgroundColor, (With<IntroLoadingDot>, Without<IntroFadeOverlay>)>,
+    ),
 ) {
-    boot_state.elapsed_secs += time.delta_secs();
-    let total = preloaded.pinned_handles.len();
-    let mut loaded = 0usize;
-    for h in &preloaded.pinned_handles {
-        if matches!(
-            asset_server.get_recursive_dependency_load_state(h.id()),
-            Some(bevy::asset::RecursiveDependencyLoadState::Loaded)
-                | Some(bevy::asset::RecursiveDependencyLoadState::Failed(_))
-        ) {
-            loaded += 1;
+    let dt = time.delta_secs();
+    boot_state.elapsed_secs += dt;
+
+    match boot_state.phase {
+        BootIntroPhase::PlayingVideo => {
+            // ۱. صبر بسیار کوتاه تا فایل صدای اینترو آماده شود و دقیقاً هم‌زمان با فریم اول پخش شود
+            if !boot_state.audio_ready {
+                let ready = match boot_state.intro_audio_handle {
+                    Some(ref ah) => {
+                        matches!(
+                            asset_server.get_load_state(ah.id()),
+                            Some(bevy::asset::LoadState::Loaded)
+                                | Some(bevy::asset::LoadState::Failed(_))
+                        ) || boot_state.elapsed_secs >= 2.0
+                    }
+                    None => true,
+                };
+                if ready {
+                    boot_state.audio_ready = true;
+                }
+            }
+
+            if !boot_state.video_finished && boot_state.audio_ready {
+                if boot_state.first_frame_shown {
+                    boot_state.video_elapsed_secs += dt as f64;
+                }
+                let recycle_tx = boot_state.recycle_tx.clone();
+                let mut latest_ready: Option<DecodedIntroFrame> = None;
+                let mut disconnected = false;
+
+                if let Some(pending) = boot_state.pending_frame.take() {
+                    if !boot_state.first_frame_shown
+                        || pending.pts_secs <= boot_state.video_elapsed_secs
+                    {
+                        latest_ready = Some(pending);
+                    } else {
+                        boot_state.pending_frame = Some(pending);
+                    }
+                }
+
+                if boot_state.pending_frame.is_none() {
+                    let mut next_pending: Option<DecodedIntroFrame> = None;
+                    let first_shown = boot_state.first_frame_shown;
+                    let vid_elapsed = boot_state.video_elapsed_secs;
+                    if let Some(ref rx_mtx) = boot_state.frame_rx {
+                        if let Ok(rx) = rx_mtx.lock() {
+                            loop {
+                                match rx.try_recv() {
+                                    Ok(frame) => {
+                                        if !first_shown || frame.pts_secs <= vid_elapsed {
+                                            if let Some(prev) = latest_ready.replace(frame) {
+                                                if let Some(ref rtx) = recycle_tx {
+                                                    let _ = rtx.try_send(prev.rgba);
+                                                }
+                                            }
+                                            if !first_shown {
+                                                break;
+                                            }
+                                        } else {
+                                            next_pending = Some(frame);
+                                            break;
+                                        }
+                                    }
+                                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                        disconnected = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if next_pending.is_some() {
+                        boot_state.pending_frame = next_pending;
+                    }
+                }
+
+                if let Some(mut frame) = latest_ready {
+                    if let Some(ref img_h) = boot_state.video_image_handle {
+                        if let Some(mut img) = images.get_mut(img_h) {
+                            if img.texture_descriptor.size.width != frame.width
+                                || img.texture_descriptor.size.height != frame.height
+                            {
+                                *img = Image::new(
+                                    Extent3d {
+                                        width: frame.width,
+                                        height: frame.height,
+                                        depth_or_array_layers: 1,
+                                    },
+                                    TextureDimension::D2,
+                                    frame.rgba,
+                                    TextureFormat::Rgba8UnormSrgb,
+                                    RenderAssetUsages::MAIN_WORLD
+                                        | RenderAssetUsages::RENDER_WORLD,
+                                );
+                            } else if let Some(ref mut data) = img.data {
+                                if data.len() == frame.rgba.len() {
+                                    std::mem::swap(data, &mut frame.rgba);
+                                    if let Some(ref rtx) = recycle_tx {
+                                        let _ = rtx.try_send(frame.rgba);
+                                    }
+                                } else {
+                                    *data = frame.rgba;
+                                }
+                            } else {
+                                img.data = Some(frame.rgba);
+                            }
+                        }
+                    }
+                    if !boot_state.first_frame_shown {
+                        boot_state.first_frame_shown = true;
+                        boot_state.video_elapsed_secs = frame.pts_secs;
+                    }
+                }
+
+                if boot_state.first_frame_shown && !boot_state.audio_started {
+                    boot_state.audio_started = true;
+                    if let Some(ref audio_h) = boot_state.intro_audio_handle {
+                        commands.spawn((
+                            BootLoadingEntity,
+                            IntroAudioEntity,
+                            AudioPlayer::new(audio_h.clone()),
+                            PlaybackSettings::ONCE.with_volume(bevy::audio::Volume::Linear(
+                                config.performance.intro_audio_volume,
+                            )),
+                        ));
+                    }
+                }
+
+                if disconnected && boot_state.pending_frame.is_none() {
+                    boot_state.video_finished = true;
+                }
+            }
+
+            let can_skip = config.performance.intro_skip_enabled
+                && boot_state.first_frame_shown
+                && boot_state.elapsed_secs >= config.performance.intro_skip_min_elapsed_secs;
+
+            if let Ok(mut hint) = hint_q.single_mut() {
+                set_text_if_changed(
+                    &mut hint,
+                    if can_skip {
+                        "PRESS SPACE OR CLICK TO SKIP"
+                    } else {
+                        ""
+                    },
+                );
+            }
+
+            let skip_pressed = can_skip
+                && (keys.just_pressed(KeyCode::Space)
+                    || keys.just_pressed(KeyCode::Escape)
+                    || keys.just_pressed(KeyCode::Enter)
+                    || mouse.just_pressed(MouseButton::Left));
+
+            if boot_state.video_finished || skip_pressed {
+                boot_state.phase = BootIntroPhase::FadingToBlack;
+                boot_state.fade_out_elapsed = 0.0;
+                if let Ok(mut hint) = hint_q.single_mut() {
+                    set_text_if_changed(&mut hint, "");
+                }
+            }
         }
-    }
-    boot_state.total_assets = total;
-    boot_state.loaded_assets = loaded;
 
-    let timed_out = boot_state.elapsed_secs >= config.performance.boot_preload_max_wait_secs;
-    let assets_done = (total == 0 || loaded >= total) || timed_out;
-
-    if assets_done && !boot_state.shaders_prewarm_spawned {
-        boot_state.shaders_prewarm_spawned = true;
-        if let Ok(cam_gtf) = cam_q.single() {
-            let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 3.0;
-            let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.001));
-            registry.spawn_all_prewarm_dummies(&mut commands, tf, BootLoadingEntity);
+        BootIntroPhase::FadingToBlack => {
+            let dur = config.performance.intro_fade_out_secs;
+            boot_state.fade_out_elapsed += dt;
+            let alpha = if dur > 1e-4 {
+                (boot_state.fade_out_elapsed / dur).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            if let Ok(mut bg) = fade_q.single_mut() {
+                bg.0 = Color::srgba(0.0, 0.0, 0.0, alpha);
+            }
+            if alpha >= 1.0 {
+                // توقف کامل دیکودر ویدیو و آزادسازی منابع آن قبل از شروع فاز لودینگ
+                if let Some(ref flag) = boot_state.stop_flag {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                boot_state.frame_rx = None;
+                boot_state.recycle_tx = None;
+                boot_state.pending_frame = None;
+                boot_state.intro_audio_handle = None;
+                for ent in &audio_q {
+                    safe_despawn(&mut commands, ent);
+                }
+                if let Ok(mut vn) = video_node_q.single_mut() {
+                    vn.display = Display::None;
+                }
+                if let Ok(mut bg) = fade_q.single_mut() {
+                    bg.0 = Color::srgba(0.0, 0.0, 0.0, 0.0);
+                }
+                if let Ok(mut lw) = loading_widget_q.single_mut() {
+                    lw.display = Display::Flex;
+                }
+                boot_state.loading_elapsed_secs = 0.0;
+                boot_state.phase = BootIntroPhase::LoadingAssets;
+            }
         }
-    } else if boot_state.shaders_prewarm_spawned {
-        if boot_state.prewarm_frames_remaining > 0 {
-            boot_state.prewarm_frames_remaining -= 1;
-        } else {
-            next_screen.set(target.0);
-            return;
+
+        BootIntroPhase::LoadingAssets => {
+            boot_state.loading_elapsed_secs += dt;
+
+            // ۱. شروع یک‌باره لود تمام شیدرها، مدل‌های GLB و تصاویر با حداکثر سرعت (چون دیگر ویدیو پخش نمی‌شود)
+            if !boot_state.assets_kickstarted {
+                boot_state.assets_kickstarted = true;
+                let assets_root = client_assets_dir();
+
+                let mut shader_paths = std::collections::BTreeSet::<String>::new();
+                collect_files_with_ext_recursive(
+                    &assets_root.join("shaders"),
+                    &assets_root,
+                    "wesl",
+                    &mut shader_paths,
+                );
+                for sp in &shader_paths {
+                    let h: Handle<bevy::shader::Shader> = asset_server.load(sp.clone());
+                    preloaded.pinned_handles.push(h.untyped());
+                }
+
+                let mut glb_paths = std::collections::BTreeSet::<String>::new();
+                collect_files_with_ext_recursive(
+                    &assets_root.join("models"),
+                    &assets_root,
+                    "glb",
+                    &mut glb_paths,
+                );
+                let mut try_add_glb = |path: &str| {
+                    let trimmed = path.trim();
+                    if !trimmed.is_empty() && assets_root.join(trimmed).is_file() {
+                        glb_paths.insert(trimmed.replace('\\', "/"));
+                    }
+                };
+                try_add_glb(&config.animations.model_path);
+                try_add_glb(&config.main_menu.soldier_model_path);
+                try_add_glb(&config.creeps.dawn_model_path);
+                try_add_glb(&config.creeps.dusk_model_path);
+                for hero in &config.heroes {
+                    try_add_glb(&hero.model_path);
+                    try_add_glb(&hero.weapon_models.primary.model_path);
+                    try_add_glb(&hero.weapon_models.pistol.model_path);
+                    try_add_glb(&hero.courier.model_path);
+                }
+                for ct in config.neutral_camps.creep_types.values() {
+                    try_add_glb(&ct.model_path);
+                }
+                for mp in &glb_paths {
+                    let gltf_h: Handle<Gltf> = asset_server.load(mp.clone());
+                    let scene_h: Handle<WorldAsset> = asset_server.load(format!("{}#Scene0", mp));
+                    preloaded.pinned_handles.push(gltf_h.untyped());
+                    preloaded.pinned_handles.push(scene_h.untyped());
+                }
+
+                let mut img_paths = std::collections::BTreeSet::<String>::new();
+                if !config.main_menu.background_image_path.trim().is_empty()
+                    && assets_root
+                        .join(&config.main_menu.background_image_path)
+                        .is_file()
+                {
+                    img_paths.insert(config.main_menu.background_image_path.clone());
+                }
+                for hero in &config.heroes {
+                    if !hero.portrait_path.trim().is_empty()
+                        && assets_root.join(&hero.portrait_path).is_file()
+                    {
+                        img_paths.insert(hero.portrait_path.clone());
+                    }
+                }
+                for item in &items_config.items {
+                    let ip = item.icon_path.trim();
+                    if !ip.is_empty() && assets_root.join(ip).is_file() {
+                        img_paths.insert(ip.to_string());
+                    }
+                }
+                for ip in &img_paths {
+                    let img_h: Handle<Image> = asset_server.load(ip.clone());
+                    preloaded.pinned_handles.push(img_h.untyped());
+                }
+            }
+
+            // ۲. محاسبه درصد پیشرفت واقعی لود فایل‌ها
+            let total_assets = preloaded.pinned_handles.len();
+            let mut loaded_assets = 0usize;
+            if !boot_state.assets_done {
+                for h in &preloaded.pinned_handles {
+                    if matches!(
+                        asset_server.get_recursive_dependency_load_state(h.id()),
+                        Some(bevy::asset::RecursiveDependencyLoadState::Loaded)
+                            | Some(bevy::asset::RecursiveDependencyLoadState::Failed(_))
+                    ) {
+                        loaded_assets += 1;
+                    }
+                }
+                let timed_out =
+                    boot_state.loading_elapsed_secs >= config.performance.boot_preload_max_wait_secs;
+                if total_assets == 0 || loaded_assets >= total_assets || timed_out {
+                    boot_state.assets_done = true;
+                    loaded_assets = total_assets;
+                }
+            } else {
+                loaded_assets = total_assets;
+            }
+
+            // ۳. کامپایل شیدرهای GPU پس از اتمام لود فایل‌ها
+            for (ent, mut d) in &mut prewarm_dummy_q {
+                if d.frames_left == 0 {
+                    safe_despawn(&mut commands, ent);
+                } else {
+                    d.frames_left -= 1;
+                }
+            }
+
+            if boot_state.assets_done && !boot_state.prewarm_done {
+                if !boot_state.prewarm_queue_initialized {
+                    boot_state.prewarm_queue_initialized = true;
+                    boot_state.pending_prewarm_sources = registry.entries.keys().cloned().collect();
+                    boot_state.pending_graviton_idx = 0;
+                    boot_state.total_prewarm_items = boot_state.pending_prewarm_sources.len()
+                        + registry.graviton_charged_mats.len();
+                }
+                let budget = config.performance.boot_prewarm_shaders_per_frame.max(1);
+                let hold_frames = config.performance.boot_shader_prewarm_frames;
+                if prewarm_dummy_q.is_empty() {
+                    if let Ok(cam_gtf) = cam_q.single() {
+                        let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 3.0;
+                        let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.001));
+                        let mut spawned_this_frame = 0usize;
+
+                        while spawned_this_frame < budget {
+                            if let Some(src) = boot_state.pending_prewarm_sources.pop() {
+                                let ent = registry.spawn_bullet_entity(
+                                    &mut commands,
+                                    &src,
+                                    tf,
+                                    BootPrewarmDummy {
+                                        frames_left: hold_frames,
+                                    },
+                                );
+                                commands.entity(ent).insert(BootLoadingEntity);
+                                spawned_this_frame += 1;
+                            } else if boot_state.pending_graviton_idx
+                                < registry.graviton_charged_mats.len()
+                            {
+                                if let Some(first_asset) = registry.entries.values().next() {
+                                    let mat_h = registry.graviton_charged_mats
+                                        [boot_state.pending_graviton_idx]
+                                        .clone();
+                                    commands.spawn((
+                                        BootLoadingEntity,
+                                        Mesh3d(first_asset.mesh.clone()),
+                                        MeshMaterial3d(mat_h),
+                                        tf,
+                                        Visibility::Visible,
+                                        NotShadowCaster,
+                                        BootPrewarmDummy {
+                                            frames_left: hold_frames,
+                                        },
+                                    ));
+                                }
+                                boot_state.pending_graviton_idx += 1;
+                                spawned_this_frame += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if boot_state.pending_prewarm_sources.is_empty()
+                    && boot_state.pending_graviton_idx >= registry.graviton_charged_mats.len()
+                    && prewarm_dummy_q.is_empty()
+                {
+                    boot_state.prewarm_done = true;
+                }
+            }
+
+            // ۴. بروزرسانی نوشته و نوار لودینگ مفهومی گوشه پایین-راست
+            let asset_frac = if total_assets > 0 {
+                (loaded_assets as f32 / total_assets as f32).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let prewarm_frac = if !boot_state.assets_done {
+                0.0
+            } else if boot_state.prewarm_done || boot_state.total_prewarm_items == 0 {
+                1.0
+            } else {
+                let remaining = boot_state.pending_prewarm_sources.len()
+                    + registry
+                        .graviton_charged_mats
+                        .len()
+                        .saturating_sub(boot_state.pending_graviton_idx);
+                let done = boot_state.total_prewarm_items.saturating_sub(remaining);
+                (done as f32 / boot_state.total_prewarm_items as f32).clamp(0.0, 1.0)
+            };
+            let progress_pct = ((asset_frac * 0.85 + prewarm_frac * 0.15) * 100.0).clamp(0.0, 100.0);
+
+            if let Ok(mut bar) = loading_bar_q.single_mut() {
+                bar.width = Val::Percent(progress_pct);
+            }
+            if let Ok(mut dot) = dot_q.single_mut() {
+                let pulse = 0.35 + 0.65 * ((boot_state.loading_elapsed_secs * 5.0).sin() * 0.5 + 0.5);
+                dot.0 = Color::srgba(0.35, 0.85, 0.95, pulse);
+            }
+            if let Ok(mut hint) = hint_q.single_mut() {
+                let label = if !boot_state.assets_done {
+                    format!("LOADING... {}%", progress_pct.round() as u32)
+                } else {
+                    format!("PREPARING SHADERS... {}%", progress_pct.round() as u32)
+                };
+                set_text_if_changed(&mut hint, &label);
+            }
+
+            // ۵. پس از اتمام کامل لود فایل‌ها و شیدرها، ورود مستقیم به صفحه منو
+            if boot_state.assets_done && boot_state.prewarm_done {
+                next_screen.set(target.0);
+            }
         }
-    }
-
-    let asset_ratio = if total > 0 {
-        (loaded as f32 / total as f32).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let prewarm_total = config.performance.boot_shader_prewarm_frames.max(1) as f32;
-    let prewarm_ratio = if boot_state.shaders_prewarm_spawned {
-        1.0 - (boot_state.prewarm_frames_remaining as f32 / prewarm_total).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let overall_pct = ((asset_ratio * 85.0) + (prewarm_ratio * 15.0)).clamp(2.0, 100.0);
-
-    if let Ok(mut fill_node) = fill_q.single_mut() {
-        fill_node.width = Val::Percent(overall_pct);
-    }
-    if let Ok(mut pct_txt) = pct_q.single_mut() {
-        set_text_if_changed(&mut pct_txt, &format!("{:.0}%", overall_pct));
-    }
-    if let Ok(mut st_txt) = status_q.single_mut() {
-        let msg = if boot_state.shaders_prewarm_spawned {
-            "COMPILING WEAPON & VFX GPU SHADER PIPELINES..."
-        } else {
-            "PRELOADING 3D MODELS, TEXTURES & SHADERS..."
-        };
-        set_text_if_changed(&mut st_txt, msg);
-    }
-    if let Ok(mut sub_txt) = sub_q.single_mut() {
-        let msg = if boot_state.shaders_prewarm_spawned {
-            format!(
-                "Warming up {} weapon bullet shader pipelines on GPU...",
-                registry.entries.len()
-            )
-        } else {
-            format!("Loaded {} / {} game assets into RAM", loaded, total)
-        };
-        set_text_if_changed(&mut sub_txt, &msg);
     }
 }
 
 fn on_exit_boot_loading_system(
     mut commands: Commands,
+    mut boot_state: ResMut<BootLoadingState>,
     boot_q: Query<Entity, With<BootLoadingEntity>>,
 ) {
+    if let Some(ref flag) = boot_state.stop_flag {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    boot_state.frame_rx = None;
+    boot_state.recycle_tx = None;
+    boot_state.intro_audio_handle = None;
+    boot_state.pending_frame = None;
     for ent in &boot_q {
         safe_despawn(&mut commands, ent);
     }
 }
-
 
 fn set_window_icon_system(
     config: Res<GameConfig>,

@@ -456,6 +456,7 @@ pub enum ItemActiveAbility {
     NullPulse,
     SonarReveal,
     KineticDash,
+    SimorghFeather,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -716,6 +717,32 @@ pub struct StatLimitsConfig {
     pub triage_cleanse_bar_color_rgb: (f32, f32, f32),
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SimorghFeatherConfig {
+    pub item_id: String,
+    pub boss_creep_type_id: String,
+    pub duration_secs: f32,
+    pub reincarnation_delay_secs: f32,
+    pub reincarnation_hp_restore_ratio: f32,
+    pub reincarnation_stamina_restore_ratio: f32,
+    pub reincarnation_vision_radius: f32,
+    pub expire_regen_duration_secs: f32,
+    pub expire_hp_regen_pct_per_sec: f32,
+    pub expire_stamina_regen_pct_per_sec: f32,
+    pub pickup_radius: f32,
+    pub roshan_respawn_min_secs: f32,
+    pub roshan_respawn_max_secs: f32,
+    pub drop_hover_height: f32,
+    pub drop_bob_amplitude: f32,
+    pub drop_bob_speed: f32,
+    pub drop_spin_speed: f32,
+    pub drop_click_radius: f32,
+    pub drop_core_color_rgb: (f32, f32, f32),
+    pub drop_emissive_rgb: (f32, f32, f32),
+    pub buff_bar_color_rgb: (f32, f32, f32),
+    pub expire_regen_bar_color_rgb: (f32, f32, f32),
+}
+
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
 pub struct ItemsConfig {
     pub max_inventory_slots: usize,
@@ -732,6 +759,7 @@ pub struct ItemsConfig {
     pub null_pulse: NullPulseConfig,
     pub sonar_reveal: SonarRevealConfig,
     pub kinetic_dash: KineticDashConfig,
+    pub simorgh_feather: SimorghFeatherConfig,
     pub items: Vec<ItemDef>,
 }
 
@@ -764,6 +792,22 @@ impl ItemsConfig {
 
     pub fn validate(&self) {
         assert!(self.max_inventory_slots > 0, "max_inventory_slots باید بزرگ‌تر از صفر باشد");
+        {
+            let sf = &self.simorgh_feather;
+            assert!(!sf.item_id.trim().is_empty(), "simorgh_feather.item_id نباید خالی باشد");
+            assert!(!sf.boss_creep_type_id.trim().is_empty(), "simorgh_feather.boss_creep_type_id نباید خالی باشد");
+            assert!(sf.duration_secs > 0.0 && sf.duration_secs.is_finite(), "simorgh_feather.duration_secs باید مثبت باشد");
+            assert!(sf.reincarnation_delay_secs > 0.0 && sf.reincarnation_delay_secs.is_finite(), "simorgh_feather.reincarnation_delay_secs باید مثبت باشد");
+            assert!((0.0..=1.0).contains(&sf.reincarnation_hp_restore_ratio), "simorgh_feather.reincarnation_hp_restore_ratio باید بین 0 و 1 باشد");
+            assert!((0.0..=1.0).contains(&sf.reincarnation_stamina_restore_ratio), "simorgh_feather.reincarnation_stamina_restore_ratio باید بین 0 و 1 باشد");
+            assert!(sf.reincarnation_vision_radius > 0.0 && sf.reincarnation_vision_radius.is_finite(), "simorgh_feather.reincarnation_vision_radius باید مثبت باشد");
+            assert!(sf.expire_regen_duration_secs > 0.0 && sf.expire_regen_duration_secs.is_finite(), "simorgh_feather.expire_regen_duration_secs باید مثبت باشد");
+            assert!(sf.expire_hp_regen_pct_per_sec >= 0.0 && sf.expire_stamina_regen_pct_per_sec >= 0.0, "simorgh_feather.expire_regen باید غیرمنفی باشد");
+            assert!(sf.pickup_radius > 0.0 && sf.pickup_radius.is_finite(), "simorgh_feather.pickup_radius باید مثبت باشد");
+            assert!(sf.roshan_respawn_min_secs > 0.0 && sf.roshan_respawn_max_secs >= sf.roshan_respawn_min_secs, "simorgh_feather.roshan_respawn_min/max نامعتبر است");
+            assert!(sf.drop_click_radius > 0.0 && sf.drop_click_radius.is_finite(), "simorgh_feather.drop_click_radius باید مثبت باشد");
+            assert!(self.items.iter().any(|it| it.id == sf.item_id), "آیتم '{}' در لیست items یافت نشد", sf.item_id);
+        }
         assert!(self.max_stash_slots > 0, "max_stash_slots باید بزرگ‌تر از صفر باشد");
         assert!(self.max_cart_buy_items > 0, "max_cart_buy_items باید بزرگ‌تر از صفر باشد");
         assert!(
@@ -899,7 +943,11 @@ impl ItemsConfig {
             );
             assert!(!item.name.trim().is_empty(), "نام آیتم '{}' خالی است", item.id);
             assert!(!item.short_code.trim().is_empty(), "short_code آیتم '{}' خالی است", item.id);
-            assert!(item.cost > 0, "قیمت آیتم '{}' باید بزرگ‌تر از صفر باشد", item.id);
+            if item.active_ability == ItemActiveAbility::SimorghFeather {
+                assert!(item.cost == 0, "قیمت آیتم '{}' (دراپ روشان) باید 0 باشد", item.id);
+            } else {
+                assert!(item.cost > 0, "قیمت آیتم '{}' باید بزرگ‌تر از صفر باشد", item.id);
+            }
             cost_map.insert(item.id.as_str(), item.cost);
         }
 
@@ -2317,6 +2365,88 @@ pub fn try_buy_recipe(
 }
 
 /// خرید آیتم با مدیریت کامل ۳ اینونتوری (Hero / Courier / Stash) به صورت Server-Authoritative
+/// بررسی اینکه آیا آیتم منحصراً از باس روشان (مثل پر سیمرغ) دراپ می‌شود و غیرقابل خرید/فروش/استش/کوریر است
+#[inline]
+pub fn is_roshan_only_item(items_cfg: &ItemsConfig, item_id: &str) -> bool {
+    item_id == items_cfg.simorgh_feather.item_id
+        || items_cfg
+            .get_item(item_id)
+            .is_some_and(|d| d.active_ability == ItemActiveAbility::SimorghFeather)
+}
+
+/// برداشتن آیتم پر سیمرغ از روی زمین با کلیک راست (کاملاً Server-Authoritative)
+pub fn try_pickup_simorgh_feather(
+    world: &mut AuthoritativeWorldState,
+    slot_index: usize,
+    drop_id: u64,
+    config: &GameConfig,
+    items_cfg: &ItemsConfig,
+) -> bool {
+    if !is_match_action_allowed(world) {
+        return false;
+    }
+    let Some(drop) = world.simorgh_feather_drop.as_ref() else {
+        return false;
+    };
+    if drop.id != drop_id {
+        return false;
+    }
+    let drop_pos = drop.pos;
+    let sf = &items_cfg.simorgh_feather;
+
+    let Some(p) = world.players.get_mut(slot_index) else {
+        return false;
+    };
+    if p.is_dead {
+        return false;
+    }
+    let dist_xz = Vec2::new(p.soldier_pos.x - drop_pos.x, p.soldier_pos.z - drop_pos.z).length();
+    let dist_y = (p.soldier_pos.y - drop_pos.y).abs();
+    if dist_xz > sf.pickup_radius || dist_y > 3.5 {
+        set_shop_notice(p, "MOVE CLOSER TO PICK UP SIMORGH FEATHER", true);
+        return false;
+    }
+    if p.inventory.iter().any(|it| it.item_id == sf.item_id) {
+        set_shop_notice(p, "ALREADY CARRYING SIMORGH FEATHER", true);
+        return false;
+    }
+    let Some(free_slot) = (0..items_cfg.max_inventory_slots)
+        .find(|&s| !p.inventory.iter().any(|it| it.slot == s))
+    else {
+        set_shop_notice(p, "INVENTORY FULL - FREE A SLOT FOR SIMORGH FEATHER", true);
+        return false;
+    };
+
+    p.inventory.push(InventoryItemState {
+        item_id: sf.item_id.clone(),
+        active_mode: 0,
+        slot: free_slot,
+        count: 1,
+    });
+    p.simorgh_feather_remaining_secs = sf.duration_secs;
+    p.simorgh_feather_total_secs = sf.duration_secs;
+    recompute_player_slot_stats(p, config, items_cfg);
+    let hero_pos = p.soldier_pos;
+    let hero_name = p.hero_display_name.clone();
+    let hero_team = p.hero_team;
+    set_shop_notice(p, "SIMORGH FEATHER ACQUIRED (5:00)", false);
+
+    world.simorgh_feather_drop = None;
+    world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+        pos: drop_pos + Vec3::Y * 0.4,
+        radius: 3.5,
+        color_rgb: sf.buff_bar_color_rgb,
+        ability: ItemActiveAbility::SimorghFeather,
+    });
+    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+        pos: hero_pos + Vec3::Y * 2.3,
+        text: "SIMORGH FEATHER!".to_string(),
+        color_rgb: sf.buff_bar_color_rgb,
+    });
+    let _ = (hero_name, hero_team);
+    true
+}
+
 pub fn try_buy_item(
     world: &mut AuthoritativeWorldState,
     slot_index: usize,
@@ -2325,6 +2455,12 @@ pub fn try_buy_item(
     items_cfg: &ItemsConfig,
 ) -> bool {
     if !is_match_action_allowed(world) {
+        return false;
+    }
+    if is_roshan_only_item(items_cfg, item_id) {
+        if let Some(p) = world.players.get_mut(slot_index) {
+            set_shop_notice(p, "CANNOT BUY ROSHAN DROP", true);
+        }
         return false;
     }
     if let Some(target_id) = parse_recipe_target(item_id) {
@@ -2564,6 +2700,10 @@ pub fn try_move_hero_item_to_stash(
     let Some(pos) = p.inventory.iter().position(|it| it.slot == hero_slot) else {
         return false;
     };
+    if is_roshan_only_item(items_cfg, &p.inventory[pos].item_id) {
+        set_shop_notice(p, "CANNOT STASH SIMORGH FEATHER", true);
+        return false;
+    }
     let item = p.inventory[pos].clone();
     if try_insert_into_inventory(
         &mut p.stash,
@@ -2892,6 +3032,10 @@ pub fn try_sell_item(
     let Some(pos) = p.inventory.iter().position(|it| it.slot == inv_index) else {
         return false;
     };
+    if is_roshan_only_item(items_cfg, &p.inventory[pos].item_id) {
+        set_shop_notice(p, "CANNOT SELL SIMORGH FEATHER", true);
+        return false;
+    }
     let refund = items_cfg.sell_price(&p.inventory[pos].item_id);
     if p.inventory[pos].count > 1 {
         p.inventory[pos].count -= 1;
@@ -3178,7 +3322,15 @@ pub fn try_transfer_hero_item_to_courier(
     let has_item = if hero_slot == usize::MAX {
         p.tp_slot.as_ref().is_some_and(|it| it.count > 0)
     } else {
-        p.inventory.iter().any(|it| it.slot == hero_slot)
+        if let Some(it) = p.inventory.iter().find(|it| it.slot == hero_slot) {
+            if is_roshan_only_item(items_cfg, &it.item_id) {
+                set_shop_notice(p, "CANNOT SEND SIMORGH FEATHER TO COURIER", true);
+                return false;
+            }
+            true
+        } else {
+            false
+        }
     };
     if !has_item {
         return false;
@@ -3264,6 +3416,10 @@ pub fn execute_hero_slot_to_courier_transfer(
         it.clone()
     };
 
+    if is_roshan_only_item(items_cfg, &source_item.item_id) {
+        set_shop_notice(p, "CANNOT SEND SIMORGH FEATHER TO COURIER", true);
+        return false;
+    }
     let def_opt = items_cfg.get_item(&source_item.item_id);
     let is_stack = def_opt.is_some_and(|d| d.stackable);
 
@@ -4248,6 +4404,36 @@ pub fn step_shadow_blade_system(
         if p.bullet_immunity_remaining > 0.0 {
             p.bullet_immunity_remaining = (p.bullet_immunity_remaining - dt).max(0.0);
         }
+        // تایمر ۵ دقیقه‌ای پر سیمرغ: با اتمام زمان، از اینونتوری حذف و احیای ۵ ثانیه‌ای (مشابه Dota 2 Aegis) فعال می‌شود
+        if p.simorgh_feather_remaining_secs > 0.0 {
+            p.simorgh_feather_remaining_secs = (p.simorgh_feather_remaining_secs - dt).max(0.0);
+            if p.simorgh_feather_remaining_secs <= 0.0 {
+                let sf = &items_cfg.simorgh_feather;
+                p.simorgh_feather_total_secs = 0.0;
+                p.inventory.retain(|it| it.item_id != sf.item_id);
+                if !p.is_dead {
+                    p.simorgh_expire_regen_remaining = sf.expire_regen_duration_secs;
+                    p.simorgh_expire_regen_total_secs = sf.expire_regen_duration_secs;
+                }
+                set_shop_notice(p, "SIMORGH FEATHER EXPIRED - REJUVENATION ACTIVE", false);
+            }
+        }
+        if p.simorgh_expire_regen_remaining > 0.0 {
+            if p.is_dead {
+                p.simorgh_expire_regen_remaining = 0.0;
+                p.simorgh_expire_regen_total_secs = 0.0;
+            } else {
+                let sf = &items_cfg.simorgh_feather;
+                let hp_add = p.hero_max_hp * sf.expire_hp_regen_pct_per_sec * dt;
+                let st_add = p.hero_max_stamina * sf.expire_stamina_regen_pct_per_sec * dt;
+                p.hero_hp = (p.hero_hp + hp_add).min(p.hero_max_hp);
+                p.hero_stamina = (p.hero_stamina + st_add).min(p.hero_max_stamina);
+                p.simorgh_expire_regen_remaining = (p.simorgh_expire_regen_remaining - dt).max(0.0);
+                if p.simorgh_expire_regen_remaining <= 0.0 {
+                    p.simorgh_expire_regen_total_secs = 0.0;
+                }
+            }
+        }
         if p.cryo_debuff_remaining > 0.0 {
             p.cryo_debuff_remaining = (p.cryo_debuff_remaining - dt).max(0.0);
             if p.cryo_debuff_remaining <= 0.0 {
@@ -4581,5 +4767,6 @@ pub fn try_activate_item_ability(
             });
             true
         }
+        ItemActiveAbility::SimorghFeather => false,
     }
 }

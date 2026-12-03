@@ -5113,6 +5113,7 @@ pub enum ClientLobbyMessage {
     CancelTeleport,
     ActivateShadowBlade { inv_index: usize },
     ActivateItem { inv_index: usize },
+    PickupSimorghFeather { drop_id: u64 },
     DemoCommand(crate::demo_shared::DemoCommand),
     SpectatorSetFogMode { mode: SpectatorFogMode },
     SpectatorSetSpeed { speed: f32 },
@@ -5629,7 +5630,17 @@ pub struct HeroSnapshot {
     pub magnetic_lock_stacks: u32,
     pub magnetic_owned_max_stacks: u32,
     pub tremor_stacks: u32,
+    pub is_reincarnating: bool,
+    pub simorgh_feather_remaining_secs: f32,
     pub active_buffs: Vec<ActiveBuffSnapshot>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SimorghFeatherDropSnapshot {
+    pub id: u64,
+    pub pos: Vec3,
+    pub spawned_at_secs: f32,
+    pub is_visible: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5757,6 +5768,8 @@ pub struct RemotePlayerSnapshot {
     pub magnetic_lock_stacks: u32,
     pub magnetic_owned_max_stacks: u32,
     pub tremor_stacks: u32,
+    pub is_reincarnating: bool,
+    pub reincarnation_remaining_secs: f32,
     pub is_visible: bool,
 }
 
@@ -5808,6 +5821,7 @@ pub struct ServerWorldSnapshot {
     pub recent_chat: Vec<ChatMessageEntry>,
     pub recent_pings: Vec<PingEntry>,
     pub pause: PauseSnapshot,
+    pub simorgh_feather_drop: Option<SimorghFeatherDropSnapshot>,
     pub fx_events: Vec<GameplayFxEvent>,
     pub spectator_state: Option<SpectatorPlaybackSnapshot>,
 }
@@ -10296,6 +10310,12 @@ pub struct PlayerSlotState {
     pub reflect_armor_total_secs: f32,
     pub bullet_immunity_remaining: f32,
     pub bullet_immunity_total_secs: f32,
+    pub simorgh_feather_remaining_secs: f32,
+    pub simorgh_feather_total_secs: f32,
+    pub simorgh_expire_regen_remaining: f32,
+    pub simorgh_expire_regen_total_secs: f32,
+    pub is_reincarnating: bool,
+    pub reincarnation_pos: Vec3,
     pub cryo_debuff_remaining: f32,
     pub cryo_debuff_total_secs: f32,
     pub cryo_slow_ratio: f32,
@@ -10515,6 +10535,12 @@ pub struct AuthoritativeWorldState {
     pub reflect_armor_total_secs: f32,
     pub bullet_immunity_remaining: f32,
     pub bullet_immunity_total_secs: f32,
+    pub simorgh_feather_remaining_secs: f32,
+    pub simorgh_feather_total_secs: f32,
+    pub simorgh_expire_regen_remaining: f32,
+    pub simorgh_expire_regen_total_secs: f32,
+    pub is_reincarnating: bool,
+    pub reincarnation_pos: Vec3,
     pub cryo_debuff_remaining: f32,
     pub cryo_debuff_total_secs: f32,
     pub cryo_slow_ratio: f32,
@@ -10532,6 +10558,9 @@ pub struct AuthoritativeWorldState {
     pub targets: Vec<SharedTarget>,
     pub targets_visible: Vec<bool>,
     pub creeps: Vec<LaneCreepState>,
+    pub simorgh_feather_drop: Option<SimorghFeatherDropSnapshot>,
+    pub next_simorgh_drop_id: u64,
+    pub roshan_next_respawn_time_secs: Option<f32>,
     pub turrets: Vec<TurretState>,
     pub fountain_fire_cooldowns: Vec<f32>,
     pub allow_shadow_blade_during_teleport: bool,
@@ -11161,6 +11190,12 @@ impl AuthoritativeWorldState {
             reflect_armor_total_secs: 0.0,
             bullet_immunity_remaining: 0.0,
             bullet_immunity_total_secs: 0.0,
+            simorgh_feather_remaining_secs: 0.0,
+            simorgh_feather_total_secs: 0.0,
+            simorgh_expire_regen_remaining: 0.0,
+            simorgh_expire_regen_total_secs: 0.0,
+            is_reincarnating: false,
+            reincarnation_pos: Vec3::ZERO,
             cryo_debuff_remaining: 0.0,
             cryo_debuff_total_secs: 0.0,
             cryo_slow_ratio: 0.0,
@@ -11194,6 +11229,9 @@ impl AuthoritativeWorldState {
             targets_visible: vec![true; targets.len()],
             targets,
             creeps: Vec::new(),
+            simorgh_feather_drop: None,
+            next_simorgh_drop_id: 1,
+            roshan_next_respawn_time_secs: None,
             fountain_fire_cooldowns: vec![0.0; config.map.fountains.len()],
             allow_shadow_blade_during_teleport: config.gameplay_rules.allow_shadow_blade_during_teleport,
             demo_reveal_full_map: false,
@@ -11781,6 +11819,12 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.reflect_armor_total_secs, &mut p.reflect_armor_total_secs);
         std::mem::swap(&mut self.bullet_immunity_remaining, &mut p.bullet_immunity_remaining);
         std::mem::swap(&mut self.bullet_immunity_total_secs, &mut p.bullet_immunity_total_secs);
+        std::mem::swap(&mut self.simorgh_feather_remaining_secs, &mut p.simorgh_feather_remaining_secs);
+        std::mem::swap(&mut self.simorgh_feather_total_secs, &mut p.simorgh_feather_total_secs);
+        std::mem::swap(&mut self.simorgh_expire_regen_remaining, &mut p.simorgh_expire_regen_remaining);
+        std::mem::swap(&mut self.simorgh_expire_regen_total_secs, &mut p.simorgh_expire_regen_total_secs);
+        std::mem::swap(&mut self.is_reincarnating, &mut p.is_reincarnating);
+        std::mem::swap(&mut self.reincarnation_pos, &mut p.reincarnation_pos);
         std::mem::swap(&mut self.cryo_debuff_remaining, &mut p.cryo_debuff_remaining);
         std::mem::swap(&mut self.cryo_debuff_total_secs, &mut p.cryo_debuff_total_secs);
         std::mem::swap(&mut self.cryo_slow_ratio, &mut p.cryo_slow_ratio);
@@ -12377,6 +12421,12 @@ impl AuthoritativeWorldState {
                 reflect_armor_total_secs: 0.0,
                 bullet_immunity_remaining: 0.0,
                 bullet_immunity_total_secs: 0.0,
+                simorgh_feather_remaining_secs: 0.0,
+                simorgh_feather_total_secs: 0.0,
+                simorgh_expire_regen_remaining: 0.0,
+                simorgh_expire_regen_total_secs: 0.0,
+                is_reincarnating: false,
+                reincarnation_pos: Vec3::ZERO,
                 cryo_debuff_remaining: 0.0,
                 cryo_debuff_total_secs: 0.0,
                 cryo_slow_ratio: 0.0,
@@ -12660,6 +12710,12 @@ impl AuthoritativeWorldState {
                 reflect_armor_total_secs: 0.0,
                 bullet_immunity_remaining: 0.0,
                 bullet_immunity_total_secs: 0.0,
+                simorgh_feather_remaining_secs: 0.0,
+                simorgh_feather_total_secs: 0.0,
+                simorgh_expire_regen_remaining: 0.0,
+                simorgh_expire_regen_total_secs: 0.0,
+                is_reincarnating: false,
+                reincarnation_pos: Vec3::ZERO,
                 cryo_debuff_remaining: 0.0,
                 cryo_debuff_total_secs: 0.0,
                 cryo_slow_ratio: 0.0,
@@ -12876,6 +12932,8 @@ impl AuthoritativeWorldState {
                     magnetic_lock_stacks: if p.magnetic_lock_remaining > 0.0 { p.magnetic_lock_stacks } else { 0 },
                     magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(p.slot_index)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
                     tremor_stacks: if p.tremor_remaining > 0.0 { p.tremor_stacks } else { 0 },
+                    is_reincarnating: p.is_dead && p.is_reincarnating,
+                    reincarnation_remaining_secs: if p.is_dead && p.is_reincarnating { p.respawn_remaining.max(0.0) } else { 0.0 },
                     is_visible: true,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
@@ -13258,6 +13316,11 @@ impl AuthoritativeWorldState {
             });
         }
         snap.active_teleports = active_teleports;
+        snap.simorgh_feather_drop = self.simorgh_feather_drop.as_ref().map(|d| {
+            let mut copy = d.clone();
+            copy.is_visible = reveal_all || self.fog_of_war.is_world_pos_visible(config, d.pos);
+            copy
+        });
         if let Some(me) = self.players.get(slot_index) {
             snap.hero.courier_hp = me.courier_hp;
             snap.hero.courier_max_hp = me.courier_max_hp;
@@ -13414,6 +13477,8 @@ impl AuthoritativeWorldState {
                 magnetic_lock_stacks: if p.magnetic_lock_remaining > 0.0 { p.magnetic_lock_stacks } else { 0 },
                 magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(p.slot_index)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
                 tremor_stacks: if p.tremor_remaining > 0.0 { p.tremor_stacks } else { 0 },
+                is_reincarnating: p.is_dead && p.is_reincarnating,
+                reincarnation_remaining_secs: if p.is_dead && p.is_reincarnating { p.respawn_remaining.max(0.0) } else { 0.0 },
                 is_visible: true,
             });
         }
@@ -13997,6 +14062,8 @@ impl AuthoritativeWorldState {
                 magnetic_lock_stacks: if self.magnetic_lock_remaining > 0.0 { self.magnetic_lock_stacks } else { 0 },
                 magnetic_owned_max_stacks: self.players.iter().filter(|t| !t.is_dead && t.magnetic_lock_remaining > 0.0 && t.magnetic_lock_owner_slot == Some(self.active_slot)).map(|t| t.magnetic_lock_stacks).max().unwrap_or(0),
                 tremor_stacks: if self.tremor_remaining > 0.0 { self.tremor_stacks } else { 0 },
+                is_reincarnating: self.is_dead && self.is_reincarnating,
+                simorgh_feather_remaining_secs: self.simorgh_feather_remaining_secs.max(0.0),
                 active_buffs: {
                     let mut buffs = Vec::new();
                     let bh = &config.buff_hud;
@@ -14550,6 +14617,56 @@ impl AuthoritativeWorldState {
                             color_rgb: config.fx.target_tracker_vfx.debuff_bar_color_rgb,
                         });
                     }
+                    if self.simorgh_feather_remaining_secs > 0.0 {
+                        let sf = &items_cfg.simorgh_feather;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "simorgh_feather".to_string(),
+                            item_id: sf.item_id.clone(),
+                            label: "SIMORGH FEATHER".to_string(),
+                            short_tag: "SMG".to_string(),
+                            details: vec![
+                                format!("+Reincarnates on death after {:.0}s at death location", sf.reincarnation_delay_secs),
+                                "+Restores 100% HP & Stamina without granting kill bounty".to_string(),
+                            ],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.simorgh_feather_remaining_secs.max(0.0),
+                            total_secs: self.simorgh_feather_total_secs.max(0.01),
+                            color_rgb: sf.buff_bar_color_rgb,
+                        });
+                    }
+                    if self.is_dead && self.is_reincarnating {
+                        let sf = &items_cfg.simorgh_feather;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "simorgh_reincarnating".to_string(),
+                            item_id: sf.item_id.clone(),
+                            label: "REINCARNATING".to_string(),
+                            short_tag: "REV".to_string(),
+                            details: vec!["+Reviving at death location with full HP & Stamina".to_string()],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.respawn_remaining.max(0.0),
+                            total_secs: sf.reincarnation_delay_secs.max(0.01),
+                            color_rgb: sf.buff_bar_color_rgb,
+                        });
+                    }
+                    if self.simorgh_expire_regen_remaining > 0.0 {
+                        let sf = &items_cfg.simorgh_feather;
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "simorgh_expire_regen".to_string(),
+                            item_id: sf.item_id.clone(),
+                            label: "SIMORGH REJUVENATION".to_string(),
+                            short_tag: "REG".to_string(),
+                            details: vec![
+                                format!("+{:.0}% Max HP & Stamina/sec (dispels on hero/Roshan damage)", sf.expire_hp_regen_pct_per_sec * 100.0),
+                            ],
+                            is_debuff: false,
+                            is_timed: true,
+                            remaining_secs: self.simorgh_expire_regen_remaining.max(0.0),
+                            total_secs: self.simorgh_expire_regen_total_secs.max(0.01),
+                            color_rgb: sf.expire_regen_bar_color_rgb,
+                        });
+                    }
                     buffs
                 },
             },
@@ -14638,6 +14755,7 @@ impl AuthoritativeWorldState {
                     }
                 })
                 .collect(),
+            simorgh_feather_drop: self.simorgh_feather_drop.clone(),
             fx_events: Vec::new(),
             spectator_state: None,
         }
@@ -15170,6 +15288,101 @@ fn award_hero_kill_rewards(
         victim_team,
         rewards,
     });
+}
+
+/// بررسی مرگ باس روشان و اسپاون کردن آیتم پر سیمرغ روی زمین + زمان‌بندی ریسپاون ۸ تا ۱۱ دقیقه‌ای روشان
+fn on_creep_killed_check_roshan(
+    world: &mut AuthoritativeWorldState,
+    creep_idx: usize,
+    items_cfg: &ItemsConfig,
+) {
+    let sf = &items_cfg.simorgh_feather;
+    let is_roshan = world
+        .creeps
+        .get(creep_idx)
+        .and_then(|c| c.creep_type_id.as_deref())
+        .is_some_and(|tid| tid == sf.boss_creep_type_id);
+    if !is_roshan {
+        return;
+    }
+    let drop_pos = world.creeps[creep_idx].pos;
+    let drop_id = world.next_simorgh_drop_id;
+    world.next_simorgh_drop_id = world.next_simorgh_drop_id.saturating_add(1);
+    world.simorgh_feather_drop = Some(SimorghFeatherDropSnapshot {
+        id: drop_id,
+        pos: drop_pos,
+        spawned_at_secs: world.match_elapsed_secs,
+        is_visible: true,
+    });
+    let span = (sf.roshan_respawn_max_secs - sf.roshan_respawn_min_secs).max(0.0);
+    let delay = sf.roshan_respawn_min_secs + world.next_rand() * span;
+    world.roshan_next_respawn_time_secs = Some(world.match_elapsed_secs + delay);
+    world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+        pos: drop_pos + Vec3::Y * 0.5,
+        radius: 4.5,
+        color_rgb: sf.buff_bar_color_rgb,
+        ability: crate::shop_shared::ItemActiveAbility::SimorghFeather,
+    });
+    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+        pos: drop_pos + Vec3::Y * 2.4,
+        text: "SIMORGH FEATHER DROPPED!".to_string(),
+        color_rgb: sf.buff_bar_color_rgb,
+    });
+}
+
+/// مدیریت یکپارچه مرگ هیرو: در صورت داشتن پر سیمرغ، بدون ثبت مرگ/طلا/XP دشمن، بازگشت به زندگی در همان نقطه آغاز می‌شود
+fn handle_hero_lethal_damage(
+    world: &mut AuthoritativeWorldState,
+    victim_idx: usize,
+    attacker_slot: Option<usize>,
+    config: &GameConfig,
+    items_cfg: &ItemsConfig,
+) {
+    let sf = &items_cfg.simorgh_feather;
+    let has_simorgh = world.players[victim_idx].simorgh_feather_remaining_secs > 0.0
+        && world.players[victim_idx]
+            .inventory
+            .iter()
+            .any(|it| it.item_id == sf.item_id);
+
+    if has_simorgh {
+        world.players[victim_idx]
+            .inventory
+            .retain(|it| it.item_id != sf.item_id);
+        world.players[victim_idx].simorgh_feather_remaining_secs = 0.0;
+        world.players[victim_idx].simorgh_feather_total_secs = 0.0;
+        world.players[victim_idx].simorgh_expire_regen_remaining = 0.0;
+        world.players[victim_idx].simorgh_expire_regen_total_secs = 0.0;
+        let death_pos = world.players[victim_idx].soldier_pos;
+        let prev_deaths = world.players[victim_idx].deaths;
+
+        world.swap_slot_in(victim_idx);
+        trigger_random_death(world, config);
+        // قانون Dota 2 Aegis: بازگشت به زندگی مرگ واقعی محسوب نمی‌شود، شمارنده مرگ افزایش نمی‌یابد و جایزه کیل به دشمن نمی‌رسد
+        world.deaths = prev_deaths;
+        world.is_reincarnating = true;
+        world.reincarnation_pos = death_pos;
+        world.respawn_remaining = sf.reincarnation_delay_secs;
+        world.swap_slot_in(victim_idx);
+
+        world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+            pos: death_pos + Vec3::Y * 0.4,
+            radius: 3.6,
+            color_rgb: sf.buff_bar_color_rgb,
+            ability: crate::shop_shared::ItemActiveAbility::SimorghFeather,
+        });
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos: death_pos + Vec3::Y * 2.2,
+            text: format!("REINCARNATING ({:.0}s)", sf.reincarnation_delay_secs),
+            color_rgb: sf.buff_bar_color_rgb,
+        });
+        return;
+    }
+
+    world.swap_slot_in(victim_idx);
+    trigger_random_death(world, config);
+    world.swap_slot_in(victim_idx);
+    award_hero_kill_rewards(world, victim_idx, attacker_slot, config, items_cfg);
 }
 
 fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig) {
@@ -15900,6 +16113,7 @@ fn shared_authoritative_drive_system(
         &mut commands,
         dt,
         &config,
+        &items_cfg,
         &physics_world,
         &mut world,
         &target_query,
@@ -16149,10 +16363,34 @@ fn shared_drive_single_player(
             world.grenade_charges = world.hero_grenade.max_charges;
             world.grenade_recharge_remaining = 0.0;
             world.base_stance = Stance::Run;
-            let spawn_pos = world.active_spawn_pos;
-            world.soldier_pos = spawn_pos;
-            soldier_tf.translation =
-                spawn_pos + Vec3::Y * config.physics.soldier_capsule_center_y;
+            if world.is_reincarnating {
+                let sf = &items_cfg.simorgh_feather;
+                world.is_reincarnating = false;
+                world.hero_hp = (world.hero_max_hp * sf.reincarnation_hp_restore_ratio)
+                    .clamp(1.0, world.hero_max_hp);
+                world.hero_stamina = (world.hero_max_stamina * sf.reincarnation_stamina_restore_ratio)
+                    .clamp(0.0, world.hero_max_stamina);
+                let revive_pos = world.reincarnation_pos;
+                world.soldier_pos = revive_pos;
+                soldier_tf.translation =
+                    revive_pos + Vec3::Y * (config.physics.soldier_capsule_center_y * world.hero_scale);
+                world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+                    pos: revive_pos + Vec3::Y * 0.4,
+                    radius: 4.0,
+                    color_rgb: sf.buff_bar_color_rgb,
+                    ability: crate::shop_shared::ItemActiveAbility::SimorghFeather,
+                });
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: revive_pos + Vec3::Y * 2.3,
+                    text: "REINCARNATED!".to_string(),
+                    color_rgb: sf.buff_bar_color_rgb,
+                });
+            } else {
+                let spawn_pos = world.active_spawn_pos;
+                world.soldier_pos = spawn_pos;
+                soldier_tf.translation =
+                    spawn_pos + Vec3::Y * config.physics.soldier_capsule_center_y;
+            }
         }
     } else {
         // ۲. بازسازی سلامتی در ثانیه (HP Regen پایه + بونوس چشمه تیم خودی با اعمال کاهش درمان Cryo)
@@ -18891,10 +19129,7 @@ pub fn apply_combat_damage_to_hero(
                         }
                     }
                     if world.players[ai].hero_hp <= 0.0 && !world.players[ai].is_dead {
-                        world.swap_slot_in(ai);
-                        trigger_random_death(world, config);
-                        world.swap_slot_in(ai);
-                        award_hero_kill_rewards(world, ai, Some(victim_slot), config, items_cfg);
+                        handle_hero_lethal_damage(world, ai, Some(victim_slot), config, items_cfg);
                     }
                 }
             }
@@ -18935,6 +19170,7 @@ pub fn apply_combat_damage_to_hero(
                         world.creeps[c_idx].is_dead = true;
                         world.creeps[c_idx].anim_state = CreepAnimState::Die;
                         world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                        on_creep_killed_check_roshan(world, c_idx, items_cfg);
                         let gold_bounty = lane_creep_gold_bounty(
                             config,
                             world.match_elapsed_secs,
@@ -19033,12 +19269,24 @@ pub fn apply_combat_damage_to_hero(
     }
 
     // 8. بررسی مرگ قربانی
+    // قانون Dota 2: آسیب از هیروی دشمن یا روشان، احیای پس از انقضای پر سیمرغ را لغو می‌کند
+    if eff_dmg > 0.0 && world.players[victim_idx].simorgh_expire_regen_remaining > 0.0 {
+        let from_roshan = attacker_creep_id.is_some_and(|cid| {
+            world.creeps.iter().any(|c| {
+                c.id == cid
+                    && c.creep_type_id.as_deref()
+                        == Some(items_cfg.simorgh_feather.boss_creep_type_id.as_str())
+            })
+        });
+        if attacker_slot.is_some() || from_roshan {
+            world.players[victim_idx].simorgh_expire_regen_remaining = 0.0;
+            world.players[victim_idx].simorgh_expire_regen_total_secs = 0.0;
+        }
+    }
+
     let victim_killed = world.players[victim_idx].hero_hp <= 0.0 && !world.players[victim_idx].is_dead;
     if victim_killed {
-        world.swap_slot_in(victim_idx);
-        trigger_random_death(world, config);
-        world.swap_slot_in(victim_idx);
-        award_hero_kill_rewards(world, victim_idx, attacker_slot, config, items_cfg);
+        handle_hero_lethal_damage(world, victim_idx, attacker_slot, config, items_cfg);
     }
 
     (eff_dmg, victim_killed, is_crit)
@@ -19641,6 +19889,7 @@ fn apply_aoe_explosion(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                on_creep_killed_check_roshan(world, c_idx, items_cfg);
                 let gold_bounty = lane_creep_gold_bounty(config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
                 let xp_bounty = c_stats.xp_bounty;
                 if let Some(o_slot) = owner_slot {
@@ -21733,6 +21982,7 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
                 let creep_pos = world.creeps[c_idx].pos;
                 let creep_team = world.creeps[c_idx].team;
                 let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
@@ -22841,6 +23091,7 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
                 let cpos = world.creeps[c_idx].pos;
                 let creep_team = world.creeps[c_idx].team;
                 let gb = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
@@ -23106,6 +23357,7 @@ fn shared_authoritative_react_system(
                     world.creeps[c_idx].is_dead = true;
                     world.creeps[c_idx].anim_state = CreepAnimState::Die;
                     world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                    on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
                     let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
                     let xp_bounty = c_stats.xp_bounty;
                     if let Some(o_slot) = pool.owner_slot {
@@ -23407,6 +23659,7 @@ fn shared_authoritative_react_system(
                         world.creeps[c_idx].is_dead = true;
                         world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
                         world.creeps[c_idx].anim_state = CreepAnimState::Die;
+                        on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
                         if let Some(o_slot) = zone.owner_slot {
                             if c_team != zone.owner_team {
                                 let w_inner = &mut *world;
@@ -23776,6 +24029,22 @@ fn shared_authoritative_react_system(
                     vz_pos,
                     config.map.fow_stand_eye_height,
                     vz_rad,
+                    128,
+                );
+            }
+            let reinc_vis_r = items_cfg.simorgh_feather.reincarnation_vision_radius;
+            let reinc_positions: Vec<Vec3> = world
+                .players
+                .iter()
+                .filter(|p| p.hero_team == my_team && p.is_dead && p.is_reincarnating)
+                .map(|p| p.reincarnation_pos)
+                .collect();
+            for r_pos in reinc_positions {
+                world.fog_of_war.reveal_from_source_with_eye(
+                    &config,
+                    r_pos,
+                    config.map.fow_stand_eye_height,
+                    reinc_vis_r,
                     128,
                 );
             }
@@ -24883,10 +25152,12 @@ fn move_creep_xz_with_river_barrier(
     (sx, sz, ok)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_lane_creeps_system(
     commands: &mut Commands,
     dt: f32,
     config: &GameConfig,
+    items_cfg: &ItemsConfig,
     physics_world: &CustomPhysicsWorld,
     world: &mut AuthoritativeWorldState,
     target_query: &Query<&PhysicsTarget>,
@@ -24983,7 +25254,36 @@ fn step_lane_creeps_system(
                 .iter()
                 .any(|c| !c.is_dead && Vec2::new(c.pos.x - camp_center.x, c.pos.z - camp_center.z).length() <= box_r);
 
-            if hero_blocking || creep_blocking {
+            let is_roshan_camp = camp
+                .creep_type_ids
+                .iter()
+                .any(|tid| tid == &items_cfg.simorgh_feather.boss_creep_type_id);
+            if is_roshan_camp {
+                if let Some(next_rosh_t) = world.roshan_next_respawn_time_secs {
+                    if world.match_elapsed_secs < next_rosh_t {
+                        continue;
+                    }
+                }
+                if creep_blocking {
+                    continue;
+                }
+                // قانون Dota 2: با ریسپاون شدن روشان، هر پر سیمرغی که روی زمین یا در اینونتوری بازیکنی مانده پس گرفته می‌شود
+                world.roshan_next_respawn_time_secs = None;
+                world.simorgh_feather_drop = None;
+                let sf = &items_cfg.simorgh_feather;
+                for p in &mut world.players {
+                    let had_feather = p.inventory.iter().any(|it| it.item_id == sf.item_id);
+                    if had_feather || p.simorgh_feather_remaining_secs > 0.0 {
+                        p.inventory.retain(|it| it.item_id != sf.item_id);
+                        p.simorgh_feather_remaining_secs = 0.0;
+                        p.simorgh_feather_total_secs = 0.0;
+                        if !p.is_dead {
+                            p.simorgh_expire_regen_remaining = sf.expire_regen_duration_secs;
+                            p.simorgh_expire_regen_total_secs = sf.expire_regen_duration_secs;
+                        }
+                    }
+                }
+            } else if hero_blocking || creep_blocking {
                 continue;
             }
 

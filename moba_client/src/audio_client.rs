@@ -1057,7 +1057,7 @@ fn process_audio_events_system(
                         items_cfg.shadow_blade.activate_sound.as_str(),
                         items_cfg.shadow_blade.activate_volume,
                     )),
-                    ItemActiveAbility::Teleport | ItemActiveAbility::None => None,
+                    ItemActiveAbility::Teleport | ItemActiveAbility::None | ItemActiveAbility::SimorghFeather => None,
                 };
                 if let Some((path, vol)) = sound_opt {
                     play_spatial_sound(

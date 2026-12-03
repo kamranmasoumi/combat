@@ -2989,6 +2989,9 @@ fn rebuild_shop_modal_system(
         let mut basics: Vec<&ItemDef> = Vec::new();
         let mut upgrades: Vec<&ItemDef> = Vec::new();
         for item in &items_cfg.items {
+            if moba_shared::shop_shared::is_roshan_only_item(&items_cfg, &item.id) {
+                continue;
+            }
             if !ui_state.active_category.matches(item.category) {
                 continue;
             }
@@ -5478,12 +5481,18 @@ fn hud_inventory_drag_and_drop_system(
         }
         if let Some(slot_idx) = hovered_slot {
             let is_cour = courier_ctrl.selected;
-            let has_item = if is_cour {
-                ctx.courier_inventory.iter().any(|it| it.slot == slot_idx)
+            let sellable_item = if is_cour {
+                ctx.courier_inventory
+                    .iter()
+                    .find(|it| it.slot == slot_idx)
+                    .is_some_and(|it| !moba_shared::shop_shared::is_roshan_only_item(&items_cfg, &it.item_id))
             } else {
-                ctx.inventory.iter().any(|it| it.slot == slot_idx)
+                ctx.inventory
+                    .iter()
+                    .find(|it| it.slot == slot_idx)
+                    .is_some_and(|it| !moba_shared::shop_shared::is_roshan_only_item(&items_cfg, &it.item_id))
             };
-            if has_item {
+            if sellable_item {
                 ui_state.pending_sell_slot = Some(slot_idx);
                 ui_state.pending_sell_is_courier = is_cour;
                 ui_state.pending_sell_is_stash = false;

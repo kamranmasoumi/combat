@@ -262,6 +262,8 @@ fn main() {
             magnetic_lock_stacks: 0,
             magnetic_owned_max_stacks: 0,
             tremor_stacks: 0,
+            is_reincarnating: false,
+            simorgh_feather_remaining_secs: 0.0,
             active_buffs: Vec::new(),
         }
     };
@@ -350,6 +352,7 @@ fn main() {
         .insert_resource(InspectedUnit::default())
         .insert_resource(HeroClickMoveTarget::default())
         .insert_resource(RightClickDragBoxState::default())
+        .init_resource::<PendingSimorghPickup>()
         .insert_resource(LatestTopBarState::default())
         .insert_resource(LatestHeroKillFeed::default())
         .insert_resource(WeatherLightningFlashState::default())
@@ -504,6 +507,7 @@ fn main() {
             Update,
             (
                 (sync_lane_creeps_system, update_overhead_creep_bars_system).chain(),
+                sync_simorgh_feather_visuals_system,
                 (sync_turrets_system, update_overhead_turret_bars_system).chain(),
                 (sync_barracks_system, update_overhead_barracks_bars_system).chain(),
                 (sync_ancients_system, update_overhead_ancients_bars_system).chain(),
@@ -1135,7 +1139,9 @@ struct ClientRenderState {
     grenade_zones: Vec<GrenadeZoneSnapshot>,
     electric_beams: Vec<moba_shared::ElectricBeamSnapshot>,
     is_dead: bool,
+    is_reincarnating: bool,
     death_anim_name: String,
+    simorgh_feather_drop: Option<moba_shared::SimorghFeatherDropSnapshot>,
     in_water: bool,
     #[allow(dead_code)]
     local_wade_ripple_timer: f32,
@@ -1186,7 +1192,9 @@ impl ClientRenderState {
             grenade_zones: Vec::new(),
             electric_beams: Vec::new(),
             is_dead: false,
+            is_reincarnating: false,
             death_anim_name: String::new(),
+            simorgh_feather_drop: None,
             in_water: false,
             local_wade_ripple_timer: 0.0,
             fx_rng_seed: 123456789,
@@ -4773,6 +4781,8 @@ fn client_receive_snapshot_and_sync_system(
         hud_sync.barracks.0 = snap.barracks.clone();
         hud_sync.ancients.0 = snap.ancients.clone();
         hud_sync.active_teleports.0 = snap.active_teleports.clone();
+        render_state.is_reincarnating = snap.hero.is_reincarnating;
+        render_state.simorgh_feather_drop = snap.simorgh_feather_drop.clone();
         hud_sync.match_result.0 = snap.winning_team;
         for msg in snap.recent_chat {
             if hud_sync.chat_state.seen_ids.insert(msg.id) {
@@ -18126,6 +18136,9 @@ fn find_best_unit_in_selection_box(
     best.map(|(_, _, u)| u)
 }
 
+#[derive(Resource, Default)]
+struct PendingSimorghPickup(Option<u64>);
+
 #[derive(SystemParam)]
 struct RightClickBoxInputParams<'w, 's> {
     drag_box: ResMut<'w, RightClickDragBoxState>,
@@ -18134,6 +18147,8 @@ struct RightClickBoxInputParams<'w, 's> {
     cam_q: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<MobaCamera>>,
     map_obj_q: Query<'w, 's, &'static MapObjectId>,
     demo_session: ResMut<'w, demo_client::ActiveDemoSession>,
+    items_cfg: Res<'w, ItemsConfig>,
+    pending_simorgh: ResMut<'w, PendingSimorghPickup>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -18320,6 +18335,29 @@ fn courier_manual_move_input_system(
         return;
     };
     let ray_dir = *ray.direction;
+
+    // کلیک راست روی آیتم پر سیمرغ روی زمین (در صورت فاصله کم بلافاصله برمی‌دارد؛ در غیر این صورت به سمت آن می‌رود و برمی‌دارد)
+    if let Some(ref drop) = guards.render_state.simorgh_feather_drop {
+        if drop.is_visible && !guards.render_state.is_dead {
+            let sf = &rbox.items_cfg.simorgh_feather;
+            let drop_center = drop.pos + Vec3::Y * sf.drop_hover_height;
+            if ray_point_distance(ray.origin, ray_dir, drop_center).0 <= sf.drop_click_radius {
+                let d_xz = Vec2::new(
+                    guards.render_state.soldier_pos.x - drop.pos.x,
+                    guards.render_state.soldier_pos.z - drop.pos.z,
+                )
+                .length();
+                if d_xz <= sf.pickup_radius {
+                    outgoing.0.push(ClientLobbyMessage::PickupSimorghFeather { drop_id: drop.id });
+                    rbox.pending_simorgh.0 = None;
+                } else {
+                    hero_move_target.0 = Some(drop.pos);
+                    rbox.pending_simorgh.0 = Some(drop.id);
+                }
+                return;
+            }
+        }
+    }
 
     for c in &q.latest_couriers.0 {
         if !c.is_visible || c.is_dead {
@@ -19847,6 +19885,178 @@ struct TeleportVisualParams<'w, 's> {
     children_q: Query<'w, 's, &'static Children>,
     mesh_mat_q: Query<'w, 's, Entity, (With<MeshMaterial3d<StandardMaterial>>, Without<TeleportIllusionStyled>)>,
     anim_player_q: Query<'w, 's, (Option<&'static AnimationGraphHandle>, &'static mut AnimationPlayer, &'static mut AnimationTransitions)>,
+}
+
+#[derive(Component)]
+struct SimorghFeatherDropVisual {
+    drop_id: u64,
+    base_pos: Vec3,
+}
+
+#[derive(Component)]
+struct SimorghReincarnationBeaconVisual {
+    slot_index: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_simorgh_feather_visuals_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    match_flow: Res<ClientMatchFlow>,
+    items_cfg: Res<ItemsConfig>,
+    mut render_state: ResMut<ClientRenderState>,
+    mut pending_simorgh: ResMut<PendingSimorghPickup>,
+    remotes: Res<LatestRemotePlayers>,
+    mut outgoing: ResMut<ShopOutgoingQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut drop_q: Query<(Entity, &SimorghFeatherDropVisual, &mut Transform, &mut Visibility)>,
+    mut beacon_q: Query<(Entity, &SimorghReincarnationBeaconVisual, &mut Transform), Without<SimorghFeatherDropVisual>>,
+) {
+    if !match_flow.is_in_game() {
+        render_state.simorgh_feather_drop = None;
+        pending_simorgh.0 = None;
+        for (ent, _, _, _) in &drop_q {
+            safe_despawn(&mut commands, ent);
+        }
+        for (ent, _, _) in &beacon_q {
+            safe_despawn(&mut commands, ent);
+        }
+        return;
+    }
+
+    let t = time.elapsed_secs();
+    let sf = &items_cfg.simorgh_feather;
+
+    // ۱. برداشتن خودکار هنگام رسیدن هیرو به شعاع پر سیمرغ پس از کلیک راست از راه دور
+    if let Some(pending_id) = pending_simorgh.0 {
+        if let Some(ref drop) = render_state.simorgh_feather_drop {
+            if drop.id != pending_id || render_state.is_dead {
+                pending_simorgh.0 = None;
+            } else {
+                let d_xz = Vec2::new(
+                    render_state.soldier_pos.x - drop.pos.x,
+                    render_state.soldier_pos.z - drop.pos.z,
+                )
+                .length();
+                if d_xz <= sf.pickup_radius {
+                    outgoing.0.push(ClientLobbyMessage::PickupSimorghFeather { drop_id: drop.id });
+                    pending_simorgh.0 = None;
+                }
+            }
+        } else {
+            pending_simorgh.0 = None;
+        }
+    }
+
+    // ۲. رندر سه‌بعدی پر سیمرغ طلایی شناور و چرخان در غار روشان
+    if let Some(ref drop) = render_state.simorgh_feather_drop {
+        let mut found = false;
+        let bob = (t * sf.drop_bob_speed).sin() * sf.drop_bob_amplitude;
+        for (ent, vis_c, mut tf, mut vis) in &mut drop_q {
+            if vis_c.drop_id == drop.id {
+                found = true;
+                tf.translation = vis_c.base_pos + Vec3::Y * (sf.drop_hover_height + bob);
+                tf.rotation = Quat::from_rotation_y(t * sf.drop_spin_speed) * Quat::from_rotation_z(0.28);
+                *vis = if drop.is_visible { Visibility::Visible } else { Visibility::Hidden };
+            } else {
+                safe_despawn(&mut commands, ent);
+            }
+        }
+        if !found {
+            let core_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
+                emissive: LinearRgba::new(sf.drop_emissive_rgb.0, sf.drop_emissive_rgb.1, sf.drop_emissive_rgb.2, 1.0),
+                metallic: 0.75,
+                perceptual_roughness: 0.18,
+                ..default()
+            });
+            let ring_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2, 0.75),
+                emissive: LinearRgba::new(sf.drop_emissive_rgb.0 * 0.65, sf.drop_emissive_rgb.1 * 0.65, sf.drop_emissive_rgb.2 * 0.65, 1.0),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let plume_mesh = meshes.add(Capsule3d::new(0.18, 0.95));
+            let ring_mesh = meshes.add(Torus::new(0.75, 0.06));
+            commands
+                .spawn((
+                    SimorghFeatherDropVisual {
+                        drop_id: drop.id,
+                        base_pos: drop.pos,
+                    },
+                    Mesh3d(plume_mesh),
+                    MeshMaterial3d(core_mat),
+                    Transform::from_translation(drop.pos + Vec3::Y * sf.drop_hover_height),
+                    if drop.is_visible { Visibility::Visible } else { Visibility::Hidden },
+                ))
+                .with_children(|parent| {
+                    parent.spawn((
+                        Mesh3d(ring_mesh),
+                        MeshMaterial3d(ring_mat),
+                        Transform::from_translation(Vec3::new(0.0, -sf.drop_hover_height + 0.12, 0.0)),
+                    ));
+                    parent.spawn((
+                        PointLight {
+                            color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
+                            intensity: 28_000.0,
+                            range: 9.0,
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                        Transform::from_translation(Vec3::Y * 0.25),
+                    ));
+                });
+        }
+    } else {
+        for (ent, _, _, _) in &drop_q {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+
+    // ۳. هاله طلایی بازگشت به زندگی (Reincarnation) روی محل مرگ هیروهای دارای پر سیمرغ
+    let mut active_reinc: Vec<(usize, Vec3)> = Vec::new();
+    if render_state.is_dead && render_state.is_reincarnating {
+        if let Some(my_slot) = match_flow.your_slot {
+            active_reinc.push((my_slot, render_state.soldier_pos));
+        }
+    }
+    for rp in &remotes.0 {
+        if rp.is_visible && rp.is_dead && rp.is_reincarnating {
+            active_reinc.push((rp.slot_index, rp.pos));
+        }
+    }
+    let mut seen_slots = std::collections::HashSet::new();
+    for (ent, bc, mut tf) in &mut beacon_q {
+        if let Some(&(_, pos)) = active_reinc.iter().find(|&&(s, _)| s == bc.slot_index) {
+            seen_slots.insert(bc.slot_index);
+            let pulse = 1.0 + (t * 5.0).sin() * 0.12;
+            tf.translation = pos + Vec3::Y * 0.15;
+            tf.rotation = Quat::from_rotation_y(t * 2.4);
+            tf.scale = Vec3::new(pulse, 1.0, pulse);
+        } else {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+    for (slot_idx, pos) in active_reinc {
+        if !seen_slots.contains(&slot_idx) {
+            let beacon_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2, 0.85),
+                emissive: LinearRgba::new(sf.drop_emissive_rgb.0, sf.drop_emissive_rgb.1, sf.drop_emissive_rgb.2, 1.0),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let ring_mesh = meshes.add(Torus::new(1.35, 0.10));
+            commands.spawn((
+                SimorghReincarnationBeaconVisual { slot_index: slot_idx },
+                Mesh3d(ring_mesh),
+                MeshMaterial3d(beacon_mat),
+                Transform::from_translation(pos + Vec3::Y * 0.15),
+            ));
+        }
+    }
 }
 
 fn sync_active_teleports_visual_system(

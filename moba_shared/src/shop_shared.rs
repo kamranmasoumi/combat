@@ -738,8 +738,22 @@ pub struct SimorghFeatherConfig {
     pub drop_bob_speed: f32,
     pub drop_spin_speed: f32,
     pub drop_click_radius: f32,
+    pub drop_visual_scale: f32,
     pub drop_core_color_rgb: (f32, f32, f32),
     pub drop_emissive_rgb: (f32, f32, f32),
+    pub drop_tip_color_rgb: (f32, f32, f32),
+    pub drop_tip_emissive_rgb: (f32, f32, f32),
+    pub drop_eye_color_rgb: (f32, f32, f32),
+    pub drop_eye_emissive_rgb: (f32, f32, f32),
+    pub drop_quill_color_rgb: (f32, f32, f32),
+    pub drop_beam_alpha: f32,
+    pub drop_beam_height: f32,
+    pub drop_beam_radius: f32,
+    pub drop_light_intensity: f32,
+    pub drop_light_range: f32,
+    pub drop_ember_count: usize,
+    pub drop_ember_orbit_radius: f32,
+    pub drop_ember_orbit_speed: f32,
     pub buff_bar_color_rgb: (f32, f32, f32),
     pub expire_regen_bar_color_rgb: (f32, f32, f32),
 }
@@ -808,6 +822,14 @@ impl ItemsConfig {
             assert!(sf.pickup_max_height_diff > 0.0 && sf.pickup_max_height_diff.is_finite(), "simorgh_feather.pickup_max_height_diff باید مثبت باشد");
             assert!(sf.roshan_respawn_min_secs > 0.0 && sf.roshan_respawn_max_secs >= sf.roshan_respawn_min_secs, "simorgh_feather.roshan_respawn_min/max نامعتبر است");
             assert!(sf.drop_click_radius > 0.0 && sf.drop_click_radius.is_finite(), "simorgh_feather.drop_click_radius باید مثبت باشد");
+            assert!(sf.drop_visual_scale > 0.0 && sf.drop_visual_scale.is_finite(), "simorgh_feather.drop_visual_scale باید مثبت باشد");
+            assert!((0.0..=1.0).contains(&sf.drop_beam_alpha), "simorgh_feather.drop_beam_alpha باید بین 0 و 1 باشد");
+            assert!(sf.drop_beam_height > 0.0 && sf.drop_beam_height.is_finite(), "simorgh_feather.drop_beam_height باید مثبت باشد");
+            assert!(sf.drop_beam_radius > 0.0 && sf.drop_beam_radius.is_finite(), "simorgh_feather.drop_beam_radius باید مثبت باشد");
+            assert!(sf.drop_light_intensity > 0.0 && sf.drop_light_intensity.is_finite(), "simorgh_feather.drop_light_intensity باید مثبت باشد");
+            assert!(sf.drop_light_range > 0.0 && sf.drop_light_range.is_finite(), "simorgh_feather.drop_light_range باید مثبت باشد");
+            assert!(sf.drop_ember_orbit_radius > 0.0 && sf.drop_ember_orbit_radius.is_finite(), "simorgh_feather.drop_ember_orbit_radius باید مثبت باشد");
+            assert!(sf.drop_ember_orbit_speed > 0.0 && sf.drop_ember_orbit_speed.is_finite(), "simorgh_feather.drop_ember_orbit_speed باید مثبت باشد");
             assert!(self.items.iter().any(|it| it.id == sf.item_id), "آیتم '{}' در لیست items یافت نشد", sf.item_id);
         }
         assert!(self.max_stash_slots > 0, "max_stash_slots باید بزرگ‌تر از صفر باشد");

@@ -2197,10 +2197,21 @@ impl GameConfig {
     pub fn validate_roshan_pit(&self) {
         let p = &self.map.roshan_pit;
         assert!(p.outer_radius > p.inner_radius && p.inner_radius > 0.5, "شعاع‌های غار روشان نامعتبر است");
-        assert!(p.wall_height > 1.0 && p.floor_thickness > 0.05 && p.roof_thickness > 0.05, "ابعاد ارتفاعی غار روشان نامعتبر است");
+        assert!(p.wall_height > 1.0 && p.floor_thickness > 0.05, "ابعاد ارتفاعی غار روشان نامعتبر است");
         assert!(p.entrance_half_angle_deg > 5.0 && p.entrance_half_angle_deg < 85.0, "زاویه ورودی غار روشان نامعتبر است");
         assert!(!p.climb_enter_anim.trim().is_empty(), "climb_enter_anim غار روشان نمی‌تواند خالی باشد");
         assert!(p.climb_enter_distance > 0.5, "climb_enter_distance غار روشان باید بزرگ‌تر از 0.5 باشد");
+        let fl = &p.fire_lights;
+        assert!(fl.brazier_radius_ratio > 0.0 && fl.brazier_radius_ratio < 1.0, "fire_lights.brazier_radius_ratio باید بین 0 و 1 باشد");
+        assert!(fl.brazier_height > 0.0 && fl.brazier_height.is_finite(), "fire_lights.brazier_height باید مثبت باشد");
+        assert!(fl.brazier_scale > 0.0 && fl.brazier_scale.is_finite(), "fire_lights.brazier_scale باید مثبت باشد");
+        assert!(fl.light_intensity > 0.0 && fl.light_intensity.is_finite(), "fire_lights.light_intensity باید مثبت باشد");
+        assert!(fl.light_range > 0.0 && fl.light_range.is_finite(), "fire_lights.light_range باید مثبت باشد");
+        assert!(fl.center_fill_intensity >= 0.0 && fl.center_fill_intensity.is_finite(), "fire_lights.center_fill_intensity نامعتبر است");
+        assert!(fl.center_fill_height > 0.0 && fl.center_fill_height.is_finite(), "fire_lights.center_fill_height باید مثبت باشد");
+        assert!(fl.center_fill_range > 0.0 && fl.center_fill_range.is_finite(), "fire_lights.center_fill_range باید مثبت باشد");
+        assert!((0.0..=0.8).contains(&fl.flicker_amplitude_ratio), "fire_lights.flicker_amplitude_ratio باید بین 0 و 0.8 باشد");
+        assert!(fl.flicker_speed > 0.0 && fl.flicker_speed.is_finite(), "fire_lights.flicker_speed باید مثبت باشد");
     }
 
     pub fn validate_fountains(&self) {
@@ -4264,6 +4275,26 @@ pub struct CanyonConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RoshanPitFireLightsConfig {
+    pub enabled: bool,
+    pub brazier_angles_deg: Vec<f32>,
+    pub brazier_radius_ratio: f32,
+    pub brazier_height: f32,
+    pub brazier_scale: f32,
+    pub light_color_rgb: (f32, f32, f32),
+    pub light_intensity: f32,
+    pub light_range: f32,
+    pub center_fill_intensity: f32,
+    pub center_fill_height: f32,
+    pub center_fill_range: f32,
+    pub flicker_amplitude_ratio: f32,
+    pub flicker_speed: f32,
+    pub flame_core_color_rgb: (f32, f32, f32),
+    pub flame_emissive_rgb: (f32, f32, f32),
+    pub brazier_bowl_color_rgb: (f32, f32, f32),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RoshanPitConfig {
     pub enabled: bool,
     pub id: String,
@@ -4273,7 +4304,6 @@ pub struct RoshanPitConfig {
     pub inner_radius: f32,
     pub wall_height: f32,
     pub floor_thickness: f32,
-    pub roof_thickness: f32,
     pub entrance_angle_deg: f32,
     pub entrance_half_angle_deg: f32,
     pub climb_enter_anim: String,
@@ -4281,6 +4311,7 @@ pub struct RoshanPitConfig {
     pub color_rgb: (f32, f32, f32),
     pub roughness: f32,
     pub occlusion_fade_enabled: bool,
+    pub fire_lights: RoshanPitFireLightsConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6478,6 +6509,14 @@ where
         (Some((_, sy)), None) => sy,
         (None, Some((_, wy))) => wy,
         (None, None) => {
+            if is_point_in_roshan_pit_circle(
+                &config.map.roshan_pit,
+                x,
+                z,
+                config.map.roshan_pit.outer_radius,
+            ) {
+                return config.map.roshan_pit.model_transform.location.1 + 0.15;
+            }
             if config.map.canyon.enabled {
                 let ch = canyon_sample_height(&config.map.canyon, x, z);
                 if ch < -0.15 {
@@ -8458,18 +8497,7 @@ pub fn roshan_pit_physics_bundles(
         Transform::from_xyz(base_pos.x, floor_center_y, base_pos.z),
     ));
 
-    // ۲. سقف سرپوشیده غار
-    let roof_center_y = base_pos.y + pit.wall_height + pit.roof_thickness * 0.5;
-    bundles.push((
-        MapObjectId(format!("{}_roof", pit.id)),
-        CustomRigidBody::Fixed,
-        CustomCollider::cylinder(pit.roof_thickness * 0.5, pit.outer_radius),
-        obs_mat,
-        world_collision_groups(),
-        Transform::from_xyz(base_pos.x, roof_center_y, base_pos.z),
-    ));
-
-    // ۳. دیواره‌های استوانه‌ای نیم‌دایره (با دهانه ورودی رو به آبشار)
+    // ۲. دیواره‌های استوانه‌ای نیم‌دایره بدون سقف (با دهانه ورودی رو به آبشار)
     let segments = 16_usize;
     let ent_rad = pit.entrance_angle_deg.to_radians();
     let half_gap_rad = pit.entrance_half_angle_deg.to_radians();
@@ -9194,17 +9222,22 @@ pub fn can_observer_see_target_3d(
     }
 
     let eye_origin = observer_feet_pos + Vec3::Y * observer_eye_height;
-    let target_point = target_feet_pos + Vec3::Y * target_visible_height;
-    let to_target = target_point - eye_origin;
-    let dist = to_target.length();
-    if dist <= f32::EPSILON {
+    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
+    let check_point = |h: f32| -> bool {
+        let target_point = target_feet_pos + Vec3::Y * h;
+        let to_target = target_point - eye_origin;
+        let dist = to_target.length();
+        if dist <= f32::EPSILON {
+            return true;
+        }
+        physics_world
+            .cast_ray(eye_origin, to_target / dist, dist, query_groups, |_| true)
+            .is_none()
+    };
+    if check_point(target_visible_height) {
         return true;
     }
-
-    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
-    physics_world
-        .cast_ray(eye_origin, to_target / dist, dist, query_groups, |_| true)
-        .is_none()
+    target_visible_height > 0.25 && check_point(target_visible_height * 0.5)
 }
 
 pub fn can_observer_see_point_with_range(
@@ -9383,6 +9416,15 @@ impl SharedFogOfWar {
                     bridge_y = bridge_y.max(
                         b_loc.1 + bridge.deck_thickness * 0.5 * bridge.model_transform.scale.1.abs(),
                     );
+                }
+
+                if is_point_in_roshan_pit_circle(
+                    &config.map.roshan_pit,
+                    wx,
+                    wz,
+                    config.map.roshan_pit.outer_radius,
+                ) {
+                    ground_y = config.map.roshan_pit.model_transform.location.1 + 0.15;
                 }
 
                 let best_y = ground_y.max(bridge_y);
@@ -15900,8 +15942,14 @@ fn step_custom_physics_simulation_system(
                     }
                 }
                 if let Some(ref canyon) = physics_world.canyon {
+                    let in_pit_floor = is_point_in_roshan_pit_circle(
+                        &config.map.roshan_pit,
+                        tf.translation.x,
+                        tf.translation.z,
+                        config.map.roshan_pit.outer_radius,
+                    );
                     let ch = canyon_sample_height(canyon, tf.translation.x, tf.translation.z);
-                    if ch < -0.15 && tf.translation.y - radius <= ch + gt.canyon_impact_epsilon {
+                    if !in_pit_floor && ch < -0.15 && tf.translation.y - radius <= ch + gt.canyon_impact_epsilon {
                         let impact_pt = Vec3::new(tf.translation.x, ch, tf.translation.z);
                         tf.translation = impact_pt;
                         vel.linear = Vec3::ZERO;
@@ -16518,7 +16566,6 @@ fn shared_drive_single_player(
                 world.soldier_pos.z,
                 config.map.roshan_pit.outer_radius,
             );
-            let pit_roof_id = format!("{}_roof", config.map.roshan_pit.id);
             let pit_wall_prefix = format!("{}_wall_", config.map.roshan_pit.id);
             let resolved = resolve_grenade_landing_point(
                 config,
@@ -16535,9 +16582,6 @@ fn shared_drive_single_player(
                         }
                     }
                     if let Ok(obj) = map_obj_query.get(ent) {
-                        if obj.0 == pit_roof_id {
-                            return false;
-                        }
                         if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
                             return false;
                         }
@@ -16623,10 +16667,9 @@ fn shared_drive_single_player(
                 world.soldier_pos.z,
                 config.map.roshan_pit.outer_radius,
             );
-            let pit_roof_id = format!("{}_roof", config.map.roshan_pit.id);
             let pit_wall_prefix = format!("{}_wall_", config.map.roshan_pit.id);
 
-            // الف) ابتدا برخورد اشعه ماوس با هندسه واقعی نقشه (با نادیده گرفتن سقف و دیوارهای نیمه‌شفاف غار برای بازیکن داخل غار)
+            // الف) ابتدا برخورد اشعه ماوس با هندسه واقعی نقشه (با نادیده گرفتن دیوارهای غار برای بازیکن داخل غار)
             let world_hit_opt = physics_world
                 .cast_ray(
                     input.aim_ray_origin,
@@ -16640,9 +16683,6 @@ fn shared_drive_single_player(
                             }
                         }
                         if let Ok(obj) = map_obj_query.get(ent) {
-                            if obj.0 == pit_roof_id {
-                                return false;
-                            }
                             if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
                                 return false;
                             }

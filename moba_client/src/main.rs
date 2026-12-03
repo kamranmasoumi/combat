@@ -464,6 +464,7 @@ fn main() {
                     sync_electric_beams_visual_system,
                     gameplay_fx_system,
                     level_up_vfx_system,
+                    roshan_pit_fire_flicker_system,
                     floating_world_popup_system,
                     death_screen_overlay_system,
                     ingame_exit_button_system,
@@ -977,6 +978,18 @@ struct TreeVisualMarker {
 
 #[derive(Component)]
 struct RoshanPitVisualRoot;
+
+#[derive(Component)]
+struct RoshanPitFireLight {
+    base_intensity: f32,
+    phase: f32,
+}
+
+#[derive(Component)]
+struct RoshanPitFireFlame {
+    base_scale: Vec3,
+    phase: f32,
+}
 
 #[derive(Component)]
 struct VisionOccludable {
@@ -2182,6 +2195,154 @@ fn setup_scene(
                 ));
             });
         }
+        // ۶-ج. مشعل‌ها و نور آتش گرم داخل غار روشان (الهام‌گرفته از نور ارتقای لول)
+        let fl = &pit.fire_lights;
+        if fl.enabled {
+            let base_pos = pit_tf.translation;
+            let base_rot = pit_tf.rotation;
+            let floor_top_y = base_pos.y + 0.15;
+            let fire_col = Color::srgb(fl.light_color_rgb.0, fl.light_color_rgb.1, fl.light_color_rgb.2);
+            let bowl_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(
+                    fl.brazier_bowl_color_rgb.0,
+                    fl.brazier_bowl_color_rgb.1,
+                    fl.brazier_bowl_color_rgb.2,
+                ),
+                metallic: 0.45,
+                perceptual_roughness: 0.78,
+                ..default()
+            });
+            let ember_bed_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(fl.flame_core_color_rgb.0, fl.flame_core_color_rgb.1, fl.flame_core_color_rgb.2),
+                emissive: LinearRgba::new(
+                    fl.flame_emissive_rgb.0 * 0.55,
+                    fl.flame_emissive_rgb.1 * 0.42,
+                    fl.flame_emissive_rgb.2 * 0.25,
+                    1.0,
+                ),
+                unlit: true,
+                ..default()
+            });
+            let flame_outer_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(fl.light_color_rgb.0, fl.light_color_rgb.1, fl.light_color_rgb.2, 0.88),
+                emissive: LinearRgba::new(fl.flame_emissive_rgb.0, fl.flame_emissive_rgb.1, fl.flame_emissive_rgb.2, 1.0),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let flame_core_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(fl.flame_core_color_rgb.0, fl.flame_core_color_rgb.1, fl.flame_core_color_rgb.2, 0.96),
+                emissive: LinearRgba::new(
+                    fl.flame_emissive_rgb.0 * 1.35,
+                    fl.flame_emissive_rgb.1 * 1.35,
+                    fl.flame_emissive_rgb.2 * 1.35,
+                    1.0,
+                ),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+
+            let s = fl.brazier_scale;
+            let stand_mesh = meshes.add(Cylinder::new(0.24 * s, 0.85 * s));
+            let bowl_mesh = meshes.add(Cylinder::new(0.56 * s, 0.28 * s));
+            let ember_mesh = meshes.add(Sphere::new(0.42 * s));
+            let flame_outer_mesh = meshes.add(Capsule3d::new(0.22 * s, 0.55 * s));
+            let flame_core_mesh = meshes.add(Capsule3d::new(0.13 * s, 0.36 * s));
+
+            let ring_r = pit.inner_radius * fl.brazier_radius_ratio;
+            for (idx, deg) in fl.brazier_angles_deg.iter().enumerate() {
+                let rad = deg.to_radians();
+                let horiz = base_rot * Vec3::new(rad.cos() * ring_r, 0.0, rad.sin() * ring_r);
+                let brazier_pos = Vec3::new(base_pos.x + horiz.x, floor_top_y, base_pos.z + horiz.z);
+                let phase = (idx as f32) * 2.17;
+
+                commands
+                    .spawn((
+                        Transform::from_translation(brazier_pos),
+                        Visibility::Visible,
+                    ))
+                    .with_children(|brazier| {
+                        // پایه سنگی/آهنی آتشدان
+                        brazier.spawn((
+                            Mesh3d(stand_mesh.clone()),
+                            MeshMaterial3d(bowl_mat.clone()),
+                            Transform::from_xyz(0.0, 0.42 * s, 0.0),
+                            NotShadowCaster,
+                        ));
+                        // کاسه آتشدان
+                        brazier.spawn((
+                            Mesh3d(bowl_mesh.clone()),
+                            MeshMaterial3d(bowl_mat.clone()),
+                            Transform::from_xyz(0.0, 0.92 * s, 0.0),
+                            NotShadowCaster,
+                        ));
+                        // بستر اخگر درخشان داخل آتشدان
+                        brazier.spawn((
+                            Mesh3d(ember_mesh.clone()),
+                            MeshMaterial3d(ember_bed_mat.clone()),
+                            Transform::from_xyz(0.0, 1.05 * s, 0.0).with_scale(Vec3::new(1.0, 0.35, 1.0)),
+                            NotShadowCaster,
+                        ));
+                        // شعله بیرونی متحرک
+                        brazier.spawn((
+                            RoshanPitFireFlame {
+                                base_scale: Vec3::new(1.0, 1.25, 1.0),
+                                phase,
+                            },
+                            Mesh3d(flame_outer_mesh.clone()),
+                            MeshMaterial3d(flame_outer_mat.clone()),
+                            Transform::from_xyz(0.0, 1.38 * s, 0.0).with_scale(Vec3::new(1.0, 1.25, 1.0)),
+                            NotShadowCaster,
+                        ));
+                        // هسته روشن شعله
+                        brazier.spawn((
+                            RoshanPitFireFlame {
+                                base_scale: Vec3::new(0.95, 1.1, 0.95),
+                                phase: phase + 1.35,
+                            },
+                            Mesh3d(flame_core_mesh.clone()),
+                            MeshMaterial3d(flame_core_mat.clone()),
+                            Transform::from_xyz(0.0, 1.28 * s, 0.0).with_scale(Vec3::new(0.95, 1.1, 0.95)),
+                            NotShadowCaster,
+                        ));
+                        // نور نقطه‌ای گرم و لرزان آتش
+                        brazier.spawn((
+                            RoshanPitFireLight {
+                                base_intensity: fl.light_intensity,
+                                phase,
+                            },
+                            PointLight {
+                                color: fire_col,
+                                intensity: fl.light_intensity,
+                                range: fl.light_range,
+                                shadow_maps_enabled: false,
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, fl.brazier_height, 0.0),
+                        ));
+                    });
+            }
+
+            // نور گرم مرکزی در سقف داخلی غار برای روشنایی یکنواخت محیط و روشان
+            if fl.center_fill_intensity > 0.0 {
+                commands.spawn((
+                    RoshanPitFireLight {
+                        base_intensity: fl.center_fill_intensity,
+                        phase: 0.75,
+                    },
+                    PointLight {
+                        color: fire_col,
+                        intensity: fl.center_fill_intensity,
+                        range: fl.center_fill_range,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(base_pos.x, floor_top_y + fl.center_fill_height, base_pos.z),
+                ));
+            }
+        }
+
         spawn_map_object_label(
             &mut commands,
             config.map.show_object_labels,
@@ -9792,6 +9953,36 @@ fn update_hero_hud_system(
                 bt.clear();
             }
         }
+    }
+}
+
+fn roshan_pit_fire_flicker_system(
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    mut light_q: Query<(&RoshanPitFireLight, &mut PointLight)>,
+    mut flame_q: Query<(&RoshanPitFireFlame, &mut Transform)>,
+) {
+    let fl = &config.map.roshan_pit.fire_lights;
+    if !config.map.roshan_pit.enabled || !fl.enabled {
+        return;
+    }
+    let t = time.elapsed_secs() * fl.flicker_speed;
+    let amp = fl.flicker_amplitude_ratio;
+    for (fire, mut light) in &mut light_q {
+        let wave = (t + fire.phase).sin() * 0.60
+            + (t * 2.13 + fire.phase * 1.7).sin() * 0.40;
+        light.intensity = fire.base_intensity * (1.0 + wave * amp).max(0.25);
+    }
+    for (flame, mut tf) in &mut flame_q {
+        let wave = (t * 1.35 + flame.phase).sin() * 0.65
+            + (t * 2.75 + flame.phase * 1.9).cos() * 0.35;
+        let stretch_y = 1.0 + wave * amp * 1.35;
+        let squash_xz = 1.0 - wave * amp * 0.45;
+        tf.scale = Vec3::new(
+            flame.base_scale.x * squash_xz,
+            flame.base_scale.y * stretch_y,
+            flame.base_scale.z * squash_xz,
+        );
     }
 }
 
@@ -18535,7 +18726,6 @@ fn courier_manual_move_input_system(
         guards.render_state.soldier_pos.z,
         config.map.roshan_pit.outer_radius,
     );
-    let pit_roof_id = format!("{}_roof", config.map.roshan_pit.id);
     let pit_wall_prefix = format!("{}_wall_", config.map.roshan_pit.id);
 
     let terrain_hit = guards
@@ -18547,9 +18737,6 @@ fn courier_manual_move_input_system(
             soldier_collision_groups(),
             |ent| {
                 if let Ok(obj) = map_obj_q.get(ent) {
-                    if obj.0 == pit_roof_id {
-                        return false;
-                    }
                     if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
                         return false;
                     }
@@ -19996,11 +20183,25 @@ struct SimorghFeatherDropVisual {
 }
 
 #[derive(Component)]
+struct SimorghFeatherBody;
+
+#[derive(Component)]
+struct SimorghFeatherGroundRing {
+    spin_mult: f32,
+}
+
+#[derive(Component)]
+struct SimorghFeatherEmber {
+    index: usize,
+    total: usize,
+}
+
+#[derive(Component)]
 struct SimorghReincarnationBeaconVisual {
     slot_index: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_simorgh_feather_visuals_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -20012,8 +20213,52 @@ fn sync_simorgh_feather_visuals_system(
     mut outgoing: ResMut<ShopOutgoingQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut drop_q: Query<(Entity, &SimorghFeatherDropVisual, &mut Transform, &mut Visibility)>,
-    mut beacon_q: Query<(Entity, &SimorghReincarnationBeaconVisual, &mut Transform), Without<SimorghFeatherDropVisual>>,
+    mut drop_q: Query<
+        (Entity, &SimorghFeatherDropVisual, &mut Transform, &mut Visibility),
+        (
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghFeatherEmber>,
+            Without<SimorghReincarnationBeaconVisual>,
+        ),
+    >,
+    mut body_q: Query<
+        &mut Transform,
+        (
+            With<SimorghFeatherBody>,
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghFeatherEmber>,
+            Without<SimorghReincarnationBeaconVisual>,
+        ),
+    >,
+    mut ring_q: Query<
+        (&SimorghFeatherGroundRing, &mut Transform),
+        (
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherEmber>,
+            Without<SimorghReincarnationBeaconVisual>,
+        ),
+    >,
+    mut ember_q: Query<
+        (&SimorghFeatherEmber, &mut Transform),
+        (
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghReincarnationBeaconVisual>,
+        ),
+    >,
+    mut beacon_q: Query<
+        (Entity, &SimorghReincarnationBeaconVisual, &mut Transform),
+        (
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghFeatherEmber>,
+        ),
+    >,
 ) {
     if !match_flow.is_in_game() {
         render_state.simorgh_feather_drop = None;
@@ -20051,64 +20296,251 @@ fn sync_simorgh_feather_visuals_system(
         }
     }
 
-    // ۲. رندر سه‌بعدی پر سیمرغ طلایی شناور و چرخان در غار روشان
+    // ۲. رندر سه‌بعدی پر سیمرغ با جزئیات واقعی (ساقه، ریشه‌های لایه‌ای طلایی-آتشین، چشمک فیروزه‌ای، ستون نور و اخگرهای شناور)
     if let Some(ref drop) = render_state.simorgh_feather_drop {
         let mut found = false;
         let bob = (t * sf.drop_bob_speed).sin() * sf.drop_bob_amplitude;
         for (ent, vis_c, mut tf, mut vis) in &mut drop_q {
             if vis_c.drop_id == drop.id {
                 found = true;
-                tf.translation = vis_c.base_pos + Vec3::Y * (sf.drop_hover_height + bob);
-                tf.rotation = Quat::from_rotation_y(t * sf.drop_spin_speed) * Quat::from_rotation_z(0.28);
+                tf.translation = vis_c.base_pos;
                 *vis = if drop.is_visible { Visibility::Visible } else { Visibility::Hidden };
             } else {
                 safe_despawn(&mut commands, ent);
+            }
+        }
+        if found {
+            for mut body_tf in &mut body_q {
+                body_tf.translation = Vec3::Y * (sf.drop_hover_height + bob);
+                body_tf.rotation =
+                    Quat::from_rotation_y(t * sf.drop_spin_speed) * Quat::from_rotation_z(0.24);
+            }
+            for (ring, mut ring_tf) in &mut ring_q {
+                ring_tf.rotation = Quat::from_rotation_y(t * sf.drop_spin_speed * ring.spin_mult);
+                let pulse = 1.0 + (t * sf.drop_bob_speed * 1.4).sin() * 0.04;
+                ring_tf.scale = Vec3::new(pulse, 1.0, pulse);
+            }
+            for (ember, mut ember_tf) in &mut ember_q {
+                let total = ember.total.max(1) as f32;
+                let phase = (ember.index as f32 / total) * std::f32::consts::TAU;
+                let angle = t * sf.drop_ember_orbit_speed + phase;
+                let rise = ((t * 0.55 + ember.index as f32 / total) % 1.0) * sf.drop_beam_height * 0.72;
+                let r = sf.drop_ember_orbit_radius * (1.0 - rise / (sf.drop_beam_height * 1.15)).max(0.25);
+                ember_tf.translation = Vec3::new(angle.cos() * r, 0.25 + rise, angle.sin() * r);
+                let s = (1.0 - (rise / (sf.drop_beam_height * 0.72)).powi(2)).clamp(0.25, 1.0);
+                ember_tf.scale = Vec3::splat(s);
             }
         }
         if !found {
             let core_mat = materials.add(StandardMaterial {
                 base_color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
                 emissive: LinearRgba::new(sf.drop_emissive_rgb.0, sf.drop_emissive_rgb.1, sf.drop_emissive_rgb.2, 1.0),
-                metallic: 0.75,
-                perceptual_roughness: 0.18,
+                metallic: 0.70,
+                perceptual_roughness: 0.20,
                 ..default()
             });
-            let ring_mat = materials.add(StandardMaterial {
-                base_color: Color::srgba(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2, 0.75),
-                emissive: LinearRgba::new(sf.drop_emissive_rgb.0 * 0.65, sf.drop_emissive_rgb.1 * 0.65, sf.drop_emissive_rgb.2 * 0.65, 1.0),
+            let tip_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(sf.drop_tip_color_rgb.0, sf.drop_tip_color_rgb.1, sf.drop_tip_color_rgb.2),
+                emissive: LinearRgba::new(sf.drop_tip_emissive_rgb.0, sf.drop_tip_emissive_rgb.1, sf.drop_tip_emissive_rgb.2, 1.0),
+                metallic: 0.55,
+                perceptual_roughness: 0.22,
+                ..default()
+            });
+            let eye_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(sf.drop_eye_color_rgb.0, sf.drop_eye_color_rgb.1, sf.drop_eye_color_rgb.2),
+                emissive: LinearRgba::new(sf.drop_eye_emissive_rgb.0, sf.drop_eye_emissive_rgb.1, sf.drop_eye_emissive_rgb.2, 1.0),
+                unlit: true,
+                ..default()
+            });
+            let quill_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(sf.drop_quill_color_rgb.0, sf.drop_quill_color_rgb.1, sf.drop_quill_color_rgb.2),
+                emissive: LinearRgba::new(
+                    sf.drop_emissive_rgb.0 * 0.45,
+                    sf.drop_emissive_rgb.1 * 0.45,
+                    sf.drop_emissive_rgb.2 * 0.45,
+                    1.0,
+                ),
+                metallic: 0.35,
+                perceptual_roughness: 0.25,
+                ..default()
+            });
+            let outer_ring_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2, 0.85),
+                emissive: LinearRgba::new(sf.drop_emissive_rgb.0 * 0.85, sf.drop_emissive_rgb.1 * 0.85, sf.drop_emissive_rgb.2 * 0.85, 1.0),
                 alpha_mode: AlphaMode::Blend,
                 unlit: true,
                 ..default()
             });
-            let plume_mesh = meshes.add(Capsule3d::new(0.18, 0.95));
-            let ring_mesh = meshes.add(Torus::new(0.75, 0.06));
+            let inner_ring_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(sf.drop_tip_color_rgb.0, sf.drop_tip_color_rgb.1, sf.drop_tip_color_rgb.2, 0.80),
+                emissive: LinearRgba::new(sf.drop_tip_emissive_rgb.0 * 0.75, sf.drop_tip_emissive_rgb.1 * 0.75, sf.drop_tip_emissive_rgb.2 * 0.75, 1.0),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            });
+            let beam_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(
+                    sf.drop_core_color_rgb.0,
+                    sf.drop_core_color_rgb.1,
+                    sf.drop_core_color_rgb.2,
+                    sf.drop_beam_alpha,
+                ),
+                emissive: LinearRgba::new(
+                    sf.drop_emissive_rgb.0 * 0.40,
+                    sf.drop_emissive_rgb.1 * 0.40,
+                    sf.drop_emissive_rgb.2 * 0.40,
+                    1.0,
+                ),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            });
+            let ember_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
+                emissive: LinearRgba::new(sf.drop_emissive_rgb.0 * 1.15, sf.drop_emissive_rgb.1 * 1.15, sf.drop_emissive_rgb.2 * 1.15, 1.0),
+                unlit: true,
+                ..default()
+            });
+
+            let quill_mesh = meshes.add(Cylinder::new(0.022, 1.24));
+            let vane_mesh = meshes.add(Capsule3d::new(0.045, 0.30));
+            let crown_mesh = meshes.add(Capsule3d::new(0.075, 0.24));
+            let eye_halo_mesh = meshes.add(Sphere::new(0.115));
+            let eye_core_mesh = meshes.add(Sphere::new(0.072));
+            let outer_r = (sf.pickup_radius * 0.56).max(0.55);
+            let outer_ring_mesh = meshes.add(Torus::new((outer_r - 0.06).max(0.08), outer_r));
+            let inner_r = (sf.pickup_radius * 0.34).max(0.32);
+            let inner_ring_mesh = meshes.add(Torus::new((inner_r - 0.045).max(0.06), inner_r));
+            let beam_mesh = meshes.add(Cylinder::new(sf.drop_beam_radius, sf.drop_beam_height));
+            let ember_mesh = meshes.add(Sphere::new(0.045));
+
             commands
                 .spawn((
                     SimorghFeatherDropVisual {
                         drop_id: drop.id,
                         base_pos: drop.pos,
                     },
-                    Mesh3d(plume_mesh),
-                    MeshMaterial3d(core_mat),
-                    Transform::from_translation(drop.pos + Vec3::Y * sf.drop_hover_height),
+                    Transform::from_translation(drop.pos),
                     if drop.is_visible { Visibility::Visible } else { Visibility::Hidden },
                 ))
-                .with_children(|parent| {
-                    parent.spawn((
-                        Mesh3d(ring_mesh),
-                        MeshMaterial3d(ring_mat),
-                        Transform::from_translation(Vec3::new(0.0, -sf.drop_hover_height + 0.12, 0.0)),
+                .with_children(|root| {
+                    // بدنه پر سیمرغ (شناور و چرخان)
+                    root.spawn((
+                        SimorghFeatherBody,
+                        Transform::from_translation(Vec3::Y * sf.drop_hover_height)
+                            .with_scale(Vec3::splat(sf.drop_visual_scale)),
+                        Visibility::Inherited,
+                    ))
+                    .with_children(|feather| {
+                        // ساقه مرکزی پر (Rachis)
+                        feather.spawn((
+                            Mesh3d(quill_mesh),
+                            MeshMaterial3d(quill_mat),
+                            Transform::from_xyz(0.0, -0.04, 0.0),
+                            NotShadowCaster,
+                        ));
+
+                        // ۷ جفت ریشه و پرک متقارن در دو طرف ساقه (از طلایی در پایه تا آتشین در نوک)
+                        let barb_rows: [(f32, f32, f32, bool); 7] = [
+                            (-0.34, 0.44, 0.76, false),
+                            (-0.20, 0.68, 0.72, false),
+                            (-0.05, 0.92, 0.68, false),
+                            (0.11, 1.05, 0.64, false),
+                            (0.26, 0.98, 0.60, true),
+                            (0.40, 0.76, 0.54, true),
+                            (0.51, 0.48, 0.46, true),
+                        ];
+                        for (y_off, len_scale, angle_rad, is_tip) in barb_rows {
+                            let mat = if is_tip { tip_mat.clone() } else { core_mat.clone() };
+                            for side in [-1.0_f32, 1.0_f32] {
+                                let x_off = side * (0.14 * len_scale + 0.03);
+                                feather.spawn((
+                                    Mesh3d(vane_mesh.clone()),
+                                    MeshMaterial3d(mat.clone()),
+                                    Transform::from_xyz(x_off, y_off, 0.0)
+                                        .with_rotation(Quat::from_rotation_z(-side * angle_rad))
+                                        .with_scale(Vec3::new(0.85, len_scale, 0.24)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                        }
+
+                        // نوک کشیده و آتشین بالای پر
+                        feather.spawn((
+                            Mesh3d(crown_mesh),
+                            MeshMaterial3d(tip_mat.clone()),
+                            Transform::from_xyz(0.0, 0.60, 0.0)
+                                .with_scale(Vec3::new(0.95, 1.05, 0.25)),
+                            NotShadowCaster,
+                        ));
+
+                        // چشمک فیروزه‌ای اسطوره‌ای پر سیمرغ (قابل مشاهده از هر دو سمت)
+                        feather.spawn((
+                            Mesh3d(eye_halo_mesh),
+                            MeshMaterial3d(core_mat.clone()),
+                            Transform::from_xyz(0.0, 0.28, 0.0)
+                                .with_scale(Vec3::new(1.05, 1.45, 0.32)),
+                            NotShadowCaster,
+                        ));
+                        feather.spawn((
+                            Mesh3d(eye_core_mesh),
+                            MeshMaterial3d(eye_mat),
+                            Transform::from_xyz(0.0, 0.28, 0.0)
+                                .with_scale(Vec3::new(0.95, 1.35, 0.55)),
+                            NotShadowCaster,
+                        ));
+
+                        // نور طلایی گرم خود پر سیمرغ
+                        feather.spawn((
+                            PointLight {
+                                color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
+                                intensity: sf.drop_light_intensity,
+                                range: sf.drop_light_range,
+                                shadow_maps_enabled: false,
+                                ..default()
+                            },
+                            Transform::from_translation(Vec3::Y * 0.25),
+                        ));
+                    });
+
+                    // دو حلقه جادویی هم‌مرکز و چرخان روی زمین (نشان‌دهنده آیتم قابل برداشت)
+                    root.spawn((
+                        SimorghFeatherGroundRing { spin_mult: 0.7 },
+                        Mesh3d(outer_ring_mesh),
+                        MeshMaterial3d(outer_ring_mat),
+                        Transform::from_xyz(0.0, 0.08, 0.0),
+                        NotShadowCaster,
                     ));
-                    parent.spawn((
-                        PointLight {
-                            color: Color::srgb(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2),
-                            intensity: 28_000.0,
-                            range: 9.0,
-                            shadow_maps_enabled: false,
-                            ..default()
-                        },
-                        Transform::from_translation(Vec3::Y * 0.25),
+                    root.spawn((
+                        SimorghFeatherGroundRing { spin_mult: -1.1 },
+                        Mesh3d(inner_ring_mesh),
+                        MeshMaterial3d(inner_ring_mat),
+                        Transform::from_xyz(0.0, 0.11, 0.0),
+                        NotShadowCaster,
                     ));
+
+                    // ستون نور طلایی ملایم برای دیده شدن فوری آیتم داخل غار
+                    root.spawn((
+                        Mesh3d(beam_mesh),
+                        MeshMaterial3d(beam_mat),
+                        Transform::from_xyz(0.0, sf.drop_beam_height * 0.5 + 0.05, 0.0),
+                        NotShadowCaster,
+                    ));
+
+                    // اخگرها و جرقه‌های طلایی شناور و صعودی اطراف پر
+                    for idx in 0..sf.drop_ember_count {
+                        root.spawn((
+                            SimorghFeatherEmber {
+                                index: idx,
+                                total: sf.drop_ember_count,
+                            },
+                            Mesh3d(ember_mesh.clone()),
+                            MeshMaterial3d(ember_mat.clone()),
+                            Transform::from_xyz(0.0, sf.drop_hover_height, 0.0),
+                            NotShadowCaster,
+                        ));
+                    }
                 });
         }
     } else {
@@ -21804,7 +22236,6 @@ fn grenade_preview_visual_system(
         soldier_pos.z,
         p.config.map.roshan_pit.outer_radius,
     );
-    let pit_roof_id = format!("{}_roof", p.config.map.roshan_pit.id);
     let pit_wall_prefix = format!("{}_wall_", p.config.map.roshan_pit.id);
 
     let resolved = moba_shared::resolve_grenade_landing_point(
@@ -21817,9 +22248,6 @@ fn grenade_preview_visual_system(
         p.render_state.aim_world_dir,
         |ent| {
             if let Ok(obj) = p.map_obj_q.get(ent) {
-                if obj.0 == pit_roof_id {
-                    return false;
-                }
                 if hero_in_pit && obj.0.starts_with(&pit_wall_prefix) {
                     return false;
                 }

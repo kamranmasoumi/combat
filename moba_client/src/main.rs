@@ -655,6 +655,9 @@ enum ReticleTickDir {
 }
 
 #[derive(Component)]
+struct ReticlePickupHint;
+
+#[derive(Component)]
 struct MapObjectLabel {
     target_entity: Entity,
     world_offset: Vec3,
@@ -5904,7 +5907,10 @@ fn spawn_laser_and_reticle_visuals(
         rc.normal_color_rgba.2,
         rc.normal_color_rgba.3,
     );
-    let container_size = rc.outer_diameter_px + rc.fire_expand_px + rc.tick_length_px * 2.0 + 16.0;
+    let max_expand_px = rc
+        .fire_expand_px
+        .max(rc.pickup_expand_px + rc.pickup_pulse_amplitude_px);
+    let container_size = rc.outer_diameter_px + max_expand_px + rc.tick_length_px * 2.0 + 16.0;
 
     commands
         .spawn((
@@ -5988,6 +5994,29 @@ fn spawn_laser_and_reticle_visuals(
                     BackgroundColor(norm_col),
                 ));
             }
+
+            let pickup_col = Color::srgba(
+                rc.pickup_color_rgba.0,
+                rc.pickup_color_rgba.1,
+                rc.pickup_color_rgba.2,
+                rc.pickup_color_rgba.3,
+            );
+            root.spawn((
+                ReticlePickupHint,
+                Pickable::IGNORE,
+                Visibility::Hidden,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(container_size * 0.5 + rc.outer_diameter_px * 0.5 + rc.pickup_hint_offset_y_px),
+                    ..default()
+                },
+                Text::new(rc.pickup_hint_text.clone()),
+                TextFont {
+                    font_size: FontSize::Px(rc.pickup_hint_font_size),
+                    ..default()
+                },
+                TextColor(pickup_col),
+            ));
         });
 }
 
@@ -6190,6 +6219,7 @@ fn apply_cursor_sensitivity_system(
 struct CursorReticleRes<'w> {
     time: Res<'w, Time>,
     config: Res<'w, GameConfig>,
+    items_cfg: Res<'w, ItemsConfig>,
     match_flow: Res<'w, ClientMatchFlow>,
     render_state: Res<'w, ClientRenderState>,
     shake: Res<'w, CameraShake>,
@@ -6199,10 +6229,12 @@ struct CursorReticleRes<'w> {
     spectator: Res<'w, ClientSpectatorState>,
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn cursor_reticle_system(
     r: CursorReticleRes,
+    cam_q: Query<(&Camera, &GlobalTransform), With<MobaCamera>>,
     mut window_query: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-    mut root_query: Query<(&mut ReticleRoot, &mut Node, &mut Visibility)>,
+    mut root_query: Query<(&mut ReticleRoot, &mut Node, &mut Visibility), Without<ReticlePickupHint>>,
     mut outer_query: Query<
         (&mut Node, &mut BorderColor),
         (
@@ -6211,6 +6243,7 @@ fn cursor_reticle_system(
             Without<ReticleInnerRing>,
             Without<ReticleCenterDot>,
             Without<ReticleTickDir>,
+            Without<ReticlePickupHint>,
         ),
     >,
     mut inner_query: Query<
@@ -6220,6 +6253,7 @@ fn cursor_reticle_system(
             Without<ReticleOuterRing>,
             Without<ReticleCenterDot>,
             Without<ReticleTickDir>,
+            Without<ReticlePickupHint>,
         ),
     >,
     mut dot_query: Query<
@@ -6229,6 +6263,7 @@ fn cursor_reticle_system(
             Without<ReticleOuterRing>,
             Without<ReticleInnerRing>,
             Without<ReticleTickDir>,
+            Without<ReticlePickupHint>,
         ),
     >,
     mut tick_query: Query<
@@ -6238,6 +6273,18 @@ fn cursor_reticle_system(
             Without<ReticleOuterRing>,
             Without<ReticleInnerRing>,
             Without<ReticleCenterDot>,
+            Without<ReticlePickupHint>,
+        ),
+    >,
+    mut pickup_hint_query: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<ReticlePickupHint>,
+            Without<ReticleRoot>,
+            Without<ReticleOuterRing>,
+            Without<ReticleInnerRing>,
+            Without<ReticleCenterDot>,
+            Without<ReticleTickDir>,
         ),
     >,
 ) {
@@ -6283,12 +6330,41 @@ fn cursor_reticle_system(
         *root_vis = Visibility::Visible;
     }
     let rc = &r.config.cursor_reticle;
-    let container_size = rc.outer_diameter_px + rc.fire_expand_px + rc.tick_length_px * 2.0 + 16.0;
+    let max_expand_px = rc
+        .fire_expand_px
+        .max(rc.pickup_expand_px + rc.pickup_pulse_amplitude_px);
+    let container_size = rc.outer_diameter_px + max_expand_px + rc.tick_length_px * 2.0 + 16.0;
     root_node.left = px(cursor_pos.x - container_size * 0.5);
     root_node.top = px(cursor_pos.y - container_size * 0.5);
 
+    // تشخیص هاور موس روی آیتم پر سیمرغ روی زمین (برای تغییر حالت و رنگ نشانه‌گر)
+    let hovering_simorgh_feather = if let Some(ref drop) = r.render_state.simorgh_feather_drop {
+        if drop.is_visible && !r.render_state.is_dead {
+            if let Ok((camera, cam_gt)) = cam_q.single() {
+                if let Ok(ray) = camera.viewport_to_world(cam_gt, cursor_pos) {
+                    let sf = &r.items_cfg.simorgh_feather;
+                    let drop_center = drop.pos + Vec3::Y * sf.drop_hover_height;
+                    ray_point_distance(ray.origin, *ray.direction, drop_center).0
+                        <= sf.drop_click_radius
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     let dt = r.time.delta_secs();
-    let target_spread = if r.render_state.upper_action == UpperBodyAction::FiringRifle {
+    let target_spread = if hovering_simorgh_feather {
+        let pulse = (r.time.elapsed_secs() * rc.pickup_pulse_speed).sin()
+            * rc.pickup_pulse_amplitude_px;
+        (rc.pickup_expand_px + pulse).max(0.0)
+    } else if r.render_state.upper_action == UpperBodyAction::FiringRifle {
         rc.fire_expand_px
     } else {
         (r.shake.trauma * rc.fire_expand_px * 1.4).clamp(0.0, rc.fire_expand_px)
@@ -6297,7 +6373,9 @@ fn cursor_reticle_system(
         .current_spread_px
         + (target_spread - reticle.current_spread_px) * (rc.expand_recover_speed * dt).clamp(0.0, 1.0);
 
-    let active_rgba = if r.render_state.upper_action == UpperBodyAction::Reloading {
+    let active_rgba = if hovering_simorgh_feather {
+        rc.pickup_color_rgba
+    } else if r.render_state.upper_action == UpperBodyAction::Reloading {
         rc.reload_color_rgba
     } else if r.render_state.aim_locked_on_enemy {
         rc.locked_color_rgba
@@ -6342,6 +6420,17 @@ fn cursor_reticle_system(
                 tick_node.left = px(center + outer_r - rc.tick_length_px * 0.35);
                 tick_node.top = px(center - rc.tick_thickness_px * 0.5);
             }
+        }
+    }
+
+    if let Ok((mut hint_node, mut hint_vis)) = pickup_hint_query.single_mut() {
+        if hovering_simorgh_feather {
+            hint_node.top = px(center + outer_r + rc.pickup_hint_offset_y_px);
+            if *hint_vis != Visibility::Visible {
+                *hint_vis = Visibility::Visible;
+            }
+        } else if *hint_vis != Visibility::Hidden {
+            *hint_vis = Visibility::Hidden;
         }
     }
 }
@@ -18351,8 +18440,20 @@ fn courier_manual_move_input_system(
                     outgoing.0.push(ClientLobbyMessage::PickupSimorghFeather { drop_id: drop.id });
                     rbox.pending_simorgh.0 = None;
                 } else {
+                    courier_ctrl.selected = false;
+                    *inspected = InspectedUnit::OwnHero;
                     hero_move_target.0 = Some(drop.pos);
                     rbox.pending_simorgh.0 = Some(drop.id);
+                    if rbox.demo_session.is_active {
+                        let ctrl = rbox.demo_session.controlled_slot;
+                        rbox.demo_session.slot_move_targets.insert(ctrl, drop.pos);
+                        outgoing.0.push(ClientLobbyMessage::DemoCommand(
+                            moba_shared::DemoCommand::SetSlotMoveTarget {
+                                slot_index: ctrl,
+                                target: Some(drop.pos),
+                            },
+                        ));
+                    }
                 }
                 return;
             }
@@ -18478,6 +18579,7 @@ fn courier_manual_move_input_system(
             outgoing.0.push(ClientLobbyMessage::CourierMoveTo { world_pos: hit_world });
         } else {
             *inspected = InspectedUnit::OwnHero;
+            rbox.pending_simorgh.0 = None;
             hero_move_target.0 = Some(hit_world);
             if rbox.demo_session.is_active {
                 let ctrl = rbox.demo_session.controlled_slot;

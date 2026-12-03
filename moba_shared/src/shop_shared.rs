@@ -730,6 +730,7 @@ pub struct SimorghFeatherConfig {
     pub expire_hp_regen_pct_per_sec: f32,
     pub expire_stamina_regen_pct_per_sec: f32,
     pub pickup_radius: f32,
+    pub pickup_max_height_diff: f32,
     pub roshan_respawn_min_secs: f32,
     pub roshan_respawn_max_secs: f32,
     pub drop_hover_height: f32,
@@ -804,6 +805,7 @@ impl ItemsConfig {
             assert!(sf.expire_regen_duration_secs > 0.0 && sf.expire_regen_duration_secs.is_finite(), "simorgh_feather.expire_regen_duration_secs باید مثبت باشد");
             assert!(sf.expire_hp_regen_pct_per_sec >= 0.0 && sf.expire_stamina_regen_pct_per_sec >= 0.0, "simorgh_feather.expire_regen باید غیرمنفی باشد");
             assert!(sf.pickup_radius > 0.0 && sf.pickup_radius.is_finite(), "simorgh_feather.pickup_radius باید مثبت باشد");
+            assert!(sf.pickup_max_height_diff > 0.0 && sf.pickup_max_height_diff.is_finite(), "simorgh_feather.pickup_max_height_diff باید مثبت باشد");
             assert!(sf.roshan_respawn_min_secs > 0.0 && sf.roshan_respawn_max_secs >= sf.roshan_respawn_min_secs, "simorgh_feather.roshan_respawn_min/max نامعتبر است");
             assert!(sf.drop_click_radius > 0.0 && sf.drop_click_radius.is_finite(), "simorgh_feather.drop_click_radius باید مثبت باشد");
             assert!(self.items.iter().any(|it| it.id == sf.item_id), "آیتم '{}' در لیست items یافت نشد", sf.item_id);
@@ -2402,7 +2404,7 @@ pub fn try_pickup_simorgh_feather(
     }
     let dist_xz = Vec2::new(p.soldier_pos.x - drop_pos.x, p.soldier_pos.z - drop_pos.z).length();
     let dist_y = (p.soldier_pos.y - drop_pos.y).abs();
-    if dist_xz > sf.pickup_radius || dist_y > 3.5 {
+    if dist_xz > sf.pickup_radius || dist_y > sf.pickup_max_height_diff {
         set_shop_notice(p, "MOVE CLOSER TO PICK UP SIMORGH FEATHER", true);
         return false;
     }

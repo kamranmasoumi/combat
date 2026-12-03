@@ -10,6 +10,7 @@ use moba_shared::{
     step_demo_dummy_ai_and_rules, step_shadow_blade_system, step_teleports_system,
     step_weather_and_environment_system, team_fountain_pos, try_activate_item_ability,
     try_activate_shadow_blade, try_buy_cart, try_buy_item, try_buy_recipe, try_cancel_teleport,
+    try_pickup_simorgh_feather,
     try_courier_deliver, try_courier_move_to, try_courier_return_to_fountain, try_cycle_item_mode,
     try_move_courier_item_to_stash, try_move_hero_item_to_stash, try_move_stash_item_to_courier,
     try_move_stash_item_to_hero, try_sell_courier_item, try_sell_item, try_sell_stash_item,
@@ -501,6 +502,9 @@ fn demo_server_init_and_receive_system(
                 }
                 ClientLobbyMessage::ActivateItem { inv_index } => {
                     try_activate_item_ability(&mut world, ctrl, inv_index, &config, &items_config);
+                }
+                ClientLobbyMessage::PickupSimorghFeather { drop_id } => {
+                    try_pickup_simorgh_feather(&mut world, ctrl, drop_id, &config, &items_config);
                 }
                 _ => {}
             }

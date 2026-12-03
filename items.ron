@@ -241,6 +241,7 @@ ItemsConfig(
         expire_hp_regen_pct_per_sec: 0.20,
         expire_stamina_regen_pct_per_sec: 0.20,
         pickup_radius: 4.5,
+        pickup_max_height_diff: 3.5,
         roshan_respawn_min_secs: 480.0,
         roshan_respawn_max_secs: 660.0,
         drop_hover_height: 0.95,

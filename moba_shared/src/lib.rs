@@ -3462,6 +3462,13 @@ pub struct CursorReticleConfig {
     pub normal_color_rgba: (f32, f32, f32, f32),
     pub locked_color_rgba: (f32, f32, f32, f32),
     pub reload_color_rgba: (f32, f32, f32, f32),
+    pub pickup_color_rgba: (f32, f32, f32, f32),
+    pub pickup_expand_px: f32,
+    pub pickup_pulse_speed: f32,
+    pub pickup_pulse_amplitude_px: f32,
+    pub pickup_hint_text: String,
+    pub pickup_hint_font_size: f32,
+    pub pickup_hint_offset_y_px: f32,
     pub hide_os_cursor_in_game: bool,
 }
 

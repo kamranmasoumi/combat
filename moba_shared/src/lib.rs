@@ -10117,6 +10117,7 @@ pub struct LaneCreepState {
     pub creep_type_id: Option<String>,
     pub camp_index: Option<usize>,
     pub is_aggroed: bool,
+    pub is_returning_home: bool,
     pub aggro_target_slot: Option<usize>,
     pub hero_aggro_target_slot: Option<usize>,
     pub hero_aggro_remaining_secs: f32,
@@ -15148,7 +15149,7 @@ fn aggro_creep_and_camp_on_hit(
     mark_attacker_revealed_to_team(world, attacker_slot_opt, victim_team, config);
     if let Some(hit_camp_idx) = world.creeps[hit_creep_idx].camp_index {
         for c in &mut world.creeps {
-            if c.camp_index == Some(hit_camp_idx) && !c.is_dead {
+            if c.camp_index == Some(hit_camp_idx) && !c.is_dead && !c.is_returning_home {
                 c.is_aggroed = true;
                 if let Some(a_slot) = attacker_slot_opt {
                     c.aggro_target_slot = Some(a_slot);
@@ -25444,6 +25445,7 @@ fn step_lane_creeps_system(
                         creep_type_id: None,
                         camp_index: None,
                         is_aggroed: true,
+                        is_returning_home: false,
                         aggro_target_slot: None,
                         hero_aggro_target_slot: None,
                         hero_aggro_remaining_secs: 0.0,
@@ -25548,6 +25550,7 @@ fn step_lane_creeps_system(
                     creep_type_id: Some(tid.clone()),
                     camp_index: Some(camp_idx),
                     is_aggroed: false,
+                    is_returning_home: false,
                     aggro_target_slot: None,
                     hero_aggro_target_slot: None,
                     hero_aggro_remaining_secs: 0.0,
@@ -25798,22 +25801,32 @@ fn step_lane_creeps_system(
             continue;
         }
 
+        let dist_to_home_xz = Vec2::new(my_pos.x - my_home.x, my_pos.z - my_home.z).length();
         let dist_to_home = my_pos.distance(my_home);
-        let leashed_back = is_neutral && dist_to_home > config.neutral_camps.aggro_leash_radius;
-        if leashed_back {
-            world.creeps[idx].is_aggroed = false;
-            world.creeps[idx].aggro_target_slot = None;
+        if is_neutral {
+            if dist_to_home > config.neutral_camps.aggro_leash_radius {
+                world.creeps[idx].is_returning_home = true;
+                world.creeps[idx].is_aggroed = false;
+                world.creeps[idx].aggro_target_slot = None;
+                world.creeps[idx].hero_aggro_target_slot = None;
+                world.creeps[idx].hero_aggro_remaining_secs = 0.0;
+            } else if world.creeps[idx].is_returning_home && dist_to_home_xz <= 0.5 {
+                world.creeps[idx].is_returning_home = false;
+                world.creeps[idx].is_aggroed = false;
+                world.creeps[idx].aggro_target_slot = None;
+            }
         }
+        let returning_home = is_neutral && world.creeps[idx].is_returning_home;
         if config.gameplay_rules.neutral_camps_regen_on_leash
             && is_neutral
-            && !world.creeps[idx].is_aggroed
-            && dist_to_home > 1.5
+            && (!world.creeps[idx].is_aggroed || returning_home)
+            && dist_to_home_xz > 1.5
             && world.creeps[idx].hp < world.creeps[idx].max_hp
         {
             let regen = world.creeps[idx].max_hp * config.neutral_camps.leash_regen_pct_per_sec * dt;
             world.creeps[idx].hp = (world.creeps[idx].hp + regen).min(world.creeps[idx].max_hp);
         }
-        let can_attack_now = !is_neutral || (world.creeps[idx].is_aggroed && !leashed_back);
+        let can_attack_now = !is_neutral || (world.creeps[idx].is_aggroed && !returning_home);
 
         // الف) یافتن نزدیک‌ترین دشمن (سرباز یا هیرو) با رعایت کامل مه جنگ، برتری ارتفاع و خط دید موانع
         let eff_creep_vision = c_stats.vision_range
@@ -26055,7 +26068,8 @@ fn step_lane_creeps_system(
                     }
                 }
             }
-        if is_neutral && best_target.is_none() && my_pos.distance(my_home) <= 0.5 {
+        if is_neutral && best_target.is_none() && dist_to_home_xz <= 0.5 {
+            world.creeps[idx].is_returning_home = false;
             world.creeps[idx].is_aggroed = false;
             world.creeps[idx].aggro_target_slot = None;
         }

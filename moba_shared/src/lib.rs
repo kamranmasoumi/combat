@@ -25690,6 +25690,14 @@ fn step_lane_creeps_system(
         })
         .collect();
 
+    let smoke_zones: Vec<(Vec3, f32, f32)> = world
+        .grenade_zones
+        .iter()
+        .filter(|z| z.kind == GrenadeZoneKind::Smoke && z.remaining_secs > 0.0)
+        .map(|z| (z.pos, z.radius, z.height))
+        .collect();
+    let smoke_inside_r = config.combat.smoke_inside_vision_radius;
+
     let query_groups = soldier_collision_groups();
     let c_len = world.creeps.len();
     let mut creep_move_audit: Vec<(Vec3, bool, f32)> = vec![(Vec3::ZERO, false, 0.0); c_len];
@@ -25835,7 +25843,9 @@ fn step_lane_creeps_system(
                         break;
                     }
                     let d = my_pos.distance(h_pos);
-                    if d <= config.combat.creep_hero_aggro_max_chase_dist {
+                    if d <= config.combat.creep_hero_aggro_max_chase_dist
+                        && !is_segment_blocked_by_smoke(my_pos, h_pos, &smoke_zones, smoke_inside_r)
+                    {
                         let h_vis_h = SharedFogOfWar::hero_visible_height(config, h_stance, h_scale);
                         let aim_y = if h_stance == Stance::Crouch {
                             config.combat.hero_crouch_aim_chest_height * h_scale
@@ -25873,6 +25883,7 @@ fn step_lane_creeps_system(
                 let d = my_pos.distance(other_pos);
                 if d <= eff_creep_vision
                     && best_target.map_or(true, |(_, _, bd, _)| d < bd)
+                    && !is_segment_blocked_by_smoke(my_pos, other_pos, &smoke_zones, smoke_inside_r)
                     && can_observer_see_target_3d(
                         physics_world,
                         config,
@@ -25907,8 +25918,12 @@ fn step_lane_creeps_system(
                     TeamId::Dusk => h_rev_dusk,
                     TeamId::Neutral => h_rev_neutral || my_aggro_slot == Some(h_slot),
                 };
-                // اگر هیرو به این تیم یا کمپ شلیک کرده باشد، مکان او لو می‌رود و کل کمپ/سربازان او را تعقیب می‌کنند
-                let can_detect = if is_neutral && attack_revealed {
+                // اگر هیرو پشت یا داخل دود باشد، سرباز او را نمی‌بیند (مگر در فاصله نزدیک smoke_inside_vision_radius)
+                let blocked_by_smoke =
+                    is_segment_blocked_by_smoke(my_pos, h_pos, &smoke_zones, smoke_inside_r);
+                let can_detect = if blocked_by_smoke {
+                    false
+                } else if is_neutral && attack_revealed {
                     let max_chase = config.neutral_camps.aggro_leash_radius + eff_creep_vision;
                     d <= max_chase
                 } else if attack_revealed && d <= eff_creep_vision * 1.5 {
@@ -27095,6 +27110,13 @@ fn step_turrets_system(
         .collect();
     let backdoor_r = config.combat.turret_backdoor_creep_radius;
     let spread_rad = config.combat.turret_bullet_spread_rad;
+    let smoke_zones: Vec<(Vec3, f32, f32)> = world
+        .grenade_zones
+        .iter()
+        .filter(|z| z.kind == GrenadeZoneKind::Smoke && z.remaining_secs > 0.0)
+        .map(|z| (z.pos, z.radius, z.height))
+        .collect();
+    let smoke_inside_r = config.combat.smoke_inside_vision_radius;
 
     for idx in 0..world.turrets.len() {
         if world.turrets[idx].is_dead {
@@ -27172,6 +27194,7 @@ fn step_turrets_system(
             let h_vis_h = SharedFogOfWar::hero_visible_height(config, h_stance, h_scale);
             if d <= t_def.attack_range
                 && best_aggro_hero.map_or(true, |(_, bd)| d < bd)
+                && !is_segment_blocked_by_smoke(ray_start, h_pos, &smoke_zones, smoke_inside_r)
                 && (attack_revealed
                     || can_observer_see_target_3d(
                         physics_world,
@@ -27206,6 +27229,7 @@ fn step_turrets_system(
             let ray_start = Vec3::new(my_pos.x, turret_ground_y, my_pos.z) + to_c * (t_world_radius + 0.45);
             if d <= t_def.attack_range
                 && best_creep.map_or(true, |(_, bd)| d < bd)
+                && !is_segment_blocked_by_smoke(ray_start, c_pos, &smoke_zones, smoke_inside_r)
                 && can_observer_see_target_3d(
                     physics_world,
                     config,
@@ -27244,6 +27268,7 @@ fn step_turrets_system(
                 let h_vis_h = SharedFogOfWar::hero_visible_height(config, h_stance, h_scale);
                 if d <= t_def.attack_range
                     && best_hero.map_or(true, |(_, bd)| d < bd)
+                    && !is_segment_blocked_by_smoke(ray_start, h_pos, &smoke_zones, smoke_inside_r)
                     && (attack_revealed
                         || can_observer_see_target_3d(
                             physics_world,

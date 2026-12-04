@@ -3276,6 +3276,53 @@ struct GrenadeZoneMaterials<'w> {
     bionano_mats: ResMut<'w, Assets<BioNanoZoneMaterial>>,
 }
 
+/// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
+fn build_smoke_hemisphere_mesh(sectors: u32, stacks: u32) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for st in 0..=stacks {
+        let v = st as f32 / stacks as f32;
+        // زاویه ارتفاعی از 0 (کف زمین) تا PI/2 (قله نیم‌کره)
+        let phi = v * std::f32::consts::FRAC_PI_2;
+        let sin_p = phi.sin();
+        let cos_p = phi.cos();
+        for se in 0..=sectors {
+            let u = se as f32 / sectors as f32;
+            let theta = u * std::f32::consts::TAU;
+            let nx = cos_p * theta.cos();
+            let ny = sin_p;
+            let nz = cos_p * theta.sin();
+            positions.push([nx, ny, nz]);
+            normals.push([nx, ny, nz]);
+            uvs.push([u, v]);
+        }
+    }
+
+    let stride = sectors + 1;
+    for st in 0..stacks {
+        for se in 0..sectors {
+            let i0 = st * stride + se;
+            let i1 = i0 + 1;
+            let i2 = (st + 1) * stride + se;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::MAIN_WORLD | bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    mesh
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_grenade_zones_visual_system(
     mut commands: Commands,
@@ -3304,9 +3351,9 @@ fn sync_grenade_zones_visual_system(
             let frac = (snap.remaining_secs / snap.total_duration.max(0.1)).clamp(0.0, 1.0);
             match handle {
                 GrenadeZoneVisualHandle::Smoke(mat_h) => {
-                    let expand = (1.0 - (1.0 - (snap.total_duration - snap.remaining_secs).min(0.45) / 0.45).powi(2)).clamp(0.35, 1.0);
-                    tf.translation = snap.pos + Vec3::Y * (snap.height * 0.42);
-                    tf.scale = Vec3::new(snap.radius * expand, snap.height * 0.55 * expand, snap.radius * expand);
+                    let expand = (1.0 - (1.0 - (snap.total_duration - snap.remaining_secs).min(0.45) / 0.45).powi(2)).clamp(0.25, 1.0);
+                    tf.translation = snap.pos;
+                    tf.scale = Vec3::new(snap.radius * expand, snap.height * expand, snap.radius * expand);
                     if let Some(mut mat) = zone_mats.smoke_mats.get_mut(mat_h) {
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
@@ -3387,15 +3434,26 @@ fn sync_grenade_zones_visual_system(
                         params: Vec4::new(t_secs, 1.0, seed, ge.smoke_alpha),
                     },
                 });
-                commands.spawn((
-                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
-                    GrenadeZoneVisualHandle::Smoke(mat_h.clone()),
-                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(32, 18))),
-                    MeshMaterial3d(mat_h),
-                    Transform::from_translation(snap.pos + Vec3::Y * (snap.height * 0.42))
-                        .with_scale(Vec3::new(snap.radius * 0.4, snap.height * 0.3, snap.radius * 0.4)),
-                    NotShadowCaster,
-                ));
+                let hemi_mesh = meshes.add(build_smoke_hemisphere_mesh(36, 18));
+                commands
+                    .spawn((
+                        GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                        GrenadeZoneVisualHandle::Smoke(mat_h.clone()),
+                        Mesh3d(hemi_mesh.clone()),
+                        MeshMaterial3d(mat_h.clone()),
+                        Transform::from_translation(snap.pos)
+                            .with_scale(Vec3::new(snap.radius * 0.25, snap.height * 0.25, snap.radius * 0.25)),
+                        NotShadowCaster,
+                    ))
+                    .with_children(|smoke_root| {
+                        // لایه داخلی نیم‌کره برای عمق و حس سه‌بعدی واقعی دود از تمام زوایای دوربین
+                        smoke_root.spawn((
+                            Mesh3d(hemi_mesh),
+                            MeshMaterial3d(mat_h),
+                            Transform::from_scale(Vec3::splat(0.84)),
+                            NotShadowCaster,
+                        ));
+                    });
             }
             GrenadeZoneKind::Fire => {
                 let fc = ge.fire_core_rgb;

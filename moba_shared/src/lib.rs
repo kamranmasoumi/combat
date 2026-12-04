@@ -608,6 +608,8 @@ impl GameConfig {
         assert!(b.base_defense_alert_radius > 0.0, "bot_ai.base_defense_alert_radius باید مثبت باشد");
         assert!(b.reload_ammo_ratio >= 0.0 && b.reload_ammo_ratio < 1.0, "bot_ai.reload_ammo_ratio باید بین 0 و 1 باشد");
         assert!((1..=5).contains(&b.default_team_size), "bot_ai.default_team_size باید بین 1 تا 5 باشد");
+        assert!(b.shop_check_interval_secs > 0.0, "bot_ai.shop_check_interval_secs باید مثبت باشد");
+        assert!(!b.default_build_order.is_empty(), "bot_ai.default_build_order نباید خالی باشد");
         for (label, p) in [("easy", &b.easy), ("medium", &b.medium), ("hard", &b.hard)] {
             assert!(p.decision_interval_secs > 0.0, "bot_ai.{}.decision_interval_secs باید مثبت باشد", label);
             assert!(p.aim_error_deg >= 0.0, "bot_ai.{}.aim_error_deg نباید منفی باشد", label);
@@ -9903,6 +9905,49 @@ impl SharedFogOfWar {
         let required_rays = ((std::f32::consts::TAU * vision_range) / (min_cell * 0.65)).ceil() as usize;
         let effective_ray_count = ray_count.max(required_rays).clamp(32, 360);
 
+        // بهینه‌سازی حیاتی ۵v۵: فیلتر کردن دیوارهای سنگی و دودهای خارج از برد این منبع دید
+        // و پیش‌محاسبه sin/cos دیوار یک‌بار بیرون از حلقه (حذف کامل لگ هنگام استفاده از TectonicWall)
+        let local_walls: Vec<(f32, f32, f32, f32, f32, f32, f32)> = if self.wall_zones.is_empty() {
+            Vec::new()
+        } else {
+            self.wall_zones
+                .iter()
+                .filter_map(|&(w_pos, w_half_w, w_half_t, w_h, w_yaw)| {
+                    if origin_y > w_pos.y + w_h {
+                        return None;
+                    }
+                    let bound_r = (w_half_w * w_half_w + w_half_t * w_half_t).sqrt();
+                    let max_reach = vision_range + bound_r + 0.5;
+                    let odx = origin.x - w_pos.x;
+                    let odz = origin.z - w_pos.z;
+                    if odx * odx + odz * odz > max_reach * max_reach {
+                        return None;
+                    }
+                    let (sin_y, cos_y) = w_yaw.sin_cos();
+                    Some((w_pos.x, w_pos.z, w_half_w, w_half_t, sin_y, cos_y, bound_r * bound_r))
+                })
+                .collect()
+        };
+        let local_smokes: Vec<(f32, f32, f32)> = if self.smoke_zones.is_empty() {
+            Vec::new()
+        } else {
+            self.smoke_zones
+                .iter()
+                .filter_map(|&(s_pos, s_rad, s_h)| {
+                    if origin_y < s_pos.y - 1.5 || origin_y > s_pos.y + s_h {
+                        return None;
+                    }
+                    let max_reach = vision_range + s_rad + 0.5;
+                    let odx = origin.x - s_pos.x;
+                    let odz = origin.z - s_pos.z;
+                    if odx * odx + odz * odz > max_reach * max_reach {
+                        return None;
+                    }
+                    Some((s_pos.x, s_pos.z, s_rad * s_rad))
+                })
+                .collect()
+        };
+
         for r_i in 0..effective_ray_count {
             let angle = (r_i as f32) * (std::f32::consts::TAU / effective_ray_count as f32);
             let dx = angle.cos();
@@ -9920,15 +9965,14 @@ impl SharedFogOfWar {
                 if observer_in_pit != cell_in_pit {
                     break;
                 }
-                if dist > 0.35 && !self.wall_zones.is_empty() {
+                if dist > 0.35 && !local_walls.is_empty() {
                     let mut blocked_by_wall = false;
-                    for &(w_pos, w_half_w, w_half_t, w_h, w_yaw) in &self.wall_zones {
-                        if origin_y <= w_pos.y + w_h {
-                            let dx = wx - w_pos.x;
-                            let dz = wz - w_pos.z;
-                            let (sin_y, cos_y) = w_yaw.sin_cos();
-                            let local_x = dx * cos_y - dz * sin_y;
-                            let local_z = dx * sin_y + dz * cos_y;
+                    for &(wx0, wz0, w_half_w, w_half_t, sin_y, cos_y, bound_r_sq) in &local_walls {
+                        let ddx = wx - wx0;
+                        let ddz = wz - wz0;
+                        if ddx * ddx + ddz * ddz <= bound_r_sq {
+                            let local_x = ddx * cos_y - ddz * sin_y;
+                            let local_z = ddx * sin_y + ddz * cos_y;
                             if local_x.abs() <= w_half_w && local_z.abs() <= w_half_t {
                                 blocked_by_wall = true;
                                 break;
@@ -9939,16 +9983,14 @@ impl SharedFogOfWar {
                         break;
                     }
                 }
-                if dist > config.combat.smoke_inside_vision_radius && !self.smoke_zones.is_empty() {
+                if dist > config.combat.smoke_inside_vision_radius && !local_smokes.is_empty() {
                     let mut blocked_by_smoke = false;
-                    for &(s_pos, s_rad, s_h) in &self.smoke_zones {
-                        if origin_y >= s_pos.y - 1.5 && origin_y <= s_pos.y + s_h {
-                            let dx_s = wx - s_pos.x;
-                            let dz_s = wz - s_pos.z;
-                            if dx_s * dx_s + dz_s * dz_s <= s_rad * s_rad {
-                                blocked_by_smoke = true;
-                                break;
-                            }
+                    for &(sx0, sz0, s_rad_sq) in &local_smokes {
+                        let dx_s = wx - sx0;
+                        let dz_s = wz - sz0;
+                        if dx_s * dx_s + dz_s * dz_s <= s_rad_sq {
+                            blocked_by_smoke = true;
+                            break;
                         }
                     }
                     if blocked_by_smoke {
@@ -24197,6 +24239,11 @@ fn shared_authoritative_react_system(
             }
             world.laser_hit_pos = final_laser_hit;
         }
+        // در مسابقات چندنفره (۵v۵)، پخش‌کردن محاسبه کامل مه جنگ روی ۳ تیک (۲۰Hz) بار CPU سرور را ۳ برابر کاهش می‌دهد
+        let should_update_fow = world.players.len() <= 2
+            || world.tick <= 2
+            || (world.tick as usize + world.active_slot) % 3 == 0;
+        if should_update_fow {
         if let Some(hero) = config.heroes.get(world.hero_index) {
             let hero_pos = world.soldier_pos;
             let my_team = world.hero_team;
@@ -24363,6 +24410,7 @@ fn shared_authoritative_react_system(
                     );
                 }
             }
+        }
         }
         if let Some(ref mut active_input) = world.active_input {
             active_input.consume_just_pressed();

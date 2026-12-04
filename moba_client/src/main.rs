@@ -5566,15 +5566,8 @@ fn spawn_fx_from_server_event(
                 ));
             }
 
-            // لرزش لگد شلیک فقط برای شلیک‌های نزدیک هیروی خود بازیکن اعمال شود (نه ربات‌ها در لاین‌های دیگر)
-            let dist_to_self = Vec2::new(
-                muzzle_pos.x - render_state.soldier_pos.x,
-                muzzle_pos.z - render_state.soldier_pos.z,
-            )
-            .length();
-            if dist_to_self <= 4.5 && trauma_add > 0.0 {
-                shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
-            }
+            // لرزش دوربین هنگام تیراندازی غیرفعال است (فقط انیمیشن Roar اژدها مجاز به لرزاندن دوربین است)
+            let _ = (trauma_add, trauma_max);
         }
         GameplayFxEvent::BulletTrailSegment {
             start,
@@ -5608,17 +5601,7 @@ fn spawn_fx_from_server_event(
                 vfx_source,
             });
 
-            if target_destroyed && trauma_add > 0.0 {
-                let d_cam = Vec2::new(
-                    impact_pos.x - cam_focus_pos.x,
-                    impact_pos.z - cam_focus_pos.z,
-                )
-                .length();
-                if d_cam < 24.0 {
-                    let falloff = (1.0 - d_cam / 24.0).powi(2);
-                    shake.trauma = (shake.trauma + trauma_add * falloff).min(trauma_max);
-                }
-            }
+            let _ = (target_destroyed, trauma_add, trauma_max);
         }
         GameplayFxEvent::GrenadeExploded {
             pos,
@@ -5644,13 +5627,7 @@ fn spawn_fx_from_server_event(
                 water_y,
                 weapon_source,
             });
-            if trauma_add > 0.0 {
-                let d_cam = Vec2::new(pos.x - cam_focus_pos.x, pos.z - cam_focus_pos.z).length();
-                if d_cam < 28.0 {
-                    let falloff = (1.0 - d_cam / 28.0).powi(2);
-                    shake.trauma = (shake.trauma + trauma_add * falloff).min(trauma_max);
-                }
-            }
+            let _ = (trauma_add, trauma_max);
         }
         GameplayFxEvent::SlideDust { pos } => {
             let rx = render_state.next_fx_rand();

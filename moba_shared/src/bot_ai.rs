@@ -1,6 +1,8 @@
 use crate::{
-    steer_dir_around_obstacles, team_fountain_pos, AuthoritativeWorldState, ClientInputCommand,
-    CollisionGroups, CustomPhysicsWorld, GameConfig, LaneId, TeamId, GROUP_SOLDIER, GROUP_WORLD,
+    fountain_regen_bonus_for_pos, steer_dir_around_obstacles, team_fountain_pos,
+    try_buy_item, try_courier_deliver, try_take_all_stash_to_hero, AuthoritativeWorldState,
+    ClientInputCommand, CollisionGroups, CourierOrder, CustomPhysicsWorld, GameConfig,
+    ItemsConfig, LaneId, TeamId, GROUP_SOLDIER, GROUP_WORLD,
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,8 @@ pub struct BotConfig {
     pub base_defense_alert_radius: f32,
     pub reload_ammo_ratio: f32,
     pub default_team_size: usize,
+    pub shop_check_interval_secs: f32,
+    pub default_build_order: Vec<String>,
     pub easy: BotDifficultyProfile,
     pub medium: BotDifficultyProfile,
     pub hard: BotDifficultyProfile,
@@ -108,6 +112,7 @@ pub struct BotSlotBrain {
     pub unstuck_side: f32,
     pub lane_wp_idx: usize,
     pub smoothed_move_dir: Vec3,
+    pub shop_timer: f32,
     pub rng_state: u32,
 }
 
@@ -130,6 +135,7 @@ impl BotSlotBrain {
             unstuck_side: side,
             lane_wp_idx: 0,
             smoothed_move_dir: Vec3::ZERO,
+            shop_timer: 1.0 + (seed % 10) as f32 * 0.15,
             rng_state: seed.max(1),
         }
     }
@@ -237,6 +243,7 @@ impl BotAiRuntime {
 pub fn step_bot_ai_system(
     time: Res<Time<Fixed>>,
     config: Res<GameConfig>,
+    items_config: Res<ItemsConfig>,
     physics_world: Res<CustomPhysicsWorld>,
     mut world: ResMut<AuthoritativeWorldState>,
     mut bot_ai: ResMut<BotAiRuntime>,
@@ -246,6 +253,7 @@ pub fn step_bot_ai_system(
     }
     step_bot_ai(
         &config,
+        &items_config,
         &physics_world,
         &mut world,
         &mut bot_ai,
@@ -256,6 +264,7 @@ pub fn step_bot_ai_system(
 /// گام کامل سه‌لایه هوش مصنوعی ربات‌ها برای تمام اسلات‌های ربات
 pub fn step_bot_ai(
     config: &GameConfig,
+    items_config: &ItemsConfig,
     physics_world: &CustomPhysicsWorld,
     world: &mut AuthoritativeWorldState,
     bot_ai: &mut BotAiRuntime,
@@ -347,6 +356,94 @@ pub fn step_bot_ai(
             dt,
         );
         world.set_slot_input(slot_idx, cmd);
+
+        // خرید خودکار آیتم‌ها بر اساس ترتیب بیلد در config.ron و ارسال پیک (Courier)
+        bot_ai.slots[slot_idx].shop_timer -= dt;
+        if bot_ai.slots[slot_idx].shop_timer <= 0.0 {
+            bot_ai.slots[slot_idx].shop_timer = config.bot_ai.shop_check_interval_secs;
+            step_bot_shopping(config, items_config, world, slot_idx);
+        }
+    }
+}
+
+fn bot_owns_item(world: &AuthoritativeWorldState, slot_idx: usize, item_id: &str) -> bool {
+    let Some(p) = world.players.get(slot_idx) else {
+        return false;
+    };
+    p.inventory.iter().any(|i| i.item_id == item_id)
+        || p.stash.iter().any(|i| i.item_id == item_id)
+        || p.courier_inventory.iter().any(|i| i.item_id == item_id)
+}
+
+fn step_bot_shopping(
+    config: &GameConfig,
+    items_config: &ItemsConfig,
+    world: &mut AuthoritativeWorldState,
+    slot_idx: usize,
+) {
+    let Some((my_gold, my_pos, my_team, inv_len, stash_len, courier_dead, courier_idle)) =
+        world.players.get(slot_idx).map(|p| {
+            (
+                p.hero_gold,
+                p.soldier_pos,
+                p.hero_team,
+                p.inventory.len(),
+                p.stash.len(),
+                p.courier_is_dead,
+                p.courier_order == CourierOrder::Idle,
+            )
+        })
+    else {
+        return;
+    };
+
+    if inv_len + stash_len < items_config.max_inventory_slots + items_config.max_stash_slots {
+        let mut chosen_to_buy: Option<String> = None;
+        for target_id in &config.bot_ai.default_build_order {
+            if bot_owns_item(world, slot_idx, target_id) {
+                continue;
+            }
+            let Some(def) = items_config.get_item(target_id) else {
+                continue;
+            };
+            if !def.recipe.is_empty() && my_gold < def.cost {
+                for comp_id in &def.recipe {
+                    if !bot_owns_item(world, slot_idx, comp_id) {
+                        if let Some(comp_def) = items_config.get_item(comp_id) {
+                            if my_gold >= comp_def.cost {
+                                chosen_to_buy = Some(comp_id.clone());
+                                break;
+                            }
+                        }
+                    }
+                }
+                if chosen_to_buy.is_some() {
+                    break;
+                }
+            }
+            if my_gold >= def.cost {
+                chosen_to_buy = Some(target_id.clone());
+                break;
+            }
+            break;
+        }
+
+        if let Some(buy_id) = chosen_to_buy {
+            try_buy_item(world, slot_idx, &buy_id, config, items_config);
+        }
+    }
+
+    let has_stash = world
+        .players
+        .get(slot_idx)
+        .is_some_and(|p| !p.stash.is_empty());
+    if has_stash {
+        let in_fountain = fountain_regen_bonus_for_pos(config, my_team, my_pos) > 0.0;
+        if in_fountain {
+            try_take_all_stash_to_hero(world, slot_idx, config, items_config);
+        } else if !courier_dead && courier_idle {
+            try_courier_deliver(world, slot_idx, config, items_config);
+        }
     }
 }
 

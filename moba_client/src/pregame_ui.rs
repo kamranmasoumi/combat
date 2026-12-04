@@ -23,10 +23,11 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::ui::{Pressed, RelativeCursorPosition};
 use bevy::ui_widgets::Button as UiButton;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use crate::bot_match_client::{BotMatchLaunchRequest, PendingBotMatchLaunch};
 use crate::demo_client::PendingDemoLaunch;
 use moba_shared::{
-    parse_recipe_target, GameConfig, GrenadeKind, HeroDef, HeroEnvironmentStatModifier,
-    ItemsConfig, WeaponKind, WeatherKind,
+    parse_recipe_target, BotDifficulty, GameConfig, GrenadeKind, HeroDef,
+    HeroEnvironmentStatModifier, ItemsConfig, TeamId, WeaponKind, WeatherKind,
 };
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
@@ -197,6 +198,12 @@ pub struct PreGameSessionState {
     pub demo_detail_tab: DemoDetailTab,
     pub demo_env_preview_night: bool,
     pub demo_env_preview_weather: WeatherKind,
+    // Play vs Bots modal state
+    pub bot_match_modal_open: bool,
+    pub bot_difficulty: BotDifficulty,
+    pub bot_team_size: usize,
+    pub bot_player_team: TeamId,
+    pub bot_selected_hero_idx: usize,
     pub confirm_modal: Option<ConfirmAction>,
     pub ui_dirty: bool,
 }
@@ -279,6 +286,11 @@ impl Default for PreGameSessionState {
             demo_detail_tab: DemoDetailTab::Arsenal,
             demo_env_preview_night: false,
             demo_env_preview_weather: WeatherKind::Clear,
+            bot_match_modal_open: false,
+            bot_difficulty: BotDifficulty::Medium,
+            bot_team_size: 5,
+            bot_player_team: TeamId::Dawn,
+            bot_selected_hero_idx: 0,
             confirm_modal: None,
             ui_dirty: true,
         }
@@ -483,6 +495,14 @@ enum PreGameBtnAction {
     SetWatchModeFilter(WatchModeFilter),
     SetWatchSort(WatchSortBy),
     ClearWatchFilters,
+    // Play vs Bots actions
+    OpenBotMatchModal,
+    CloseBotMatchModal,
+    SelectBotDifficulty(BotDifficulty),
+    SelectBotTeamSize(usize),
+    SelectBotPlayerTeam(TeamId),
+    SelectBotHero(usize),
+    StartBotMatch,
 }
 
 // =============================================================================
@@ -623,6 +643,7 @@ fn on_enter_pregame(
         mm.ws_poll_sleep_ms,
     );
     state.queue_required = mm.default_queue_required_players;
+    state.bot_team_size = config.bot_ai.default_team_size.clamp(1, 5);
     if !mm.lobby_capacities.contains(&state.create_capacity) {
         state.create_capacity = mm.lobby_capacities[0];
     }
@@ -1964,6 +1985,11 @@ fn handle_pregame_keyboard_system(
             state.ui_dirty = true;
             return;
         }
+        if state.bot_match_modal_open {
+            state.bot_match_modal_open = false;
+            state.ui_dirty = true;
+            return;
+        }
     }
     if keys.just_pressed(KeyCode::Escape) && state.join_target_lobby_id.is_some() {
         state.join_target_lobby_id = None;
@@ -2198,6 +2224,17 @@ fn is_action_allowed_for_active_modal(state: &PreGameSessionState, action: &PreG
             PreGameBtnAction::SendLobbyInvite(_) | PreGameBtnAction::CloseLobbyInviteModal
         );
     }
+    if state.bot_match_modal_open {
+        return matches!(
+            action,
+            PreGameBtnAction::CloseBotMatchModal
+                | PreGameBtnAction::SelectBotDifficulty(_)
+                | PreGameBtnAction::SelectBotTeamSize(_)
+                | PreGameBtnAction::SelectBotPlayerTeam(_)
+                | PreGameBtnAction::SelectBotHero(_)
+                | PreGameBtnAction::StartBotMatch
+        );
+    }
     true
 }
 
@@ -2240,6 +2277,7 @@ fn handle_pregame_buttons_system(
     mut backend: ResMut<BackendClient>,
     mut state: ResMut<PreGameSessionState>,
     mut pending_demo: ResMut<PendingDemoLaunch>,
+    mut pending_bot: ResMut<PendingBotMatchLaunch>,
     updater: Option<Res<crate::updater_client::ClientUpdaterState>>,
     mut app_exit: MessageWriter<AppExit>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -2389,6 +2427,73 @@ fn handle_pregame_buttons_system(
             state.watch_mode_filter = WatchModeFilter::All;
             state.watch_sort = WatchSortBy::HighestMmr;
             state.focused = FocusedInput::None;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::OpenBotMatchModal => {
+            if state.active_match.is_some() {
+                push_notification(
+                    &mut state,
+                    "error",
+                    "ACTIVE MATCH",
+                    "Reconnect or abandon your active match before starting a Bot Match.",
+                    notif_dur,
+                );
+                return;
+            }
+            if state.bot_selected_hero_idx >= config.heroes.len() {
+                state.bot_selected_hero_idx = 0;
+            }
+            state.bot_match_modal_open = true;
+            state.focused = FocusedInput::None;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::CloseBotMatchModal => {
+            state.bot_match_modal_open = false;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::SelectBotDifficulty(diff) => {
+            state.bot_difficulty = diff;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::SelectBotTeamSize(sz) => {
+            state.bot_team_size = sz.clamp(1, 5);
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::SelectBotPlayerTeam(team) => {
+            state.bot_player_team = team;
+            state.ui_dirty = true;
+        }
+        PreGameBtnAction::SelectBotHero(idx) => {
+            if idx < config.heroes.len() {
+                state.bot_selected_hero_idx = idx;
+                state.ui_dirty = true;
+            }
+        }
+        PreGameBtnAction::StartBotMatch => {
+            if state.active_match.is_some() {
+                push_notification(
+                    &mut state,
+                    "error",
+                    "ACTIVE MATCH",
+                    "Reconnect or abandon your active match before starting a Bot Match.",
+                    notif_dur,
+                );
+                return;
+            }
+            if config.heroes.is_empty() {
+                return;
+            }
+            let hero_idx = state.bot_selected_hero_idx.min(config.heroes.len() - 1);
+            let hero_id = config.heroes[hero_idx].id.clone();
+            state.bot_match_modal_open = false;
+            backend.stop_matchmaking();
+            backend.disconnect_lobby_ws();
+            pending_bot.0 = Some(BotMatchLaunchRequest {
+                hero_id,
+                player_team: state.bot_player_team,
+                difficulty: state.bot_difficulty,
+                team_size: state.bot_team_size.clamp(1, 5),
+            });
             state.ui_dirty = true;
         }
         PreGameBtnAction::SwitchAuthMode(mode) => {
@@ -3342,6 +3447,9 @@ fn rebuild_pregame_ui_system(
         }
         if state.lobby_invite_modal_open {
             spawn_lobby_invite_modal(parent, &state);
+        }
+        if state.bot_match_modal_open {
+            spawn_bot_match_modal(parent, &state, &config, &hero_portraits);
         }
         if !state.pending_party_invites.is_empty()
             || !state.pending_lobby_invites.is_empty()
@@ -4686,11 +4794,20 @@ fn spawn_hub_screen(
                     } else {
                         spawn_sized_button(
                             btns,
+                            "PLAY VS BOTS",
+                            PreGameBtnAction::OpenBotMatchModal,
+                            Color::srgba(0.08, 0.24, 0.34, 0.94),
+                            Color::srgb(0.36, 0.86, 0.98),
+                            172.0,
+                            62.0,
+                        );
+                        spawn_sized_button(
+                            btns,
                             "CREATE LOBBY",
                             PreGameBtnAction::OpenCreateLobbyModal,
                             Color::srgba(0.04, 0.24, 0.22, 0.92),
                             Color::srgb(0.24, 0.92, 0.76),
-                            218.0,
+                            184.0,
                             62.0,
                         );
                         let (find_lbl, find_act, find_bg, find_bdr) = if show_party_controls {
@@ -4744,7 +4861,7 @@ fn spawn_hub_screen(
                             find_act,
                             find_bg,
                             find_bdr,
-                            248.0,
+                            212.0,
                             62.0,
                         );
                     }
@@ -6613,6 +6730,350 @@ fn spawn_lobby_invite_modal(parent: &mut ChildSpawnerCommands, state: &PreGameSe
                         });
                     }
                 }
+            });
+        });
+}
+
+
+fn spawn_bot_match_modal(
+    parent: &mut ChildSpawnerCommands,
+    state: &PreGameSessionState,
+    config: &GameConfig,
+    hero_portraits: &MenuHeroPortraitCache,
+) {
+    let gold = Color::srgb(0.98, 0.82, 0.30);
+    let cyan = Color::srgb(0.34, 0.90, 0.98);
+    let emerald = Color::srgb(0.28, 0.96, 0.60);
+    let amber = Color::srgb(0.98, 0.64, 0.28);
+    let sel_hero_idx = state
+        .bot_selected_hero_idx
+        .min(config.heroes.len().saturating_sub(1));
+    let sel_hero_name = config
+        .heroes
+        .get(sel_hero_idx)
+        .map(|h| h.display_name.to_uppercase())
+        .unwrap_or_else(|| "HERO".to_string());
+
+    parent
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.03, 0.04, 0.76)),
+        ))
+        .with_children(|ov| {
+            ov.spawn((
+                Node {
+                    width: Val::Px(580.0),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(14.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.025, 0.088, 0.105, 0.98)),
+                BorderColor::all(cyan),
+            ))
+            .with_children(|modal| {
+                // Header
+                modal
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::bottom(Val::Px(8.0)),
+                        border: UiRect::bottom(Val::Px(1.0)),
+                        ..default()
+                    })
+                    .with_children(|hdr| {
+                        hdr.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(2.0),
+                            ..default()
+                        })
+                        .with_children(|t| {
+                            t.spawn((
+                                Text::new("PLAY VS BOTS // SOLO SKIRMISH"),
+                                TextFont { font_size: FontSize::Px(19.0), ..default() },
+                                TextColor(Color::WHITE),
+                            ));
+                            t.spawn((
+                                Text::new("Full match rules with Fog of War, Shop, Courier, Turrets & Roshan Pit."),
+                                TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                TextColor(Color::srgb(0.68, 0.86, 0.86)),
+                            ));
+                        });
+                        spawn_sized_button(
+                            hdr,
+                            "X",
+                            PreGameBtnAction::CloseBotMatchModal,
+                            Color::srgba(0.10, 0.20, 0.24, 0.90),
+                            Color::srgb(0.40, 0.72, 0.72),
+                            30.0,
+                            28.0,
+                        );
+                    });
+
+                // 1. BOT DIFFICULTY
+                modal
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0),
+                        ..default()
+                    })
+                    .with_children(|sec| {
+                        sec.spawn((
+                            Text::new("BOT DIFFICULTY"),
+                            TextFont { font_size: FontSize::Px(11.0), ..default() },
+                            TextColor(Color::srgb(0.68, 0.86, 0.84)),
+                        ));
+                        sec.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            for (diff, lbl, col) in [
+                                (BotDifficulty::Easy, "EASY", emerald),
+                                (BotDifficulty::Medium, "MEDIUM", gold),
+                                (BotDifficulty::Hard, "HARD", Color::srgb(0.98, 0.42, 0.40)),
+                            ] {
+                                let sel = state.bot_difficulty == diff;
+                                spawn_sized_button(
+                                    row,
+                                    lbl,
+                                    PreGameBtnAction::SelectBotDifficulty(diff),
+                                    if sel {
+                                        col.with_alpha(0.28)
+                                    } else {
+                                        Color::srgb(0.04, 0.12, 0.15)
+                                    },
+                                    if sel {
+                                        col
+                                    } else {
+                                        Color::srgba(0.24, 0.50, 0.52, 0.60)
+                                    },
+                                    170.0,
+                                    36.0,
+                                );
+                            }
+                        });
+                    });
+
+                // 2. FORMAT & SIDE
+                modal
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        column_gap: Val::Px(14.0),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        // FORMAT (1v1 / 3v3 / 5v5)
+                        row.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|fcol| {
+                            fcol.spawn((
+                                Text::new("MATCH FORMAT"),
+                                TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                TextColor(Color::srgb(0.68, 0.86, 0.84)),
+                            ));
+                            fcol.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|frow| {
+                                for sz in [1usize, 3, 5] {
+                                    let sel = state.bot_team_size == sz;
+                                    spawn_sized_button(
+                                        frow,
+                                        &format!("{}v{}", sz, sz),
+                                        PreGameBtnAction::SelectBotTeamSize(sz),
+                                        if sel {
+                                            Color::srgb(0.09, 0.42, 0.36)
+                                        } else {
+                                            Color::srgb(0.04, 0.12, 0.15)
+                                        },
+                                        if sel {
+                                            Color::srgb(0.32, 0.96, 0.82)
+                                        } else {
+                                            Color::srgba(0.24, 0.50, 0.52, 0.60)
+                                        },
+                                        80.0,
+                                        34.0,
+                                    );
+                                }
+                            });
+                        });
+
+                        // TEAM SIDE
+                        row.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|tcol| {
+                            tcol.spawn((
+                                Text::new("YOUR TEAM"),
+                                TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                TextColor(Color::srgb(0.68, 0.86, 0.84)),
+                            ));
+                            tcol.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|trow| {
+                                let is_dawn = state.bot_player_team != TeamId::Dusk;
+                                spawn_sized_button(
+                                    trow,
+                                    "DAWN",
+                                    PreGameBtnAction::SelectBotPlayerTeam(TeamId::Dawn),
+                                    if is_dawn {
+                                        emerald.with_alpha(0.26)
+                                    } else {
+                                        Color::srgb(0.04, 0.12, 0.15)
+                                    },
+                                    if is_dawn {
+                                        emerald
+                                    } else {
+                                        Color::srgba(0.24, 0.50, 0.52, 0.60)
+                                    },
+                                    122.0,
+                                    34.0,
+                                );
+                                spawn_sized_button(
+                                    trow,
+                                    "DUSK",
+                                    PreGameBtnAction::SelectBotPlayerTeam(TeamId::Dusk),
+                                    if !is_dawn {
+                                        amber.with_alpha(0.26)
+                                    } else {
+                                        Color::srgb(0.04, 0.12, 0.15)
+                                    },
+                                    if !is_dawn {
+                                        amber
+                                    } else {
+                                        Color::srgba(0.24, 0.50, 0.52, 0.60)
+                                    },
+                                    122.0,
+                                    34.0,
+                                );
+                            });
+                        });
+                    });
+
+                // 3. HERO PICKER
+                modal
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(7.0),
+                        ..default()
+                    })
+                    .with_children(|hsec| {
+                        hsec.spawn((
+                            Text::new(format!("YOUR HERO  //  {}", sel_hero_name)),
+                            TextFont { font_size: FontSize::Px(11.5), ..default() },
+                            TextColor(gold),
+                        ));
+                        hsec.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(8.0),
+                            row_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|grid| {
+                            for (idx, hero) in config.heroes.iter().enumerate() {
+                                let sel = idx == sel_hero_idx;
+                                grid.spawn((
+                                    UiButton,
+                                    Hovered::default(),
+                                    Node {
+                                        padding: UiRect::all(Val::Px(2.0)),
+                                        border: UiRect::all(Val::Px(if sel { 2.0 } else { 1.0 })),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(if sel {
+                                        gold.with_alpha(0.22)
+                                    } else {
+                                        Color::srgba(0.04, 0.11, 0.14, 0.90)
+                                    }),
+                                    BorderColor::all(if sel {
+                                        gold
+                                    } else {
+                                        Color::srgba(0.24, 0.52, 0.54, 0.55)
+                                    }),
+                                    PreGameBtnAction::SelectBotHero(idx),
+                                ))
+                                .with_children(|btn| {
+                                    spawn_hero_portrait_frame(
+                                        btn,
+                                        Some(hero),
+                                        hero_portraits,
+                                        52.0,
+                                        config.main_menu.hero_icon_border_radius_px,
+                                        if sel { gold } else { Color::srgba(0.30, 0.62, 0.64, 0.65) },
+                                        if sel { 2.0 } else { 1.2 },
+                                        None,
+                                    );
+                                });
+                            }
+                        });
+                    });
+
+                // Footer buttons
+                modal
+                    .spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        column_gap: Val::Px(12.0),
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..default()
+                    })
+                    .with_children(|btns| {
+                        spawn_sized_button(
+                            btns,
+                            "CANCEL",
+                            PreGameBtnAction::CloseBotMatchModal,
+                            Color::srgba(0.06, 0.16, 0.19, 0.94),
+                            Color::srgb(0.32, 0.58, 0.62),
+                            210.0,
+                            46.0,
+                        );
+                        spawn_sized_button(
+                            btns,
+                            "START BOT MATCH",
+                            PreGameBtnAction::StartBotMatch,
+                            Color::srgba(0.66, 0.48, 0.10, 0.96),
+                            gold,
+                            300.0,
+                            46.0,
+                        );
+                    });
             });
         });
 }

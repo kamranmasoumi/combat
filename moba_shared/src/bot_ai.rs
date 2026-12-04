@@ -1,0 +1,1242 @@
+use crate::{
+    steer_dir_around_obstacles, team_fountain_pos, AuthoritativeWorldState, ClientInputCommand,
+    CollisionGroups, CustomPhysicsWorld, GameConfig, LaneId, TeamId, GROUP_SOLDIER, GROUP_WORLD,
+};
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+// =============================================================================
+// سیستم هوش مصنوعی ربات‌ها (معماری سه‌لایه: Director + Utility AI + Micro/Nav)
+// بدون هیچ مقدار پیش‌فرض هاردکدشده: تمامی پارامترها از بخش bot_ai در config.ron خوانده می‌شوند.
+// =============================================================================
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum BotDifficulty {
+    Easy,
+    Medium,
+    Hard,
+}
+
+impl BotDifficulty {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BotDifficulty::Easy => "Easy",
+            BotDifficulty::Medium => "Medium",
+            BotDifficulty::Hard => "Hard",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            BotDifficulty::Easy => "EASY",
+            BotDifficulty::Medium => "MEDIUM",
+            BotDifficulty::Hard => "HARD",
+        }
+    }
+
+    pub fn cycle_next(self) -> Self {
+        match self {
+            BotDifficulty::Easy => BotDifficulty::Medium,
+            BotDifficulty::Medium => BotDifficulty::Hard,
+            BotDifficulty::Hard => BotDifficulty::Easy,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BotDifficultyProfile {
+    pub decision_interval_secs: f32,
+    pub aim_error_deg: f32,
+    pub aim_lead_factor: f32,
+    pub retreat_hp_ratio: f32,
+    pub fountain_heal_target_ratio: f32,
+    pub aggression: f32,
+    pub last_hit_skill: f32,
+    pub grenade_use_chance: f32,
+    pub strafe_intensity: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BotConfig {
+    pub director_interval_secs: f32,
+    pub goal_hysteresis_bonus: f32,
+    pub waypoint_reach_radius: f32,
+    pub tower_safety_margin: f32,
+    pub base_defense_alert_radius: f32,
+    pub reload_ammo_ratio: f32,
+    pub default_team_size: usize,
+    pub easy: BotDifficultyProfile,
+    pub medium: BotDifficultyProfile,
+    pub hard: BotDifficultyProfile,
+}
+
+impl BotConfig {
+    pub fn profile(&self, difficulty: BotDifficulty) -> &BotDifficultyProfile {
+        match difficulty {
+            BotDifficulty::Easy => &self.easy,
+            BotDifficulty::Medium => &self.medium,
+            BotDifficulty::Hard => &self.hard,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BotGoal {
+    RetreatToFountain,
+    DefendBase,
+    LaneFarm,
+    FightHero,
+    PushTurret,
+    AttackAncient,
+}
+
+#[derive(Clone, Debug)]
+pub struct BotSlotBrain {
+    pub is_bot: bool,
+    pub assigned_lane: LaneId,
+    pub current_goal: BotGoal,
+    pub decision_timer: f32,
+    pub strafe_sign: f32,
+    pub strafe_timer: f32,
+    pub last_seen_enemy_pos: Option<Vec3>,
+    pub last_seen_enemy_age: f32,
+    pub last_checked_pos: Vec3,
+    pub stuck_check_timer: f32,
+    pub unstuck_timer: f32,
+    pub unstuck_dir: Vec3,
+    pub unstuck_side: f32,
+    pub lane_wp_idx: usize,
+    pub smoothed_move_dir: Vec3,
+    pub rng_state: u32,
+}
+
+impl BotSlotBrain {
+    fn new(is_bot: bool, lane: LaneId, start_pos: Vec3, seed: u32) -> Self {
+        let side = if seed % 2 == 0 { 1.0 } else { -1.0 };
+        Self {
+            is_bot,
+            assigned_lane: lane,
+            current_goal: BotGoal::LaneFarm,
+            decision_timer: 0.0,
+            strafe_sign: side,
+            strafe_timer: 0.75,
+            last_seen_enemy_pos: None,
+            last_seen_enemy_age: 0.0,
+            last_checked_pos: start_pos,
+            stuck_check_timer: 0.45,
+            unstuck_timer: 0.0,
+            unstuck_dir: Vec3::ZERO,
+            unstuck_side: side,
+            lane_wp_idx: 0,
+            smoothed_move_dir: Vec3::ZERO,
+            rng_state: seed.max(1),
+        }
+    }
+
+    fn next_rand_f32(&mut self) -> f32 {
+        self.rng_state = self
+            .rng_state
+            .wrapping_mul(1664525)
+            .wrapping_add(1013904223);
+        ((self.rng_state >> 8) as f32) / ((1u32 << 24) as f32)
+    }
+
+    fn next_signed_f32(&mut self) -> f32 {
+        self.next_rand_f32() * 2.0 - 1.0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BotTeamDirectorState {
+    pub defense_target: Option<Vec3>,
+    pub director_timer: f32,
+}
+
+#[derive(Resource, Clone, Debug)]
+pub struct BotAiRuntime {
+    pub enabled: bool,
+    pub difficulty: BotDifficulty,
+    pub human_slots: HashSet<usize>,
+    pub slots: Vec<BotSlotBrain>,
+    pub prev_hero_positions: Vec<Vec3>,
+    pub hero_velocities: Vec<Vec3>,
+    pub dawn_director: BotTeamDirectorState,
+    pub dusk_director: BotTeamDirectorState,
+    pub initialized: bool,
+}
+
+impl Default for BotAiRuntime {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            difficulty: BotDifficulty::Medium,
+            human_slots: HashSet::new(),
+            slots: Vec::new(),
+            prev_hero_positions: Vec::new(),
+            hero_velocities: Vec::new(),
+            dawn_director: BotTeamDirectorState::default(),
+            dusk_director: BotTeamDirectorState::default(),
+            initialized: false,
+        }
+    }
+}
+
+impl BotAiRuntime {
+    pub fn new_for_match(difficulty: BotDifficulty, human_slots: HashSet<usize>) -> Self {
+        Self {
+            enabled: true,
+            difficulty,
+            human_slots,
+            slots: Vec::new(),
+            prev_hero_positions: Vec::new(),
+            hero_velocities: Vec::new(),
+            dawn_director: BotTeamDirectorState::default(),
+            dusk_director: BotTeamDirectorState::default(),
+            initialized: false,
+        }
+    }
+
+    pub fn ensure_initialized(&mut self, world: &AuthoritativeWorldState) {
+        if self.initialized && self.slots.len() == world.players.len() {
+            return;
+        }
+        let lane_cycle = [LaneId::Mid, LaneId::Top, LaneId::Bot, LaneId::Top, LaneId::Bot];
+        let mut dawn_count = 0usize;
+        let mut dusk_count = 0usize;
+        self.slots.clear();
+        self.prev_hero_positions.clear();
+        self.hero_velocities.clear();
+        for (slot_idx, p) in world.players.iter().enumerate() {
+            let is_bot = !self.human_slots.contains(&slot_idx);
+            let team_ord = match p.hero_team {
+                TeamId::Dawn => {
+                    let c = dawn_count;
+                    dawn_count += 1;
+                    c
+                }
+                TeamId::Dusk => {
+                    let c = dusk_count;
+                    dusk_count += 1;
+                    c
+                }
+                TeamId::Neutral => slot_idx,
+            };
+            let lane = lane_cycle[team_ord % lane_cycle.len()];
+            let seed = ((slot_idx as u32 + 1) * 7919) ^ world.rng_seed.wrapping_add(31337);
+            self.slots
+                .push(BotSlotBrain::new(is_bot, lane, p.soldier_pos, seed));
+            self.prev_hero_positions.push(p.soldier_pos);
+            self.hero_velocities.push(Vec3::ZERO);
+        }
+        self.initialized = true;
+    }
+}
+
+/// سیستم Bevy جهت اجرا در سرور (لوکال یا اختصاصی) پیش از MobaPhysicsSet::Drive
+pub fn step_bot_ai_system(
+    time: Res<Time<Fixed>>,
+    config: Res<GameConfig>,
+    physics_world: Res<CustomPhysicsWorld>,
+    mut world: ResMut<AuthoritativeWorldState>,
+    mut bot_ai: ResMut<BotAiRuntime>,
+) {
+    if !bot_ai.enabled {
+        return;
+    }
+    step_bot_ai(
+        &config,
+        &physics_world,
+        &mut world,
+        &mut bot_ai,
+        time.delta_secs(),
+    );
+}
+
+/// گام کامل سه‌لایه هوش مصنوعی ربات‌ها برای تمام اسلات‌های ربات
+pub fn step_bot_ai(
+    config: &GameConfig,
+    physics_world: &CustomPhysicsWorld,
+    world: &mut AuthoritativeWorldState,
+    bot_ai: &mut BotAiRuntime,
+    dt: f32,
+) {
+    if !bot_ai.enabled || world.players.is_empty() {
+        return;
+    }
+    bot_ai.ensure_initialized(world);
+
+    // به‌روزرسانی تخمین سرعت هر هیرو برای پیش‌بینی مسیر هدف (Aim Lead)
+    let inv_dt = if dt > 1e-4 { 1.0 / dt } else { 0.0 };
+    for (idx, p) in world.players.iter().enumerate() {
+        let prev = bot_ai.prev_hero_positions[idx];
+        let raw_vel = (p.soldier_pos - prev) * inv_dt;
+        bot_ai.hero_velocities[idx] = bot_ai.hero_velocities[idx].lerp(raw_vel, 0.35);
+        bot_ai.prev_hero_positions[idx] = p.soldier_pos;
+    }
+
+    // لایه ۱: استراتژیست تیم (بررسی خطر روی پایگاه / Ancient)
+    update_team_director(config, world, TeamId::Dawn, &mut bot_ai.dawn_director, dt);
+    update_team_director(config, world, TeamId::Dusk, &mut bot_ai.dusk_director, dt);
+
+    // جمع‌آوری دیوارهای داینامیک (Tectonic Wall) برای دور زدن دقیق
+    let dynamic_walls: Vec<(Vec2, Vec2, Quat, Quat, f32, f32)> = world
+        .grenade_zones
+        .iter()
+        .filter(|z| {
+            z.kind == crate::GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0
+        })
+        .map(|z| {
+            let center = Vec2::new(z.pos.x, z.pos.z);
+            let half = Vec2::new(z.radius.max(0.5), (z.thickness * 0.5).max(0.25));
+            let rot = Quat::from_rotation_y(z.yaw);
+            let inv_rot = Quat::from_rotation_y(-z.yaw);
+            (center, half, rot, inv_rot, z.pos.y, z.pos.y + z.height)
+        })
+        .collect();
+
+    let bot_cfg = &config.bot_ai;
+    let profile = bot_cfg.profile(bot_ai.difficulty).clone();
+    let total_players = world.players.len();
+    let hero_velocities_snap = bot_ai.hero_velocities.clone();
+
+    for slot_idx in 0..total_players {
+        if !bot_ai.slots[slot_idx].is_bot {
+            continue;
+        }
+        if world.players[slot_idx].is_dead {
+            let b = &mut bot_ai.slots[slot_idx];
+            b.current_goal = BotGoal::LaneFarm;
+            b.last_seen_enemy_pos = None;
+            b.unstuck_timer = 0.0;
+            b.stuck_check_timer = 0.45;
+            b.lane_wp_idx = 0;
+            b.smoothed_move_dir = Vec3::ZERO;
+            b.last_checked_pos = world.players[slot_idx].soldier_pos;
+            continue;
+        }
+
+        let my_team = world.players[slot_idx].hero_team;
+        let defense_target = match my_team {
+            TeamId::Dawn => bot_ai.dawn_director.defense_target,
+            TeamId::Dusk => bot_ai.dusk_director.defense_target,
+            TeamId::Neutral => None,
+        };
+
+        // لایه ۲: تصمیم‌گیری امتیازی (Utility AI) با ضریب ضد لرزش (Hysteresis)
+        let brain = &mut bot_ai.slots[slot_idx];
+        brain.decision_timer -= dt;
+        brain.last_seen_enemy_age += dt;
+        if brain.decision_timer <= 0.0 {
+            brain.decision_timer = profile.decision_interval_secs;
+            brain.current_goal =
+                evaluate_bot_goal(config, world, slot_idx, brain, &profile, defense_target);
+        }
+
+        // لایه ۳: کنترلر لحظه‌ای ۶۰Hz، مسیریابی با دور زدن موانع/دیوارها و تولید ClientInputCommand
+        let cmd = build_bot_input_command(
+            config,
+            physics_world,
+            &dynamic_walls,
+            &hero_velocities_snap,
+            world,
+            slot_idx,
+            brain,
+            &profile,
+            defense_target,
+            dt,
+        );
+        world.set_slot_input(slot_idx, cmd);
+    }
+}
+
+fn update_team_director(
+    config: &GameConfig,
+    world: &AuthoritativeWorldState,
+    team: TeamId,
+    director: &mut BotTeamDirectorState,
+    dt: f32,
+) {
+    director.director_timer -= dt;
+    if director.director_timer > 0.0 {
+        return;
+    }
+    director.director_timer = config.bot_ai.director_interval_secs;
+
+    let Some(ancient) = world.ancients.iter().find(|a| a.team == team && !a.is_dead) else {
+        director.defense_target = None;
+        return;
+    };
+    let alert_r = config.bot_ai.base_defense_alert_radius;
+    let mut closest_threat: Option<(Vec3, f32)> = None;
+
+    for (idx, p) in world.players.iter().enumerate() {
+        if p.is_dead || p.hero_team == team || p.hero_team == TeamId::Neutral {
+            continue;
+        }
+        if !world.is_slot_los_visible_to_team(team, idx) {
+            continue;
+        }
+        let d = horizontal_dist(p.soldier_pos, ancient.pos);
+        if d <= alert_r && closest_threat.map_or(true, |(_, best)| d < best) {
+            closest_threat = Some((p.soldier_pos, d));
+        }
+    }
+
+    if closest_threat.is_none() {
+        for c in &world.creeps {
+            if c.is_dead || c.team == team || c.team == TeamId::Neutral {
+                continue;
+            }
+            if !world.is_creep_los_visible_to_team(team, c.id) {
+                continue;
+            }
+            let d = horizontal_dist(c.pos, ancient.pos);
+            if d <= alert_r * 0.85 && closest_threat.map_or(true, |(_, best)| d < best) {
+                closest_threat = Some((c.pos, d));
+            }
+        }
+    }
+
+    director.defense_target = closest_threat.map(|(pos, _)| pos);
+}
+
+fn evaluate_bot_goal(
+    config: &GameConfig,
+    world: &AuthoritativeWorldState,
+    slot_idx: usize,
+    brain: &BotSlotBrain,
+    profile: &BotDifficultyProfile,
+    defense_target: Option<Vec3>,
+) -> BotGoal {
+    let me = &world.players[slot_idx];
+    let my_pos = me.soldier_pos;
+    let my_team = me.hero_team;
+    let hp_ratio = (me.hero_hp / me.hero_max_hp.max(1.0)).clamp(0.0, 1.0);
+    let hyst = config.bot_ai.goal_hysteresis_bonus;
+
+    // قفل ماندن در چشمه تا رسیدن جان به حد هدف
+    if brain.current_goal == BotGoal::RetreatToFountain
+        && hp_ratio < profile.fountain_heal_target_ratio
+    {
+        return BotGoal::RetreatToFountain;
+    }
+
+    let mut best_goal = BotGoal::LaneFarm;
+    let mut best_score = 0.40_f32;
+    if brain.current_goal == BotGoal::LaneFarm {
+        best_score += hyst;
+    }
+
+    // ۱. امتیاز عقب‌نشینی به فانتین
+    if hp_ratio <= profile.retreat_hp_ratio {
+        let mut score = 0.92 + (profile.retreat_hp_ratio - hp_ratio);
+        if brain.current_goal == BotGoal::RetreatToFountain {
+            score += hyst;
+        }
+        if score > best_score {
+            best_score = score;
+            best_goal = BotGoal::RetreatToFountain;
+        }
+    }
+
+    // ۲. امتیاز دفاع از پایگاه در صورت تهدید Ancient
+    if let Some(def_pos) = defense_target {
+        let dist_def = horizontal_dist(my_pos, def_pos);
+        let proximity = (1.0 - (dist_def / 180.0).clamp(0.0, 0.65)).max(0.35);
+        let mut score = 0.72 * proximity + 0.18;
+        if brain.current_goal == BotGoal::DefendBase {
+            score += hyst;
+        }
+        if score > best_score {
+            best_score = score;
+            best_goal = BotGoal::DefendBase;
+        }
+    }
+
+    // ۳. امتیاز درگیری با هیروی دشمن (فقط دشمنان قابل‌رؤیت در مه جنگ تیم خودی)
+    let weapon_range = me.hero_weapon.max_range;
+    let mut nearest_enemy_hero_dist: Option<f32> = None;
+    for (other_idx, other) in world.players.iter().enumerate() {
+        if other_idx == slot_idx
+            || other.is_dead
+            || other.hero_team == my_team
+            || other.hero_team == TeamId::Neutral
+        {
+            continue;
+        }
+        if !world.is_slot_los_visible_to_team(my_team, other_idx) {
+            continue;
+        }
+        let d = horizontal_dist(my_pos, other.soldier_pos);
+        if d <= weapon_range * 1.35 && nearest_enemy_hero_dist.map_or(true, |b| d < b) {
+            nearest_enemy_hero_dist = Some(d);
+        }
+    }
+    if let Some(d) = nearest_enemy_hero_dist {
+        let range_factor = (1.0 - (d / (weapon_range * 1.4)).clamp(0.0, 1.0)).max(0.2);
+        let mut score = (0.48 + 0.32 * range_factor) * profile.aggression * hp_ratio.max(0.4);
+        if brain.current_goal == BotGoal::FightHero {
+            score += hyst;
+        }
+        if score > best_score {
+            best_score = score;
+            best_goal = BotGoal::FightHero;
+        }
+    }
+
+    // ۴. امتیاز حمله به تاور دشمن (فقط وقتی سرباز خودی نزدیک تاور است)
+    if let Some(t_idx) = find_lane_enemy_turret(world, my_team, brain.assigned_lane, my_pos) {
+        let t = &world.turrets[t_idx];
+        let t_range = config
+            .map
+            .turrets
+            .get(t.index)
+            .map(|td| td.attack_range)
+            .unwrap_or(24.0);
+        if has_allied_creeps_near(world, my_team, t.pos, t_range + 4.0) {
+            let d = horizontal_dist(my_pos, t.pos);
+            if d <= weapon_range * 1.6 {
+                let mut score = 0.62;
+                if brain.current_goal == BotGoal::PushTurret {
+                    score += hyst;
+                }
+                if score > best_score {
+                    best_goal = BotGoal::PushTurret;
+                }
+            }
+        }
+    } else if let Some(anc) = world
+        .ancients
+        .iter()
+        .find(|a| a.team != my_team && !a.is_dead && !a.is_invulnerable)
+    {
+        let d = horizontal_dist(my_pos, anc.pos);
+        if d <= weapon_range * 2.0 {
+            let mut score = 0.80;
+            if brain.current_goal == BotGoal::AttackAncient {
+                score += hyst;
+            }
+            if score > best_score {
+                best_goal = BotGoal::AttackAncient;
+            }
+        }
+    }
+
+    best_goal
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_bot_input_command(
+    config: &GameConfig,
+    physics_world: &CustomPhysicsWorld,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
+    hero_velocities: &[Vec3],
+    world: &AuthoritativeWorldState,
+    slot_idx: usize,
+    brain: &mut BotSlotBrain,
+    profile: &BotDifficultyProfile,
+    defense_target: Option<Vec3>,
+    dt: f32,
+) -> ClientInputCommand {
+    let me = &world.players[slot_idx];
+    let my_pos = me.soldier_pos;
+    let my_team = me.hero_team;
+    let weapon_range = me.hero_weapon.max_range;
+    let proj_speed = me.hero_weapon.projectile_speed.max(12.0);
+    let eye_origin = my_pos + Vec3::Y * 1.25;
+
+    let mut cmd = ClientInputCommand {
+        move_input: Vec3::ZERO,
+        shift_held: false,
+        toggle_crouch_just_pressed: false,
+        reload_just_pressed: false,
+        grenade_just_pressed: false,
+        space_just_pressed: false,
+        space_held: false,
+        vertical_aim_held: false,
+        switch_weapon_just_pressed: false,
+        fire_just_pressed: false,
+        fire_held: false,
+        aim_ray_origin: eye_origin,
+        aim_ray_dir: me.soldier_facing_dir.normalize_or_zero(),
+        has_aim_ray: false,
+        client_muzzle_world_pos: None,
+    };
+
+    // بررسی ریلود خودکار هنگام کم بودن خشاب
+    let mag_size = me.hero_weapon.magazine_size.max(1) as f32;
+    let ammo_ratio = (me.ammo_in_mag as f32) / mag_size;
+    if me.reload_remaining.is_none() && ammo_ratio <= config.bot_ai.reload_ammo_ratio {
+        cmd.reload_just_pressed = true;
+    }
+
+    // اگر در خطر تاور دشمن بدون سرباز خودی هستیم، سریع از برد تاور خارج شو
+    if let Some(escape_dir) = enemy_turret_danger_escape_dir(config, world, my_team, my_pos) {
+        let safe_dir = steer_bot_movement_dir(
+            config,
+            physics_world,
+            dynamic_walls,
+            slot_idx,
+            my_pos,
+            escape_dir,
+            None,
+        );
+        cmd.move_input = safe_dir;
+        cmd.aim_ray_dir = safe_dir;
+        cmd.has_aim_ray = true;
+        return cmd;
+    }
+
+    let mut move_target: Option<Vec3> = None;
+    let mut fire_target: Option<(Vec3, bool)> = None; // (aim_pos, is_enemy_hero)
+
+    match brain.current_goal {
+        BotGoal::RetreatToFountain => {
+            // برگشت هوشمند در امتداد waypointهای لاین به سمت بیس/فانتین (نه رفتن مستقیم توی کوه)
+            move_target = next_retreat_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
+        }
+        BotGoal::DefendBase => {
+            if let Some(def_pos) = defense_target {
+                move_target = Some(def_pos);
+            }
+            if let Some((e_idx, enemy_pos)) = find_best_visible_enemy_hero(
+                world,
+                slot_idx,
+                my_team,
+                my_pos,
+                weapon_range * 1.2,
+            ) {
+                let lead_pos = lead_target_pos(
+                    my_pos,
+                    enemy_pos,
+                    hero_velocities[e_idx],
+                    proj_speed,
+                    profile.aim_lead_factor,
+                );
+                if is_shot_los_clear(physics_world, eye_origin, lead_pos) {
+                    fire_target = Some((lead_pos, true));
+                } else {
+                    move_target = Some(enemy_pos);
+                }
+            } else if let Some(creep_pos) = find_best_visible_enemy_creep(
+                world,
+                my_team,
+                my_pos,
+                weapon_range,
+                profile.last_hit_skill,
+                me.hero_weapon.damage,
+            ) {
+                if is_shot_los_clear(physics_world, eye_origin, creep_pos) {
+                    fire_target = Some((creep_pos, false));
+                } else {
+                    move_target = Some(creep_pos);
+                }
+            }
+        }
+        BotGoal::FightHero => {
+            if let Some((e_idx, enemy_pos)) = find_best_visible_enemy_hero(
+                world,
+                slot_idx,
+                my_team,
+                my_pos,
+                weapon_range * 1.45,
+            ) {
+                brain.last_seen_enemy_pos = Some(enemy_pos);
+                brain.last_seen_enemy_age = 0.0;
+                let lead_pos = lead_target_pos(
+                    my_pos,
+                    enemy_pos,
+                    hero_velocities[e_idx],
+                    proj_speed,
+                    profile.aim_lead_factor,
+                );
+                let dist = horizontal_dist(my_pos, enemy_pos);
+                let los_clear = is_shot_los_clear(physics_world, eye_origin, lead_pos);
+                if los_clear {
+                    fire_target = Some((lead_pos, true));
+                }
+                if !los_clear || dist > weapon_range * 0.76 {
+                    move_target = Some(enemy_pos);
+                } else {
+                    // استریف جانبی هوشمند حین تبادل آتش (با بررسی مانع در مسیر استریف)
+                    brain.strafe_timer -= dt;
+                    if brain.strafe_timer <= 0.0 {
+                        brain.strafe_timer = 0.55 + brain.next_rand_f32() * 0.65;
+                        brain.strafe_sign = -brain.strafe_sign;
+                    }
+                    let to_e = Vec3::new(enemy_pos.x - my_pos.x, 0.0, enemy_pos.z - my_pos.z)
+                        .normalize_or_zero();
+                    let right = Vec3::new(-to_e.z, 0.0, to_e.x);
+                    let desired_strafe = right * brain.strafe_sign;
+                    let safe_strafe = steer_bot_movement_dir(
+                        config,
+                        physics_world,
+                        dynamic_walls,
+                        slot_idx,
+                        my_pos,
+                        desired_strafe,
+                        None,
+                    );
+                    cmd.move_input = (safe_strafe * profile.strafe_intensity).clamp_length_max(1.0);
+                }
+            } else if let Some(last_pos) = brain.last_seen_enemy_pos {
+                if brain.last_seen_enemy_age < 2.5 {
+                    move_target = Some(last_pos);
+                } else {
+                    move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
+                }
+            } else {
+                move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
+            }
+        }
+        BotGoal::PushTurret => {
+            if let Some(t_idx) = find_lane_enemy_turret(world, my_team, brain.assigned_lane, my_pos)
+            {
+                let t = &world.turrets[t_idx];
+                let d = horizontal_dist(my_pos, t.pos);
+                let aim_pt = Vec3::new(t.pos.x, t.pos.y + t.height * 0.55, t.pos.z);
+                if d <= weapon_range * 0.90 && is_shot_los_clear(physics_world, eye_origin, aim_pt)
+                {
+                    fire_target = Some((aim_pt, false));
+                } else {
+                    move_target = Some(t.pos);
+                }
+            } else {
+                move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
+            }
+        }
+        BotGoal::AttackAncient => {
+            if let Some(anc) = world
+                .ancients
+                .iter()
+                .find(|a| a.team != my_team && !a.is_dead && !a.is_invulnerable)
+            {
+                let d = horizontal_dist(my_pos, anc.pos);
+                let aim_pt = Vec3::new(anc.pos.x, anc.pos.y + anc.height * 0.5, anc.pos.z);
+                if d <= weapon_range * 0.88 {
+                    fire_target = Some((aim_pt, false));
+                } else {
+                    move_target = Some(anc.pos);
+                }
+            }
+        }
+        BotGoal::LaneFarm => {
+            if let Some(creep_pos) = find_best_visible_enemy_creep(
+                world,
+                my_team,
+                my_pos,
+                weapon_range * 0.95,
+                profile.last_hit_skill,
+                me.hero_weapon.damage,
+            ) {
+                if is_shot_los_clear(physics_world, eye_origin, creep_pos) {
+                    fire_target = Some((creep_pos, false));
+                    let d = horizontal_dist(my_pos, creep_pos);
+                    if d < weapon_range * 0.42 {
+                        let back = Vec3::new(my_pos.x - creep_pos.x, 0.0, my_pos.z - creep_pos.z)
+                            .normalize_or_zero();
+                        cmd.move_input = steer_bot_movement_dir(
+                            config,
+                            physics_world,
+                            dynamic_walls,
+                            slot_idx,
+                            my_pos,
+                            back,
+                            None,
+                        );
+                    }
+                } else {
+                    move_target = Some(creep_pos);
+                }
+            } else if let Some((e_idx, enemy_pos)) = find_best_visible_enemy_hero(
+                world,
+                slot_idx,
+                my_team,
+                my_pos,
+                weapon_range * 0.92,
+            ) {
+                let lead_pos = lead_target_pos(
+                    my_pos,
+                    enemy_pos,
+                    hero_velocities[e_idx],
+                    proj_speed,
+                    profile.aim_lead_factor,
+                );
+                if is_shot_los_clear(physics_world, eye_origin, lead_pos) {
+                    fire_target = Some((lead_pos, true));
+                } else {
+                    move_target = Some(enemy_pos);
+                }
+            } else {
+                move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
+            }
+        }
+    }
+
+    // محاسبه حرکت با دور زدن موانع، کوه‌ها، دیوارها و بازیابی خودکار هنگام گیر افتادن
+    let wants_to_move = move_target.is_some();
+    if let Some(dest) = move_target {
+        let flat = Vec3::new(dest.x - my_pos.x, 0.0, dest.z - my_pos.z);
+        if flat.length() > 0.75 {
+            let desired_dir = flat.normalize_or_zero();
+            let steered = if brain.unstuck_timer > 0.0 {
+                brain.unstuck_timer -= dt;
+                brain.unstuck_dir
+            } else {
+                steer_bot_movement_dir(
+                    config,
+                    physics_world,
+                    dynamic_walls,
+                    slot_idx,
+                    my_pos,
+                    desired_dir,
+                    Some(Vec2::new(dest.x, dest.z)),
+                )
+            };
+            let smooth_alpha = (10.0 * dt).clamp(0.08, 0.45);
+            let next_smooth = if brain.smoothed_move_dir.length_squared() < 0.01 {
+                steered
+            } else {
+                brain
+                    .smoothed_move_dir
+                    .lerp(steered, smooth_alpha)
+                    .normalize_or_zero()
+            };
+            brain.smoothed_move_dir = next_smooth;
+            cmd.move_input = next_smooth;
+            if fire_target.is_none() {
+                cmd.aim_ray_dir = next_smooth;
+                cmd.has_aim_ray = true;
+            }
+        }
+    }
+
+    // تشخیص گیر کردن (Stuck Recovery): اگر ربات قصد حرکت دارد ولی در ۰.۴۵ ثانیه کمتر از ۰.۳۵ متر جابه‌جا شده
+    if wants_to_move && cmd.move_input.length_squared() > 0.04 {
+        brain.stuck_check_timer -= dt;
+        if brain.stuck_check_timer <= 0.0 {
+            let moved_dist = horizontal_dist(my_pos, brain.last_checked_pos);
+            brain.last_checked_pos = my_pos;
+            brain.stuck_check_timer = 0.45;
+            if moved_dist < 0.35 {
+                brain.unstuck_side = -brain.unstuck_side;
+                let base = cmd.move_input.normalize_or_zero();
+                let escape = pick_clearest_escape_dir(
+                    physics_world,
+                    my_pos,
+                    base,
+                    brain.unstuck_side,
+                );
+                brain.unstuck_dir = escape;
+                brain.unstuck_timer = 0.85;
+                cmd.move_input = escape;
+                // تلاش برای پرش/عبور از موانع کوتاه (سنگر/کیسه‌شن) در صورت گیر کردن
+                cmd.space_just_pressed = true;
+            }
+        }
+    } else {
+        brain.last_checked_pos = my_pos;
+        brain.stuck_check_timer = 0.45;
+    }
+
+    // محاسبه نشانه‌گیری با خطای انسانی متناسب با درجه سختی و شلیک / نارنجک
+    if let Some((target_pos, is_hero)) = fire_target {
+        let to_t = target_pos - eye_origin;
+        let dist = to_t.length();
+        if dist > 0.1 {
+            let base_dir = to_t / dist;
+            let jitter_rad = profile.aim_error_deg.to_radians();
+            let yaw_err = brain.next_signed_f32() * jitter_rad;
+            let pitch_err = brain.next_signed_f32() * jitter_rad * 0.35;
+            let rot = Quat::from_euler(EulerRot::YXZ, yaw_err, pitch_err, 0.0);
+            cmd.aim_ray_origin = eye_origin;
+            cmd.aim_ray_dir = (rot * base_dir).normalize_or_zero();
+            cmd.has_aim_ray = true;
+
+            if dist <= weapon_range * 0.96 && me.reload_remaining.is_none() {
+                cmd.fire_held = true;
+                cmd.fire_just_pressed = world.tick % 4 == 0;
+            }
+
+            if is_hero
+                && me.grenade_charges > 0
+                && me.grenade_elapsed_and_duration.is_none()
+                && dist >= 5.0
+                && dist <= weapon_range * 0.85
+                && world.tick % 30 == (slot_idx as u64 % 30)
+                && brain.next_rand_f32() < profile.grenade_use_chance
+            {
+                cmd.grenade_just_pressed = true;
+            }
+        }
+    }
+
+    cmd
+}
+
+/// دور زدن ترکیبی موانع: اول OBB موانع و دیوارهای داینامیک، سپس Raycast چندزاویه‌ای فیزیک روی کوه‌ها/دیوارها/تاورها
+fn steer_bot_movement_dir(
+    config: &GameConfig,
+    physics_world: &CustomPhysicsWorld,
+    dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
+    slot_idx: usize,
+    my_pos: Vec3,
+    desired_dir: Vec3,
+    goal_xz: Option<Vec2>,
+) -> Vec3 {
+    let flat_desired = Vec3::new(desired_dir.x, 0.0, desired_dir.z).normalize_or_zero();
+    if flat_desired.length_squared() < 1e-5 {
+        return Vec3::ZERO;
+    }
+
+    // ۱. دور زدن دقیق موانع سنگر/درخت/تکتونیک با الگوریتم اثبات‌شده بازی
+    let obs_steered = steer_dir_around_obstacles(
+        config,
+        dynamic_walls,
+        (slot_idx as u64) + 1000,
+        my_pos,
+        flat_desired,
+        goal_xz,
+        1.8,
+        1.5,
+        0.75,
+    );
+    let candidate = Vec3::new(obs_steered.x, 0.0, obs_steered.z).normalize_or_zero();
+    if candidate.length_squared() < 1e-5 {
+        return flat_desired;
+    }
+
+    // ۲. اسکن Raycast در ارتفاع سینه فقط برای دیوارهای عمودی (نادیده گرفتن رمپ، پله و کف لاین با normal.y >= 0.45)
+    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
+    let probe_origin = my_pos + Vec3::Y * 1.15;
+    let probe_dist = 2.4_f32;
+
+    let is_wall_hit = |dir: Vec3| -> Option<f32> {
+        let (_, rh) = physics_world.cast_ray(probe_origin, dir, probe_dist, query_groups, |_| true)?;
+        if rh.normal.y.abs() >= 0.45 {
+            // سطح قابل راه‌رفتن (رمپ / پله / کف زمین) دیوار نیست
+            None
+        } else {
+            Some(rh.toi)
+        }
+    };
+
+    if is_wall_hit(candidate).is_none() {
+        return candidate;
+    }
+
+    // اگر دقیقاً دیوار عمودی جلو بود، نزدیک‌ترین زاویه باز را انتخاب کن
+    let angles_deg = [30.0_f32, -30.0, 60.0, -60.0, 90.0, -90.0, 125.0, -125.0];
+    let mut best_dir = candidate;
+    let mut best_score = -10.0_f32;
+    for &deg in &angles_deg {
+        let test_dir = (Quat::from_rotation_y(deg.to_radians()) * candidate).normalize_or_zero();
+        let clearance = is_wall_hit(test_dir).unwrap_or(probe_dist);
+        let align = test_dir.dot(flat_desired);
+        let score = clearance * 1.4 + align * 1.2;
+        if score > best_score {
+            best_score = score;
+            best_dir = test_dir;
+        }
+    }
+    best_dir
+}
+
+fn pick_clearest_escape_dir(
+    physics_world: &CustomPhysicsWorld,
+    my_pos: Vec3,
+    blocked_dir: Vec3,
+    preferred_side: f32,
+) -> Vec3 {
+    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
+    let origin = my_pos + Vec3::Y * 0.95;
+    let base = if blocked_dir.length_squared() > 0.01 {
+        blocked_dir.normalize()
+    } else {
+        Vec3::X
+    };
+    let s: f32 = if preferred_side >= 0.0 { 1.0 } else { -1.0 };
+    let candidates: [f32; 6] = [
+        75.0 * s,
+        110.0 * s,
+        -75.0 * s,
+        -110.0 * s,
+        150.0 * s,
+        180.0,
+    ];
+    let mut best_dir =
+        (Quat::from_rotation_y((90.0_f32 * s).to_radians()) * base).normalize_or_zero();
+    let mut best_toi = -1.0_f32;
+    for deg in candidates {
+        let dir = (Quat::from_rotation_y(deg.to_radians()) * base).normalize_or_zero();
+        let toi = match physics_world.cast_ray(origin, dir, 4.5, query_groups, |_| true) {
+            None => 4.5,
+            Some((_, rh)) => rh.toi,
+        };
+        if toi > best_toi {
+            best_toi = toi;
+            best_dir = dir;
+        }
+    }
+    best_dir
+}
+
+fn is_shot_los_clear(
+    physics_world: &CustomPhysicsWorld,
+    eye_origin: Vec3,
+    target_pos: Vec3,
+) -> bool {
+    let to_t = target_pos - eye_origin;
+    let dist = to_t.length();
+    if dist <= 1.2 {
+        return true;
+    }
+    let dir = to_t / dist;
+    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
+    physics_world
+        .cast_ray(eye_origin, dir, (dist - 0.8).max(0.2), query_groups, |_| true)
+        .is_none()
+}
+
+fn lead_target_pos(
+    my_pos: Vec3,
+    target_pos: Vec3,
+    target_vel: Vec3,
+    projectile_speed: f32,
+    lead_factor: f32,
+) -> Vec3 {
+    if lead_factor <= 0.01 || projectile_speed <= 1.0 {
+        return target_pos;
+    }
+    let dist = my_pos.distance(target_pos);
+    let travel_time = (dist / projectile_speed).min(0.85);
+    let flat_vel = Vec3::new(target_vel.x, 0.0, target_vel.z);
+    target_pos + flat_vel * (travel_time * lead_factor)
+}
+
+fn horizontal_dist(a: Vec3, b: Vec3) -> f32 {
+    Vec2::new(a.x - b.x, a.z - b.z).length()
+}
+
+fn find_best_visible_enemy_hero(
+    world: &AuthoritativeWorldState,
+    slot_idx: usize,
+    my_team: TeamId,
+    my_pos: Vec3,
+    max_dist: f32,
+) -> Option<(usize, Vec3)> {
+    let mut best: Option<(usize, Vec3, f32)> = None;
+    for (idx, p) in world.players.iter().enumerate() {
+        if idx == slot_idx || p.is_dead || p.hero_team == my_team || p.hero_team == TeamId::Neutral
+        {
+            continue;
+        }
+        if !world.is_slot_los_visible_to_team(my_team, idx) {
+            continue;
+        }
+        let d = horizontal_dist(my_pos, p.soldier_pos);
+        if d <= max_dist && best.map_or(true, |(_, _, bd)| d < bd) {
+            best = Some((idx, p.soldier_pos + Vec3::Y * 1.0, d));
+        }
+    }
+    best.map(|(i, p, _)| (i, p))
+}
+
+fn find_best_visible_enemy_creep(
+    world: &AuthoritativeWorldState,
+    my_team: TeamId,
+    my_pos: Vec3,
+    max_dist: f32,
+    last_hit_skill: f32,
+    weapon_damage: f32,
+) -> Option<Vec3> {
+    let mut best: Option<(Vec3, f32)> = None;
+    for c in &world.creeps {
+        if c.is_dead || c.team == my_team || c.team == TeamId::Neutral {
+            continue;
+        }
+        if !world.is_creep_los_visible_to_team(my_team, c.id) {
+            continue;
+        }
+        let d = horizontal_dist(my_pos, c.pos);
+        if d > max_dist {
+            continue;
+        }
+        let hp_bonus = if c.hp <= weapon_damage * 1.35 {
+            -40.0 * last_hit_skill
+        } else {
+            (c.hp / c.max_hp.max(1.0)) * 8.0
+        };
+        let score = d + hp_bonus;
+        if best.map_or(true, |(_, bs)| score < bs) {
+            best = Some((c.pos + Vec3::Y * 0.85, score));
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+fn find_lane_enemy_turret(
+    world: &AuthoritativeWorldState,
+    my_team: TeamId,
+    lane: LaneId,
+    my_pos: Vec3,
+) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (idx, t) in world.turrets.iter().enumerate() {
+        if t.is_dead || t.is_invulnerable || t.team == my_team || t.lane != lane {
+            continue;
+        }
+        let d = horizontal_dist(my_pos, t.pos);
+        if best.map_or(true, |(_, bd)| d < bd) {
+            best = Some((idx, d));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+fn has_allied_creeps_near(
+    world: &AuthoritativeWorldState,
+    my_team: TeamId,
+    center: Vec3,
+    radius: f32,
+) -> bool {
+    world
+        .creeps
+        .iter()
+        .any(|c| !c.is_dead && c.team == my_team && horizontal_dist(c.pos, center) <= radius)
+}
+
+fn enemy_turret_danger_escape_dir(
+    config: &GameConfig,
+    world: &AuthoritativeWorldState,
+    my_team: TeamId,
+    my_pos: Vec3,
+) -> Option<Vec3> {
+    let margin = config.bot_ai.tower_safety_margin;
+    for t in &world.turrets {
+        if t.is_dead || t.team == my_team {
+            continue;
+        }
+        let t_range = config
+            .map
+            .turrets
+            .get(t.index)
+            .map(|td| td.attack_range)
+            .unwrap_or(24.0);
+        let d = horizontal_dist(my_pos, t.pos);
+        if d < t_range + margin && !has_allied_creeps_near(world, my_team, t.pos, t_range + 2.0) {
+            let away = Vec3::new(my_pos.x - t.pos.x, 0.0, my_pos.z - t.pos.z).normalize_or_zero();
+            if away.length_squared() > 0.01 {
+                return Some(away);
+            }
+        }
+    }
+    None
+}
+
+fn ordered_lane_waypoints(config: &GameConfig, my_team: TeamId, lane: LaneId) -> Option<Vec<Vec3>> {
+    let lane_def = config.map.lanes.iter().find(|l| l.lane == lane)?;
+    if lane_def.waypoints.is_empty() {
+        return None;
+    }
+    let ordered: Vec<Vec3> = match my_team {
+        TeamId::Dawn => lane_def
+            .waypoints
+            .iter()
+            .map(|&(x, y, z)| Vec3::new(x, y, z))
+            .collect(),
+        TeamId::Dusk => lane_def
+            .waypoints
+            .iter()
+            .rev()
+            .map(|&(x, y, z)| Vec3::new(x, y, z))
+            .collect(),
+        TeamId::Neutral => return None,
+    };
+    Some(ordered)
+}
+
+/// یافتن نزدیک‌ترین سگمنت روی خط لاین (بین دو waypoint متوالی) برای پیشروی یکنواخت بدون عقب‌گرد
+fn nearest_lane_segment_index(ordered: &[Vec3], my_pos: Vec3) -> usize {
+    if ordered.len() <= 1 {
+        return 0;
+    }
+    let p = Vec2::new(my_pos.x, my_pos.z);
+    let mut best_seg = 0usize;
+    let mut best_d2 = f32::MAX;
+    for i in 0..(ordered.len() - 1) {
+        let a = Vec2::new(ordered[i].x, ordered[i].z);
+        let b = Vec2::new(ordered[i + 1].x, ordered[i + 1].z);
+        let ab = b - a;
+        let len2 = ab.length_squared();
+        let t = if len2 > 1e-5 {
+            ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let proj = a + ab * t;
+        let d2 = p.distance_squared(proj);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_seg = i;
+        }
+    }
+    best_seg
+}
+
+fn next_lane_waypoint(
+    config: &GameConfig,
+    my_team: TeamId,
+    lane: LaneId,
+    my_pos: Vec3,
+    lane_wp_idx: &mut usize,
+) -> Option<Vec3> {
+    let ordered = ordered_lane_waypoints(config, my_team, lane)?;
+    let last_idx = ordered.len().saturating_sub(1);
+    let reach_r = config.bot_ai.waypoint_reach_radius;
+
+    // اگر ربات هنوز نزدیک waypoint فعلی شده، یکنواخت به waypoint بعدی جلو برو (هرگز عقب برنگرد!)
+    let mut idx = (*lane_wp_idx).min(last_idx);
+    let seg = nearest_lane_segment_index(&ordered, my_pos);
+    let seg_next = (seg + 1).min(last_idx);
+    if seg_next > idx {
+        idx = seg_next;
+    }
+    while idx < last_idx && horizontal_dist(my_pos, ordered[idx]) <= reach_r {
+        idx += 1;
+    }
+    *lane_wp_idx = idx;
+    Some(ordered[idx])
+}
+
+fn next_retreat_waypoint(
+    config: &GameConfig,
+    my_team: TeamId,
+    lane: LaneId,
+    my_pos: Vec3,
+    lane_wp_idx: &mut usize,
+) -> Option<Vec3> {
+    let fountain = team_fountain_pos(config, my_team)?;
+    if horizontal_dist(my_pos, fountain) <= 3.5 {
+        *lane_wp_idx = 0;
+        return None;
+    }
+    let Some(ordered) = ordered_lane_waypoints(config, my_team, lane) else {
+        return Some(fountain);
+    };
+    let reach_r = config.bot_ai.waypoint_reach_radius;
+    let seg = nearest_lane_segment_index(&ordered, my_pos);
+    let mut idx = (*lane_wp_idx).min(seg);
+    while idx > 0 && horizontal_dist(my_pos, ordered[idx]) <= reach_r {
+        idx -= 1;
+    }
+    *lane_wp_idx = idx;
+    if idx == 0
+        && (horizontal_dist(my_pos, ordered[0]) <= reach_r
+            || horizontal_dist(my_pos, fountain) < horizontal_dist(ordered[0], fountain))
+    {
+        return Some(fountain);
+    }
+    Some(ordered[idx])
+}

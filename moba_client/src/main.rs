@@ -55,6 +55,7 @@ use std::time::Duration;
 
 mod audio_client;
 mod backend_client;
+mod bot_match_client;
 mod demo_client;
 mod pregame_ui;
 mod updater_client;
@@ -327,6 +328,7 @@ fn main() {
         .insert_resource(backend_client)
         .add_plugins(PreGamePlugin)
         .add_plugins(demo_client::DemoHeroClientPlugin)
+        .add_plugins(bot_match_client::BotMatchClientPlugin)
         .add_plugins(updater_client::ClientUpdaterPlugin)
         .add_plugins(ShopPlugin)
         .add_plugins(MobaAudioPlugin)
@@ -4954,6 +4956,9 @@ struct TurretFxResources<'w, 's> {
     boss_roar_q: ResMut<'w, PendingBossRoarQueue>,
     turret_gun_q: Query<'w, 's, &'static mut TurretGunBone>,
     turret_muzzle_q: Query<'w, 's, (&'static TurretMuzzlePoint, &'static GlobalTransform)>,
+    camera_q: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<MobaCamera>>,
+    camera_ctrl: Res<'w, CameraControlState>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     next_screen: ResMut<'w, NextState<AppScreenState>>,
 }
 
@@ -5381,6 +5386,16 @@ fn client_receive_snapshot_and_sync_system(
             }
             continue;
         }
+        let cam_focus_pos = fx_res
+            .camera_ctrl
+            .free_look_target
+            .unwrap_or(render_state.soldier_pos);
+        let cam_view_opt = fx_res
+            .camera_q
+            .single()
+            .ok()
+            .zip(fx_res.windows.single().ok())
+            .map(|((cam, cam_gt), win)| (cam, cam_gt, Vec2::new(win.width(), win.height())));
         spawn_fx_from_server_event(
             &mut commands,
             &config,
@@ -5393,6 +5408,8 @@ fn client_receive_snapshot_and_sync_system(
             &mut fx_res.turret_gun_q,
             &fx_res.turret_muzzle_q,
             fx_live_muzzle,
+            cam_focus_pos,
+            cam_view_opt,
             fx,
             &mut fx_res.aura_sync,
             &mut fx_res.boss_roar_q,
@@ -5475,10 +5492,24 @@ fn spawn_fx_from_server_event(
     turret_gun_q: &mut Query<&mut TurretGunBone>,
     turret_muzzle_q: &Query<(&TurretMuzzlePoint, &GlobalTransform)>,
     live_muzzle_opt: Option<Vec3>,
+    cam_focus_pos: Vec3,
+    cam_view_opt: Option<(&Camera, &GlobalTransform, Vec2)>,
     event: GameplayFxEvent,
     aura_sync: &mut vfx_client::TacticalAuraSyncState,
     boss_roar_q: &mut PendingBossRoarQueue,
 ) {
+    let is_in_camera_frame = |world_pos: Vec3| -> bool {
+        if let Some((cam, cam_gt, win_sz)) = cam_view_opt {
+            if let Ok(vp) = cam.world_to_viewport(cam_gt, world_pos) {
+                return vp.x >= -24.0
+                    && vp.x <= win_sz.x + 24.0
+                    && vp.y >= -24.0
+                    && vp.y <= win_sz.y + 24.0;
+            }
+            return false;
+        }
+        Vec2::new(world_pos.x - cam_focus_pos.x, world_pos.z - cam_focus_pos.z).length() <= 24.0
+    };
     match event {
         GameplayFxEvent::ShotFired {
             muzzle_pos,
@@ -5523,14 +5554,27 @@ fn spawn_fx_from_server_event(
                 right_dir * (2.2 + r1 * 1.5) + Vec3::Y * (2.4 + r2 * 1.2) - shot_dir * 0.6;
             let shell_ang_vel = Vec3::new(rx * 18.0, ry * 18.0, rz * 18.0);
 
-            commands.spawn((
-                Mesh3d(shared_fx.shell_mesh.clone()),
-                MeshMaterial3d(shared_fx.shell_mat.clone()),
-                shell_casing_physics_bundle(config, shell_pos, shell_lin_vel, shell_ang_vel),
-                NotShadowCaster,
-            ));
+            // پوکه فیزیکی فقط نزدیک قاب دوربین اسپاون شود تا در ۵v۵ فشار بی‌مورد به CPU/فیزیک نیاید
+            if Vec2::new(muzzle_pos.x - cam_focus_pos.x, muzzle_pos.z - cam_focus_pos.z).length_squared()
+                <= 42.0 * 42.0
+            {
+                commands.spawn((
+                    Mesh3d(shared_fx.shell_mesh.clone()),
+                    MeshMaterial3d(shared_fx.shell_mat.clone()),
+                    shell_casing_physics_bundle(config, shell_pos, shell_lin_vel, shell_ang_vel),
+                    NotShadowCaster,
+                ));
+            }
 
-            shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            // لرزش لگد شلیک فقط برای شلیک‌های نزدیک هیروی خود بازیکن اعمال شود (نه ربات‌ها در لاین‌های دیگر)
+            let dist_to_self = Vec2::new(
+                muzzle_pos.x - render_state.soldier_pos.x,
+                muzzle_pos.z - render_state.soldier_pos.z,
+            )
+            .length();
+            if dist_to_self <= 4.5 && trauma_add > 0.0 {
+                shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            }
         }
         GameplayFxEvent::BulletTrailSegment {
             start,
@@ -5564,8 +5608,16 @@ fn spawn_fx_from_server_event(
                 vfx_source,
             });
 
-            if target_destroyed {
-                shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            if target_destroyed && trauma_add > 0.0 {
+                let d_cam = Vec2::new(
+                    impact_pos.x - cam_focus_pos.x,
+                    impact_pos.z - cam_focus_pos.z,
+                )
+                .length();
+                if d_cam < 24.0 {
+                    let falloff = (1.0 - d_cam / 24.0).powi(2);
+                    shake.trauma = (shake.trauma + trauma_add * falloff).min(trauma_max);
+                }
             }
         }
         GameplayFxEvent::GrenadeExploded {
@@ -5592,7 +5644,13 @@ fn spawn_fx_from_server_event(
                 water_y,
                 weapon_source,
             });
-            shake.trauma = (shake.trauma + trauma_add).min(trauma_max);
+            if trauma_add > 0.0 {
+                let d_cam = Vec2::new(pos.x - cam_focus_pos.x, pos.z - cam_focus_pos.z).length();
+                if d_cam < 28.0 {
+                    let falloff = (1.0 - d_cam / 28.0).powi(2);
+                    shake.trauma = (shake.trauma + trauma_add * falloff).min(trauma_max);
+                }
+            }
         }
         GameplayFxEvent::SlideDust { pos } => {
             let rx = render_state.next_fx_rand();
@@ -5761,7 +5819,9 @@ fn spawn_fx_from_server_event(
             });
         }
         GameplayFxEvent::CreepDenied { pos } => {
-            audio_q.0.push(ClientAudioEvent::CreepDenied);
+            if is_in_camera_frame(pos) {
+                audio_q.0.push(ClientAudioEvent::CreepDenied);
+            }
             commands
                 .spawn((
                     FloatingWorldPopup {

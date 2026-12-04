@@ -11,8 +11,10 @@ use std::fs;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub mod bot_ai;
 pub mod demo_shared;
 pub mod shop_shared;
+pub use bot_ai::*;
 pub use demo_shared::*;
 pub use shop_shared::*;
 
@@ -516,6 +518,7 @@ pub struct HeroSelectPreviewConfig {
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
 pub struct GameConfig {
     pub gameplay_rules: GameplayRulesConfig,
+    pub bot_ai: BotConfig,
     pub main_menu: MainMenuConfig,
     pub spectator: SpectatorConfig,
     pub hero_select_preview: HeroSelectPreviewConfig,
@@ -585,6 +588,7 @@ impl GameConfig {
         cfg.validate_fx();
         cfg.validate_creeps();
         cfg.validate_neutral_camps();
+        cfg.validate_bot_ai();
         cfg.validate_obstacles();
         cfg.validate_canyon_mountain_align();
         align_canyon_mountains_to_rim(
@@ -593,6 +597,28 @@ impl GameConfig {
             &mut cfg.map.mountains,
         );
         cfg
+    }
+
+    pub fn validate_bot_ai(&self) {
+        let b = &self.bot_ai;
+        assert!(b.director_interval_secs > 0.0, "bot_ai.director_interval_secs باید مثبت باشد");
+        assert!(b.goal_hysteresis_bonus >= 0.0, "bot_ai.goal_hysteresis_bonus نباید منفی باشد");
+        assert!(b.waypoint_reach_radius > 0.0, "bot_ai.waypoint_reach_radius باید مثبت باشد");
+        assert!(b.tower_safety_margin >= 0.0, "bot_ai.tower_safety_margin نباید منفی باشد");
+        assert!(b.base_defense_alert_radius > 0.0, "bot_ai.base_defense_alert_radius باید مثبت باشد");
+        assert!(b.reload_ammo_ratio >= 0.0 && b.reload_ammo_ratio < 1.0, "bot_ai.reload_ammo_ratio باید بین 0 و 1 باشد");
+        assert!((1..=5).contains(&b.default_team_size), "bot_ai.default_team_size باید بین 1 تا 5 باشد");
+        for (label, p) in [("easy", &b.easy), ("medium", &b.medium), ("hard", &b.hard)] {
+            assert!(p.decision_interval_secs > 0.0, "bot_ai.{}.decision_interval_secs باید مثبت باشد", label);
+            assert!(p.aim_error_deg >= 0.0, "bot_ai.{}.aim_error_deg نباید منفی باشد", label);
+            assert!((0.0..=1.0).contains(&p.aim_lead_factor), "bot_ai.{}.aim_lead_factor باید بین 0 و 1 باشد", label);
+            assert!(p.retreat_hp_ratio > 0.0 && p.retreat_hp_ratio < p.fountain_heal_target_ratio, "bot_ai.{}.retreat_hp_ratio باید کوچکتر از fountain_heal_target_ratio باشد", label);
+            assert!(p.fountain_heal_target_ratio <= 1.0, "bot_ai.{}.fountain_heal_target_ratio نباید بزرگتر از 1 باشد", label);
+            assert!(p.aggression > 0.0, "bot_ai.{}.aggression باید مثبت باشد", label);
+            assert!((0.0..=1.0).contains(&p.last_hit_skill), "bot_ai.{}.last_hit_skill باید بین 0 و 1 باشد", label);
+            assert!((0.0..=1.0).contains(&p.grenade_use_chance), "bot_ai.{}.grenade_use_chance باید بین 0 و 1 باشد", label);
+            assert!((0.0..=1.0).contains(&p.strafe_intensity), "bot_ai.{}.strafe_intensity باید بین 0 و 1 باشد", label);
+        }
     }
 
     pub fn validate_canyon_mountain_align(&self) {
@@ -13800,8 +13826,10 @@ impl AuthoritativeWorldState {
                 | GameplayFxEvent::BossDeathSound { .. }
                 | GameplayFxEvent::SimorghReincarnationStart { .. }
                 | GameplayFxEvent::SimorghReincarnationRevive { .. }
-                | GameplayFxEvent::HeroKillFeed { .. }
-                | GameplayFxEvent::CreepDenied { .. } => true,
+                | GameplayFxEvent::HeroKillFeed { .. } => true,
+                GameplayFxEvent::CreepDenied { pos } => {
+                    self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
+                }
                 GameplayFxEvent::ShotFired { muzzle_pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *muzzle_pos)
                 }
@@ -25024,7 +25052,7 @@ fn is_creep_walkable_xz(
 }
 
 /// هدایت پیش‌نگرانه (Corner Steering) برای دور زدن نرم موانع روی مسیر لاین بدون گیر کردن یا نوسان چپ‌و‌راست
-fn steer_dir_around_obstacles(
+pub(crate) fn steer_dir_around_obstacles(
     config: &GameConfig,
     dynamic_walls: &[(Vec2, Vec2, Quat, Quat, f32, f32)],
     creep_id: u64,

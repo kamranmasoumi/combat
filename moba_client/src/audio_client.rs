@@ -205,6 +205,18 @@ pub enum ClientAudioEvent {
         sound_path: String,
         volume: f32,
     },
+    BossDeath {
+        sound_path: String,
+        volume: f32,
+    },
+    SimorghReincarnationStart {
+        sound_path: String,
+        volume: f32,
+    },
+    SimorghReincarnationRevive {
+        sound_path: String,
+        volume: f32,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -1019,7 +1031,10 @@ fn process_audio_events_system(
             ClientAudioEvent::ThunderStrike { delay_secs, intensity } => {
                 timers.pending_thunder_timers.push((delay_secs.max(0.0), intensity));
             }
-            ClientAudioEvent::BossRoar { sound_path, volume } => {
+            ClientAudioEvent::BossRoar { sound_path, volume }
+            | ClientAudioEvent::BossDeath { sound_path, volume }
+            | ClientAudioEvent::SimorghReincarnationStart { sound_path, volume }
+            | ClientAudioEvent::SimorghReincarnationRevive { sound_path, volume } => {
                 play_2d_sound(
                     &mut commands,
                     &asset_server,

@@ -5817,6 +5817,36 @@ fn spawn_fx_from_server_event(
                 dust_lifetime_secs,
             });
         }
+        GameplayFxEvent::BossDeathSound {
+            pos: _,
+            sound_path,
+            sound_volume,
+        } => {
+            audio_q.0.push(ClientAudioEvent::BossDeath {
+                sound_path,
+                volume: sound_volume,
+            });
+        }
+        GameplayFxEvent::SimorghReincarnationStart {
+            pos: _,
+            sound_path,
+            sound_volume,
+        } => {
+            audio_q.0.push(ClientAudioEvent::SimorghReincarnationStart {
+                sound_path,
+                volume: sound_volume,
+            });
+        }
+        GameplayFxEvent::SimorghReincarnationRevive {
+            pos: _,
+            sound_path,
+            sound_volume,
+        } => {
+            audio_q.0.push(ClientAudioEvent::SimorghReincarnationRevive {
+                sound_path,
+                volume: sound_volume,
+            });
+        }
         GameplayFxEvent::ShadowBladeEnded { slot_index: _, pos } => {
             audio_q.0.push(ClientAudioEvent::ShadowBladeEnd { pos });
         }
@@ -20522,20 +20552,50 @@ struct SimorghFeatherEmber {
 #[derive(Component)]
 struct SimorghReincarnationBeaconVisual {
     slot_index: usize,
+    elapsed_secs: f32,
+    total_secs: f32,
+    feather_mat: Handle<vfx_client::SimorghReincarnationMaterial>,
+    aura_mat: Handle<vfx_client::SimorghReincarnationMaterial>,
+    powder_mat: Handle<vfx_client::SimorghReincarnationMaterial>,
+}
+
+#[derive(Component)]
+struct SimorghReincFeatherBody {
+    slot_index: usize,
+}
+
+#[derive(Component)]
+struct SimorghReincPowderParticle {
+    slot_index: usize,
+    index: usize,
+    total: usize,
+    dir: Vec3,
+    speed: f32,
+}
+
+#[derive(Component)]
+struct SimorghReincLight {
+    slot_index: usize,
+}
+
+#[derive(SystemParam)]
+struct SimorghVisualRes<'w> {
+    time: Res<'w, Time>,
+    match_flow: Res<'w, ClientMatchFlow>,
+    items_cfg: Res<'w, ItemsConfig>,
+    render_state: ResMut<'w, ClientRenderState>,
+    pending_simorgh: ResMut<'w, PendingSimorghPickup>,
+    remotes: Res<'w, LatestRemotePlayers>,
+    outgoing: ResMut<'w, ShopOutgoingQueue>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    reinc_mats: ResMut<'w, Assets<vfx_client::SimorghReincarnationMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_simorgh_feather_visuals_system(
     mut commands: Commands,
-    time: Res<Time>,
-    match_flow: Res<ClientMatchFlow>,
-    items_cfg: Res<ItemsConfig>,
-    mut render_state: ResMut<ClientRenderState>,
-    mut pending_simorgh: ResMut<PendingSimorghPickup>,
-    remotes: Res<LatestRemotePlayers>,
-    mut outgoing: ResMut<ShopOutgoingQueue>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut r: SimorghVisualRes,
     mut drop_q: Query<
         (Entity, &SimorghFeatherDropVisual, &mut Transform, &mut Visibility),
         (
@@ -20543,6 +20603,8 @@ fn sync_simorgh_feather_visuals_system(
             Without<SimorghFeatherGroundRing>,
             Without<SimorghFeatherEmber>,
             Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincFeatherBody>,
+            Without<SimorghReincPowderParticle>,
         ),
     >,
     mut body_q: Query<
@@ -20553,6 +20615,8 @@ fn sync_simorgh_feather_visuals_system(
             Without<SimorghFeatherGroundRing>,
             Without<SimorghFeatherEmber>,
             Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincFeatherBody>,
+            Without<SimorghReincPowderParticle>,
         ),
     >,
     mut ring_q: Query<
@@ -20562,6 +20626,8 @@ fn sync_simorgh_feather_visuals_system(
             Without<SimorghFeatherBody>,
             Without<SimorghFeatherEmber>,
             Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincFeatherBody>,
+            Without<SimorghReincPowderParticle>,
         ),
     >,
     mut ember_q: Query<
@@ -20571,18 +20637,55 @@ fn sync_simorgh_feather_visuals_system(
             Without<SimorghFeatherBody>,
             Without<SimorghFeatherGroundRing>,
             Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincFeatherBody>,
+            Without<SimorghReincPowderParticle>,
         ),
     >,
     mut beacon_q: Query<
-        (Entity, &SimorghReincarnationBeaconVisual, &mut Transform),
+        (Entity, &mut SimorghReincarnationBeaconVisual, &mut Transform),
         (
             Without<SimorghFeatherDropVisual>,
             Without<SimorghFeatherBody>,
             Without<SimorghFeatherGroundRing>,
             Without<SimorghFeatherEmber>,
+            Without<SimorghReincFeatherBody>,
+            Without<SimorghReincPowderParticle>,
         ),
     >,
+    mut reinc_feather_q: Query<
+        (&SimorghReincFeatherBody, &mut Transform),
+        (
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghFeatherEmber>,
+            Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincPowderParticle>,
+        ),
+    >,
+    mut reinc_powder_q: Query<
+        (&SimorghReincPowderParticle, &mut Transform),
+        (
+            Without<SimorghFeatherDropVisual>,
+            Without<SimorghFeatherBody>,
+            Without<SimorghFeatherGroundRing>,
+            Without<SimorghFeatherEmber>,
+            Without<SimorghReincarnationBeaconVisual>,
+            Without<SimorghReincFeatherBody>,
+        ),
+    >,
+    mut reinc_light_q: Query<(&SimorghReincLight, &mut PointLight)>,
 ) {
+    let time = &r.time;
+    let match_flow = &r.match_flow;
+    let items_cfg = &r.items_cfg;
+    let render_state = &mut r.render_state;
+    let pending_simorgh = &mut r.pending_simorgh;
+    let remotes = &r.remotes;
+    let outgoing = &mut r.outgoing;
+    let meshes = &mut r.meshes;
+    let materials = &mut r.materials;
+    let reinc_mats = &mut r.reinc_mats;
     if !match_flow.is_in_game() {
         render_state.simorgh_feather_drop = None;
         pending_simorgh.0 = None;
@@ -20872,7 +20975,8 @@ fn sync_simorgh_feather_visuals_system(
         }
     }
 
-    // ۳. هاله طلایی بازگشت به زندگی (Reincarnation) روی محل مرگ هیروهای دارای پر سیمرغ
+    // ۳. افکت کامل بازگشت به زندگی پر سیمرغ با شیدر .wesl (ظهور و چرخش پر -> پودر شدن و پخش ذرات -> نور نارنجی پررنگ احیا)
+    let dt = time.delta_secs();
     let mut active_reinc: Vec<(usize, Vec3)> = Vec::new();
     if render_state.is_dead && render_state.is_reincarnating {
         if let Some(my_slot) = match_flow.your_slot {
@@ -20885,33 +20989,235 @@ fn sync_simorgh_feather_visuals_system(
         }
     }
     let mut seen_slots = std::collections::HashSet::new();
-    for (ent, bc, mut tf) in &mut beacon_q {
+    let mut progress_by_slot: HashMap<usize, f32> = HashMap::new();
+    for (ent, mut bc, mut tf) in &mut beacon_q {
         if let Some(&(_, pos)) = active_reinc.iter().find(|&&(s, _)| s == bc.slot_index) {
             seen_slots.insert(bc.slot_index);
-            let pulse = 1.0 + (t * 5.0).sin() * 0.12;
-            tf.translation = pos + Vec3::Y * 0.15;
-            tf.rotation = Quat::from_rotation_y(t * 2.4);
-            tf.scale = Vec3::new(pulse, 1.0, pulse);
+            bc.elapsed_secs += dt;
+            let progress = (bc.elapsed_secs / bc.total_secs.max(0.1)).clamp(0.0, 1.0);
+            progress_by_slot.insert(bc.slot_index, progress);
+            tf.translation = pos;
+
+            if let Some(mut fm) = reinc_mats.get_mut(&bc.feather_mat) {
+                fm.uniforms.params.x = t;
+                fm.uniforms.params.y = progress;
+            }
+            if let Some(mut am) = reinc_mats.get_mut(&bc.aura_mat) {
+                am.uniforms.params.x = t;
+                am.uniforms.params.y = progress;
+            }
+            if let Some(mut pm) = reinc_mats.get_mut(&bc.powder_mat) {
+                pm.uniforms.params.x = t;
+                pm.uniforms.params.y = progress;
+            }
         } else {
             safe_despawn(&mut commands, ent);
         }
     }
+
+    for (rf, mut rtf) in &mut reinc_feather_q {
+        if let Some(&progress) = progress_by_slot.get(&rf.slot_index) {
+            // شتاب گرفتن چرخش پر قبل از پودر شدن
+            let spin = t * sf.reincarnation_feather_spin_speed * (1.0 + progress * 2.2);
+            let lift = 1.25 + progress * 1.15;
+            rtf.translation = Vec3::Y * lift;
+            rtf.rotation = Quat::from_rotation_y(spin) * Quat::from_rotation_z(0.22);
+            let s = sf.drop_visual_scale * (1.15 + progress * 0.25);
+            rtf.scale = Vec3::splat(s);
+        }
+    }
+
+    for (pp, mut ptf) in &mut reinc_powder_q {
+        if let Some(&progress) = progress_by_slot.get(&pp.slot_index) {
+            let burst_p = ((progress - sf.reincarnation_dissolve_start_ratio)
+                / (1.0 - sf.reincarnation_dissolve_start_ratio).max(0.1))
+            .clamp(0.0, 1.0);
+            if burst_p <= 0.001 {
+                ptf.scale = Vec3::ZERO;
+            } else {
+                let eased = 1.0 - (1.0 - burst_p).powi(2);
+                let swirl_ang = burst_p * 3.8 + (pp.index as f32 / pp.total.max(1) as f32) * std::f32::consts::TAU;
+                let radial = eased * sf.reincarnation_powder_spread_speed * pp.speed;
+                let base_origin = Vec3::Y * 1.65;
+                let offset = Vec3::new(
+                    pp.dir.x * radial + swirl_ang.cos() * 0.35 * burst_p,
+                    pp.dir.y * radial * 0.85 + burst_p * 1.1,
+                    pp.dir.z * radial + swirl_ang.sin() * 0.35 * burst_p,
+                );
+                ptf.translation = base_origin + offset;
+                let s = (1.0 - burst_p * 0.65).clamp(0.2, 1.0);
+                ptf.scale = Vec3::splat(s);
+            }
+        }
+    }
+
+    for (rl, mut light) in &mut reinc_light_q {
+        if let Some(&progress) = progress_by_slot.get(&rl.slot_index) {
+            // اوج‌گیری نور نارنجی پررنگ همزمان با پودر شدن پر و زنده شدن هیرو از دل نور
+            let surge = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
+            let intensity_mult = 0.22 + 0.78 * surge * surge;
+            light.intensity = sf.reincarnation_light_intensity * intensity_mult;
+        }
+    }
+
     for (slot_idx, pos) in active_reinc {
         if !seen_slots.contains(&slot_idx) {
-            let beacon_mat = materials.add(StandardMaterial {
-                base_color: Color::srgba(sf.drop_core_color_rgb.0, sf.drop_core_color_rgb.1, sf.drop_core_color_rgb.2, 0.85),
-                emissive: LinearRgba::new(sf.drop_emissive_rgb.0, sf.drop_emissive_rgb.1, sf.drop_emissive_rgb.2, 1.0),
-                alpha_mode: AlphaMode::Blend,
-                unlit: true,
-                ..default()
+            let core_v = Vec4::new(
+                sf.reincarnation_vfx_core_color_rgb.0,
+                sf.reincarnation_vfx_core_color_rgb.1,
+                sf.reincarnation_vfx_core_color_rgb.2,
+                1.0,
+            );
+            let edge_v = Vec4::new(
+                sf.reincarnation_vfx_edge_color_rgb.0,
+                sf.reincarnation_vfx_edge_color_rgb.1,
+                sf.reincarnation_vfx_edge_color_rgb.2,
+                1.0,
+            );
+            let glow = sf.reincarnation_vfx_glow_intensity;
+
+            let feather_mat = reinc_mats.add(vfx_client::SimorghReincarnationMaterial {
+                uniforms: vfx_client::SimorghReincarnationUniforms {
+                    core_color: core_v,
+                    edge_color: edge_v,
+                    params: Vec4::new(t, 0.0, 0.0, glow),
+                },
             });
-            let ring_mesh = meshes.add(Torus::new(1.35, 0.10));
-            commands.spawn((
-                SimorghReincarnationBeaconVisual { slot_index: slot_idx },
-                Mesh3d(ring_mesh),
-                MeshMaterial3d(beacon_mat),
-                Transform::from_translation(pos + Vec3::Y * 0.15),
-            ));
+            let aura_mat = reinc_mats.add(vfx_client::SimorghReincarnationMaterial {
+                uniforms: vfx_client::SimorghReincarnationUniforms {
+                    core_color: core_v,
+                    edge_color: edge_v,
+                    params: Vec4::new(t, 0.0, 1.0, glow),
+                },
+            });
+            let powder_mat = reinc_mats.add(vfx_client::SimorghReincarnationMaterial {
+                uniforms: vfx_client::SimorghReincarnationUniforms {
+                    core_color: core_v,
+                    edge_color: edge_v,
+                    params: Vec4::new(t, 0.0, 2.0, glow),
+                },
+            });
+
+            let quill_mesh = meshes.add(Cylinder::new(0.024, 1.24));
+            let vane_mesh = meshes.add(Capsule3d::new(0.048, 0.30));
+            let crown_mesh = meshes.add(Capsule3d::new(0.08, 0.24));
+            let ground_aura_mesh = meshes.add(Plane3d::default().mesh().size(5.2, 5.2));
+            let pillar_mesh = meshes.add(Cylinder::new(1.35, 5.2));
+            let powder_mesh = meshes.add(Sphere::new(0.075));
+
+            commands
+                .spawn((
+                    SimorghReincarnationBeaconVisual {
+                        slot_index: slot_idx,
+                        elapsed_secs: 0.0,
+                        total_secs: sf.reincarnation_delay_secs,
+                        feather_mat: feather_mat.clone(),
+                        aura_mat: aura_mat.clone(),
+                        powder_mat: powder_mat.clone(),
+                    },
+                    Transform::from_translation(pos),
+                    Visibility::Visible,
+                ))
+                .with_children(|root| {
+                    // ۱. پر سیمرغ سه‌بعدی چرخان با شیدر پودرشونده (.wesl Mode 0)
+                    root.spawn((
+                        SimorghReincFeatherBody { slot_index: slot_idx },
+                        Transform::from_xyz(0.0, 1.25, 0.0)
+                            .with_scale(Vec3::splat(sf.drop_visual_scale * 1.15)),
+                        Visibility::Inherited,
+                    ))
+                    .with_children(|feather| {
+                        feather.spawn((
+                            Mesh3d(quill_mesh),
+                            MeshMaterial3d(feather_mat.clone()),
+                            Transform::from_xyz(0.0, -0.04, 0.0),
+                            NotShadowCaster,
+                        ));
+                        let barb_rows: [(f32, f32, f32); 7] = [
+                            (-0.34, 0.44, 0.76),
+                            (-0.20, 0.68, 0.72),
+                            (-0.05, 0.92, 0.68),
+                            (0.11, 1.05, 0.64),
+                            (0.26, 0.98, 0.60),
+                            (0.40, 0.76, 0.54),
+                            (0.51, 0.48, 0.46),
+                        ];
+                        for (y_off, len_scale, angle_rad) in barb_rows {
+                            for side in [-1.0_f32, 1.0_f32] {
+                                let x_off = side * (0.14 * len_scale + 0.03);
+                                feather.spawn((
+                                    Mesh3d(vane_mesh.clone()),
+                                    MeshMaterial3d(feather_mat.clone()),
+                                    Transform::from_xyz(x_off, y_off, 0.0)
+                                        .with_rotation(Quat::from_rotation_z(-side * angle_rad))
+                                        .with_scale(Vec3::new(0.85, len_scale, 0.24)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                        }
+                        feather.spawn((
+                            Mesh3d(crown_mesh),
+                            MeshMaterial3d(feather_mat.clone()),
+                            Transform::from_xyz(0.0, 0.60, 0.0)
+                                .with_scale(Vec3::new(0.95, 1.05, 0.25)),
+                            NotShadowCaster,
+                        ));
+                    });
+
+                    // ۲. هاله جادویی کف زمین + ستون نور نارنجی پررنگ احیا (.wesl Mode 1)
+                    root.spawn((
+                        Mesh3d(ground_aura_mesh),
+                        MeshMaterial3d(aura_mat.clone()),
+                        Transform::from_xyz(0.0, 0.14, 0.0),
+                        NotShadowCaster,
+                    ));
+                    root.spawn((
+                        Mesh3d(pillar_mesh),
+                        MeshMaterial3d(aura_mat.clone()),
+                        Transform::from_xyz(0.0, 2.65, 0.0),
+                        NotShadowCaster,
+                    ));
+
+                    // ۳. نور نقطه‌ای نارنجی قوی که با زنده شدن هیرو از دل نور اوج می‌گیرد
+                    root.spawn((
+                        SimorghReincLight { slot_index: slot_idx },
+                        PointLight {
+                            color: Color::srgb(
+                                sf.reincarnation_vfx_core_color_rgb.0,
+                                sf.reincarnation_vfx_core_color_rgb.1,
+                                sf.reincarnation_vfx_core_color_rgb.2,
+                            ),
+                            intensity: sf.reincarnation_light_intensity * 0.22,
+                            range: sf.reincarnation_light_range,
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, 1.8, 0.0),
+                    ));
+
+                    // ۴. ذرات پودر نورانی پر سیمرغ که به اطراف پخش می‌شوند (.wesl Mode 2)
+                    let p_count = sf.reincarnation_powder_count.max(1);
+                    for i in 0..p_count {
+                        let fi = i as f32;
+                        let ang = (fi / p_count as f32) * std::f32::consts::TAU + ((i * 29) % 13) as f32 * 0.05;
+                        let elev = (((i * 47 + 11) % 100) as f32 / 100.0) * 1.15 - 0.15;
+                        let spd = 0.65 + (((i * 61 + 7) % 100) as f32 / 100.0) * 0.75;
+                        let dir = Vec3::new(ang.cos(), elev, ang.sin()).normalize_or_zero();
+                        root.spawn((
+                            SimorghReincPowderParticle {
+                                slot_index: slot_idx,
+                                index: i,
+                                total: p_count,
+                                dir,
+                                speed: spd,
+                            },
+                            Mesh3d(powder_mesh.clone()),
+                            MeshMaterial3d(powder_mat.clone()),
+                            Transform::from_xyz(0.0, 1.65, 0.0).with_scale(Vec3::ZERO),
+                            NotShadowCaster,
+                        ));
+                    }
+                });
         }
     }
 }

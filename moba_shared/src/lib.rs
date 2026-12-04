@@ -2236,6 +2236,7 @@ impl GameConfig {
         assert!(rd.roar_camera_shake_duration_secs > 0.0 && rd.roar_camera_shake_duration_secs.is_finite(), "roshan_dragon.roar_camera_shake_duration_secs باید مثبت باشد");
         assert!(rd.roar_camera_shake_intensity >= 0.0 && rd.roar_camera_shake_intensity.is_finite(), "roshan_dragon.roar_camera_shake_intensity نامعتبر است");
         assert!(rd.roar_sound_volume >= 0.0 && rd.roar_sound_volume.is_finite(), "roshan_dragon.roar_sound_volume نامعتبر است");
+        assert!(rd.death_sound_volume >= 0.0 && rd.death_sound_volume.is_finite(), "roshan_dragon.death_sound_volume نامعتبر است");
     }
 
     pub fn validate_fountains(&self) {
@@ -3667,6 +3668,8 @@ pub struct RoshanDragonConfig {
     pub roar_camera_shake_intensity: f32,
     pub roar_sound_path: String,
     pub roar_sound_volume: f32,
+    pub death_sound_path: String,
+    pub death_sound_volume: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4862,6 +4865,21 @@ pub enum GameplayFxEvent {
         dust_lifetime_secs: f32,
         shake_duration_secs: f32,
         shake_intensity: f32,
+        sound_path: String,
+        sound_volume: f32,
+    },
+    BossDeathSound {
+        pos: Vec3,
+        sound_path: String,
+        sound_volume: f32,
+    },
+    SimorghReincarnationStart {
+        pos: Vec3,
+        sound_path: String,
+        sound_volume: f32,
+    },
+    SimorghReincarnationRevive {
+        pos: Vec3,
         sound_path: String,
         sound_volume: f32,
     },
@@ -13778,6 +13796,9 @@ impl AuthoritativeWorldState {
             let keep = match ev {
                 GameplayFxEvent::LightningStrike { .. }
                 | GameplayFxEvent::BossRoar { .. }
+                | GameplayFxEvent::BossDeathSound { .. }
+                | GameplayFxEvent::SimorghReincarnationStart { .. }
+                | GameplayFxEvent::SimorghReincarnationRevive { .. }
                 | GameplayFxEvent::HeroKillFeed { .. }
                 | GameplayFxEvent::CreepDenied { .. } => true,
                 GameplayFxEvent::ShotFired { muzzle_pos, .. } => {
@@ -15449,6 +15470,7 @@ fn award_hero_kill_rewards(
 fn on_creep_killed_check_roshan(
     world: &mut AuthoritativeWorldState,
     creep_idx: usize,
+    config: &GameConfig,
     items_cfg: &ItemsConfig,
 ) {
     let sf = &items_cfg.simorgh_feather;
@@ -15482,6 +15504,12 @@ fn on_creep_killed_check_roshan(
         pos: drop_pos + Vec3::Y * 2.4,
         text: "SIMORGH FEATHER DROPPED!".to_string(),
         color_rgb: sf.buff_bar_color_rgb,
+    });
+    let rd = &config.neutral_camps.roshan_dragon;
+    world.pending_fx.push(GameplayFxEvent::BossDeathSound {
+        pos: drop_pos,
+        sound_path: rd.death_sound_path.clone(),
+        sound_volume: rd.death_sound_volume,
     });
 }
 
@@ -15530,6 +15558,11 @@ fn handle_hero_lethal_damage(
             pos: death_pos + Vec3::Y * 2.2,
             text: format!("REINCARNATING ({:.0}s)", sf.reincarnation_delay_secs),
             color_rgb: sf.buff_bar_color_rgb,
+        });
+        world.pending_fx.push(GameplayFxEvent::SimorghReincarnationStart {
+            pos: death_pos,
+            sound_path: sf.reincarnation_start_sound.clone(),
+            sound_volume: sf.reincarnation_start_volume,
         });
         return;
     }
@@ -16545,6 +16578,11 @@ fn shared_drive_single_player(
                     pos: revive_pos + Vec3::Y * 2.3,
                     text: "REINCARNATED!".to_string(),
                     color_rgb: sf.buff_bar_color_rgb,
+                });
+                world.pending_fx.push(GameplayFxEvent::SimorghReincarnationRevive {
+                    pos: revive_pos,
+                    sound_path: sf.reincarnation_revive_sound.clone(),
+                    sound_volume: sf.reincarnation_revive_volume,
                 });
             } else {
                 let spawn_pos = world.active_spawn_pos;
@@ -19323,7 +19361,7 @@ pub fn apply_combat_damage_to_hero(
                         world.creeps[c_idx].is_dead = true;
                         world.creeps[c_idx].anim_state = CreepAnimState::Die;
                         world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                        on_creep_killed_check_roshan(world, c_idx, items_cfg);
+                        on_creep_killed_check_roshan(world, c_idx, config, items_cfg);
                         let gold_bounty = lane_creep_gold_bounty(
                             config,
                             world.match_elapsed_secs,
@@ -20042,7 +20080,7 @@ fn apply_aoe_explosion(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(world, c_idx, items_cfg);
+                on_creep_killed_check_roshan(world, c_idx, config, items_cfg);
                 let gold_bounty = lane_creep_gold_bounty(config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
                 let xp_bounty = c_stats.xp_bounty;
                 if let Some(o_slot) = owner_slot {
@@ -22135,7 +22173,7 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
+                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
                 let creep_pos = world.creeps[c_idx].pos;
                 let creep_team = world.creeps[c_idx].team;
                 let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
@@ -23286,7 +23324,7 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].is_dead = true;
                 world.creeps[c_idx].anim_state = CreepAnimState::Die;
                 world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
+                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
                 let cpos = world.creeps[c_idx].pos;
                 let creep_team = world.creeps[c_idx].team;
                 let gb = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
@@ -23552,7 +23590,7 @@ fn shared_authoritative_react_system(
                     world.creeps[c_idx].is_dead = true;
                     world.creeps[c_idx].anim_state = CreepAnimState::Die;
                     world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                    on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
+                    on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
                     let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
                     let xp_bounty = c_stats.xp_bounty;
                     if let Some(o_slot) = pool.owner_slot {
@@ -23854,7 +23892,7 @@ fn shared_authoritative_react_system(
                         world.creeps[c_idx].is_dead = true;
                         world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
                         world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                        on_creep_killed_check_roshan(&mut world, c_idx, &items_cfg);
+                        on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
                         if let Some(o_slot) = zone.owner_slot {
                             if c_team != zone.owner_team {
                                 let w_inner = &mut *world;

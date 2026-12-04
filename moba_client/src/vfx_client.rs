@@ -276,6 +276,34 @@ impl Material for FireZoneMaterial {
 }
 
 #[derive(ShaderType, Debug, Clone)]
+pub struct SimorghReincarnationUniforms {
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SimorghReincarnationMaterial {
+    #[uniform(0)]
+    pub uniforms: SimorghReincarnationUniforms,
+}
+
+impl Material for SimorghReincarnationMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_simorgh_reincarnation.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
 pub struct VisionZoneUniforms {
     pub ring_color: Vec4,
     pub fill_color: Vec4,
@@ -1081,6 +1109,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<ToxicPoolMaterial>::default())
             .add_plugins(MaterialPlugin::<SmokeCloudMaterial>::default())
             .add_plugins(MaterialPlugin::<FireZoneMaterial>::default())
+            .add_plugins(MaterialPlugin::<SimorghReincarnationMaterial>::default())
             .add_plugins(MaterialPlugin::<VisionZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<VortexZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<TectonicWallMaterial>::default())

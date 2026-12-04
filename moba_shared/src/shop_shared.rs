@@ -754,6 +754,19 @@ pub struct SimorghFeatherConfig {
     pub drop_ember_count: usize,
     pub drop_ember_orbit_radius: f32,
     pub drop_ember_orbit_speed: f32,
+    pub reincarnation_start_sound: String,
+    pub reincarnation_start_volume: f32,
+    pub reincarnation_revive_sound: String,
+    pub reincarnation_revive_volume: f32,
+    pub reincarnation_vfx_core_color_rgb: (f32, f32, f32),
+    pub reincarnation_vfx_edge_color_rgb: (f32, f32, f32),
+    pub reincarnation_vfx_glow_intensity: f32,
+    pub reincarnation_light_intensity: f32,
+    pub reincarnation_light_range: f32,
+    pub reincarnation_feather_spin_speed: f32,
+    pub reincarnation_dissolve_start_ratio: f32,
+    pub reincarnation_powder_count: usize,
+    pub reincarnation_powder_spread_speed: f32,
     pub buff_bar_color_rgb: (f32, f32, f32),
     pub expire_regen_bar_color_rgb: (f32, f32, f32),
 }
@@ -830,6 +843,14 @@ impl ItemsConfig {
             assert!(sf.drop_light_range > 0.0 && sf.drop_light_range.is_finite(), "simorgh_feather.drop_light_range باید مثبت باشد");
             assert!(sf.drop_ember_orbit_radius > 0.0 && sf.drop_ember_orbit_radius.is_finite(), "simorgh_feather.drop_ember_orbit_radius باید مثبت باشد");
             assert!(sf.drop_ember_orbit_speed > 0.0 && sf.drop_ember_orbit_speed.is_finite(), "simorgh_feather.drop_ember_orbit_speed باید مثبت باشد");
+            assert!(sf.reincarnation_start_volume >= 0.0 && sf.reincarnation_start_volume.is_finite(), "simorgh_feather.reincarnation_start_volume نامعتبر است");
+            assert!(sf.reincarnation_revive_volume >= 0.0 && sf.reincarnation_revive_volume.is_finite(), "simorgh_feather.reincarnation_revive_volume نامعتبر است");
+            assert!(sf.reincarnation_vfx_glow_intensity > 0.0 && sf.reincarnation_vfx_glow_intensity.is_finite(), "simorgh_feather.reincarnation_vfx_glow_intensity باید مثبت باشد");
+            assert!(sf.reincarnation_light_intensity > 0.0 && sf.reincarnation_light_intensity.is_finite(), "simorgh_feather.reincarnation_light_intensity باید مثبت باشد");
+            assert!(sf.reincarnation_light_range > 0.0 && sf.reincarnation_light_range.is_finite(), "simorgh_feather.reincarnation_light_range باید مثبت باشد");
+            assert!(sf.reincarnation_feather_spin_speed > 0.0 && sf.reincarnation_feather_spin_speed.is_finite(), "simorgh_feather.reincarnation_feather_spin_speed باید مثبت باشد");
+            assert!((0.1..=0.85).contains(&sf.reincarnation_dissolve_start_ratio), "simorgh_feather.reincarnation_dissolve_start_ratio باید بین 0.1 و 0.85 باشد");
+            assert!(sf.reincarnation_powder_spread_speed > 0.0 && sf.reincarnation_powder_spread_speed.is_finite(), "simorgh_feather.reincarnation_powder_spread_speed باید مثبت باشد");
             assert!(self.items.iter().any(|it| it.id == sf.item_id), "آیتم '{}' در لیست items یافت نشد", sf.item_id);
         }
         assert!(self.max_stash_slots > 0, "max_stash_slots باید بزرگ‌تر از صفر باشد");

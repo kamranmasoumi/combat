@@ -601,6 +601,18 @@ impl GameConfig {
     }
 
     pub fn validate_animations(&self) {
+        assert!(
+            self.soldier.ground_accel_rate > 0.5,
+            "soldier.ground_accel_rate باید مثبت باشد"
+        );
+        assert!(
+            self.soldier.ground_decel_rate > 0.5,
+            "soldier.ground_decel_rate باید مثبت باشد"
+        );
+        assert!(
+            self.soldier.direction_change_inertia > 0.05 && self.soldier.direction_change_inertia <= 1.0,
+            "soldier.direction_change_inertia باید بین 0.05 تا 1.0 باشد"
+        );
         let a = &self.animations;
         assert!(
             a.locomotion_anim_speed_min > 0.1 && a.locomotion_anim_speed_min <= 1.0,
@@ -617,6 +629,42 @@ impl GameConfig {
     }
 
     /// محاسبه ضریب طبیعی و غیرمصنوعی سرعت پخش انیمیشن حرکت/دویدن متناسب با سرعت واقعی هیرو
+    /// شتاب، ترمز و اینرسی نرم حرکت روی زمین (مشترک و کاملاً قطعی بین سرور و Client Prediction)
+    pub fn step_ground_momentum_xz(
+        &self,
+        current_vel: Vec2,
+        desired_vel: Vec2,
+        dt: f32,
+    ) -> Vec2 {
+        let s = &self.soldier;
+        if desired_vel.length_squared() < 1e-4 {
+            let cur_len = current_vel.length();
+            let drop = s.ground_decel_rate * dt;
+            if cur_len <= drop || cur_len <= 1e-4 {
+                return Vec2::ZERO;
+            }
+            return current_vel * ((cur_len - drop) / cur_len);
+        }
+        let cur_len = current_vel.length();
+        let align = if cur_len > 0.25 {
+            (current_vel / cur_len)
+                .dot(desired_vel.normalize_or_zero())
+                .clamp(-1.0, 1.0)
+        } else {
+            1.0
+        };
+        let turn_scale =
+            s.direction_change_inertia + (1.0 - s.direction_change_inertia) * ((align + 1.0) * 0.5);
+        let max_delta = s.ground_accel_rate * turn_scale * dt;
+        let diff = desired_vel - current_vel;
+        let diff_len = diff.length();
+        if diff_len <= max_delta || diff_len <= 1e-4 {
+            desired_vel
+        } else {
+            current_vel + (diff / diff_len) * max_delta
+        }
+    }
+
     pub fn compute_locomotion_anim_speed(&self, clip_name: &str, actual_move_speed: f32) -> f32 {
         let ref_speed = if clip_name.starts_with("run_") || clip_name == "pistol_run" {
             self.soldier.run_speed
@@ -3414,6 +3462,9 @@ pub struct SoldierConfig {
     pub run_speed: f32,
     pub walk_speed: f32,
     pub crouch_speed: f32,
+    pub ground_accel_rate: f32,
+    pub ground_decel_rate: f32,
+    pub direction_change_inertia: f32,
     pub running_slide_speed: f32,
     pub jump_over_speed: f32,
     pub jump_over_clearance_height: f32,
@@ -10356,6 +10407,7 @@ pub struct ClientPhysicsPredictionState {
     pub latest_hero_scale: f32,
     pub latest_move_speed_multiplier: Option<f32>,
     pub latest_authoritative_feet_pos: Option<Vec3>,
+    pub move_vel_xz: Vec2,
 }
 
 impl ClientPhysicsPredictionState {
@@ -10372,6 +10424,7 @@ impl ClientPhysicsPredictionState {
             latest_hero_scale: 1.0,
             latest_move_speed_multiplier: None,
             latest_authoritative_feet_pos: None,
+            move_vel_xz: Vec2::ZERO,
         }
     }
 }
@@ -10399,6 +10452,7 @@ pub struct PlayerSlotState {
     pub hovered_ancient_index: Option<usize>,
     pub is_moving: bool,
     pub move_input: Vec3,
+    pub move_vel_xz: Vec2,
     pub fire_cooldown_remaining: f32,
     pub firing_anim_remaining: Option<f32>,
     pub reload_remaining: Option<f32>,
@@ -10641,6 +10695,7 @@ pub struct AuthoritativeWorldState {
     pub hovered_ancient_index: Option<usize>,
     pub is_moving: bool,
     pub move_input: Vec3,
+    pub move_vel_xz: Vec2,
     pub fire_cooldown_remaining: f32,
     pub firing_anim_remaining: Option<f32>,
     pub reload_remaining: Option<f32>,
@@ -11292,6 +11347,7 @@ impl AuthoritativeWorldState {
             hovered_ancient_index: None,
             is_moving: false,
             move_input: Vec3::ZERO,
+            move_vel_xz: Vec2::ZERO,
             fire_cooldown_remaining: 0.0,
             firing_anim_remaining: None,
             reload_remaining: None,
@@ -11924,6 +11980,7 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.hovered_ancient_index, &mut p.hovered_ancient_index);
         std::mem::swap(&mut self.is_moving, &mut p.is_moving);
         std::mem::swap(&mut self.move_input, &mut p.move_input);
+        std::mem::swap(&mut self.move_vel_xz, &mut p.move_vel_xz);
         std::mem::swap(&mut self.fire_cooldown_remaining, &mut p.fire_cooldown_remaining);
         std::mem::swap(&mut self.firing_anim_remaining, &mut p.firing_anim_remaining);
         std::mem::swap(&mut self.reload_remaining, &mut p.reload_remaining);
@@ -12510,6 +12567,7 @@ impl AuthoritativeWorldState {
             hovered_ancient_index: None,
                 is_moving: false,
                 move_input: Vec3::ZERO,
+                move_vel_xz: Vec2::ZERO,
                 fire_cooldown_remaining: 0.0,
                 firing_anim_remaining: None,
                 reload_remaining: None,
@@ -12799,6 +12857,7 @@ impl AuthoritativeWorldState {
             hovered_ancient_index: None,
                 is_moving: false,
                 move_input: Vec3::ZERO,
+                move_vel_xz: Vec2::ZERO,
                 fire_cooldown_remaining: 0.0,
                 firing_anim_remaining: None,
                 reload_remaining: None,
@@ -17562,12 +17621,16 @@ fn shared_drive_single_player(
                     }
                 }
             }
-            if world.is_moving {
-                let desired_delta = world.move_input.normalize() * speed * dt + vortex_pull;
-                controller.translation = Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
+            let desired_vel_xz = if world.is_moving {
+                let dir = world.move_input.normalize_or_zero();
+                Vec2::new(dir.x, dir.z) * speed
             } else {
-                controller.translation = Some(Vec3::new(vortex_pull.x, grav_y, vortex_pull.z));
-            }
+                Vec2::ZERO
+            };
+            world.move_vel_xz = config.step_ground_momentum_xz(world.move_vel_xz, desired_vel_xz, dt);
+            let desired_delta =
+                Vec3::new(world.move_vel_xz.x, 0.0, world.move_vel_xz.y) * dt + vortex_pull;
+            controller.translation = Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
             }
         }
 
@@ -24744,10 +24807,10 @@ fn recompute_team_3d_los_visibility(
 pub fn shared_client_drive_system(
     time: Res<Time<Fixed>>,
     config: Res<GameConfig>,
-    prediction: Option<Res<ClientPhysicsPredictionState>>,
+    prediction: Option<ResMut<ClientPhysicsPredictionState>>,
     mut soldier_query: Query<(&Transform, &mut CustomCharacterController), With<PhysicsSoldier>>,
 ) {
-    let Some(prediction) = prediction else { return };
+    let Some(mut prediction) = prediction else { return };
     let Ok((soldier_tf, mut controller)) = soldier_query.single_mut() else {
         return;
     };
@@ -24790,17 +24853,20 @@ pub fn shared_client_drive_system(
     };
 
     let flat_input = Vec3::new(input.move_input.x, 0.0, input.move_input.z);
-    if flat_input != Vec3::ZERO {
+    let desired_vel_xz = if flat_input != Vec3::ZERO {
         let speed = match prediction.effective_stance {
             Stance::Run => config.soldier.run_speed,
             Stance::Walk => config.soldier.walk_speed,
             Stance::Crouch => config.soldier.crouch_speed,
         } * speed_mult;
-        let delta = flat_input.normalize() * speed * dt + flow_drift;
-        controller.translation = Some(Vec3::new(delta.x, grav_y, delta.z));
+        let dir = flat_input.normalize_or_zero();
+        Vec2::new(dir.x, dir.z) * speed
     } else {
-        controller.translation = Some(Vec3::new(flow_drift.x, grav_y, flow_drift.z));
-    }
+        Vec2::ZERO
+    };
+    prediction.move_vel_xz = config.step_ground_momentum_xz(prediction.move_vel_xz, desired_vel_xz, dt);
+    let delta = Vec3::new(prediction.move_vel_xz.x, 0.0, prediction.move_vel_xz.y) * dt + flow_drift;
+    controller.translation = Some(Vec3::new(delta.x, grav_y, delta.z));
 }
 
 fn shared_client_react_system(

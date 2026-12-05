@@ -397,7 +397,9 @@ fn step_bot_shopping(
         return;
     };
 
-    if inv_len + stash_len < items_config.max_inventory_slots + items_config.max_stash_slots {
+    if inv_len + stash_len < items_config.max_inventory_slots + items_config.max_stash_slots
+        && (inv_len < items_config.max_inventory_slots || stash_len == 0)
+    {
         let mut chosen_to_buy: Option<String> = None;
         for target_id in &config.bot_ai.default_build_order {
             if bot_owns_item(world, slot_idx, target_id) {
@@ -433,18 +435,31 @@ fn step_bot_shopping(
         }
     }
 
-    let has_stash = world
+    // تحویل کامل آیتم‌ها چه در Stash باشند و چه در اینونتوری کوریر مانده باشند
+    let (has_stash, has_courier_items, can_dispatch_courier) = world
         .players
         .get(slot_idx)
-        .is_some_and(|p| !p.stash.is_empty());
-    if has_stash {
-        let in_fountain = fountain_regen_bonus_for_pos(config, my_team, my_pos) > 0.0;
-        if in_fountain {
-            try_take_all_stash_to_hero(world, slot_idx, config, items_config);
-        } else if !courier_dead && courier_idle {
-            try_courier_deliver(world, slot_idx, config, items_config);
-        }
+        .map(|p| {
+            (
+                !p.stash.is_empty(),
+                !p.courier_inventory.is_empty(),
+                !p.courier_is_dead
+                    && matches!(
+                        p.courier_order,
+                        CourierOrder::Idle | CourierOrder::ReturnToFountain
+                    ),
+            )
+        })
+        .unwrap_or((false, false, false));
+
+    let in_fountain = fountain_regen_bonus_for_pos(config, my_team, my_pos) > 0.0;
+    if has_stash && in_fountain {
+        try_take_all_stash_to_hero(world, slot_idx, config, items_config);
     }
+    if (has_stash || has_courier_items) && can_dispatch_courier {
+        try_courier_deliver(world, slot_idx, config, items_config);
+    }
+    let _ = (courier_dead, courier_idle);
 }
 
 fn update_team_director(
@@ -582,19 +597,13 @@ fn evaluate_bot_goal(
         }
     }
 
-    // ۴. امتیاز حمله به تاور دشمن (فقط وقتی سرباز خودی نزدیک تاور است)
+    // ۴. امتیاز حمله به تاور دشمن (فقط وقتی Backdoor خاموش است و سرباز لاین خودی زیر تاور حضور دارد)
     if let Some(t_idx) = find_lane_enemy_turret(world, my_team, brain.assigned_lane, my_pos) {
         let t = &world.turrets[t_idx];
-        let t_range = config
-            .map
-            .turrets
-            .get(t.index)
-            .map(|td| td.attack_range)
-            .unwrap_or(24.0);
-        if has_allied_creeps_near(world, my_team, t.pos, t_range + 4.0) {
+        if is_turret_attackable_by_team(config, world, my_team, t) {
             let d = horizontal_dist(my_pos, t.pos);
-            if d <= weapon_range * 1.6 {
-                let mut score = 0.62;
+            if d <= weapon_range * 1.65 {
+                let mut score = 0.68;
                 if brain.current_goal == BotGoal::PushTurret {
                     score += hyst;
                 }
@@ -791,13 +800,49 @@ fn build_bot_input_command(
             if let Some(t_idx) = find_lane_enemy_turret(world, my_team, brain.assigned_lane, my_pos)
             {
                 let t = &world.turrets[t_idx];
-                let d = horizontal_dist(my_pos, t.pos);
-                let aim_pt = Vec3::new(t.pos.x, t.pos.y + t.height * 0.55, t.pos.z);
-                if d <= weapon_range * 0.90 && is_shot_los_clear(physics_world, eye_origin, aim_pt)
-                {
-                    fire_target = Some((aim_pt, false));
+                if !is_turret_attackable_by_team(config, world, my_team, t) {
+                    // Backdoor فعال شده یا سربازهای لاین مرده‌اند: سریع از برد تاور عقب بکش
+                    let away = Vec3::new(my_pos.x - t.pos.x, 0.0, my_pos.z - t.pos.z)
+                        .normalize_or_zero();
+                    let t_range = config
+                        .map
+                        .turrets
+                        .get(t.index)
+                        .map(|td| td.attack_range)
+                        .unwrap_or(24.0);
+                    if horizontal_dist(my_pos, t.pos) < t_range + config.bot_ai.tower_safety_margin + 2.0 {
+                        move_target = Some(t.pos + away * (t_range + config.bot_ai.tower_safety_margin + 5.0));
+                    }
                 } else {
-                    move_target = Some(t.pos);
+                    let t_rad = config
+                        .map
+                        .turrets
+                        .get(t.index)
+                        .map(|td| td.base_radius.max(td.head_radius))
+                        .unwrap_or(2.2);
+                    let d = horizontal_dist(my_pos, t.pos);
+                    let aim_pt = Vec3::new(t.pos.x, t.pos.y + t.height * 0.55, t.pos.z);
+                    if d <= weapon_range * 0.92
+                        && is_structure_los_clear(physics_world, eye_origin, aim_pt, t_rad + 1.5)
+                    {
+                        fire_target = Some((aim_pt, false));
+                        // اگر زیادی نزدیک تاور شدیم، کمی فاصله امن بگیر
+                        if d < (weapon_range * 0.55).max(t_rad + 4.0) {
+                            let away = Vec3::new(my_pos.x - t.pos.x, 0.0, my_pos.z - t.pos.z)
+                                .normalize_or_zero();
+                            cmd.move_input = steer_bot_movement_dir(
+                                config,
+                                physics_world,
+                                dynamic_walls,
+                                slot_idx,
+                                my_pos,
+                                away,
+                                None,
+                            );
+                        }
+                    } else {
+                        move_target = Some(t.pos);
+                    }
                 }
             } else {
                 move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
@@ -864,6 +909,25 @@ fn build_bot_input_command(
                     fire_target = Some((lead_pos, true));
                 } else {
                     move_target = Some(enemy_pos);
+                }
+            } else if let Some(t_idx) =
+                find_lane_enemy_turret(world, my_team, brain.assigned_lane, my_pos)
+            {
+                let t = &world.turrets[t_idx];
+                let t_rad = config
+                    .map
+                    .turrets
+                    .get(t.index)
+                    .map(|td| td.base_radius.max(td.head_radius))
+                    .unwrap_or(2.2);
+                let aim_pt = Vec3::new(t.pos.x, t.pos.y + t.height * 0.55, t.pos.z);
+                if is_turret_attackable_by_team(config, world, my_team, t)
+                    && horizontal_dist(my_pos, t.pos) <= weapon_range * 0.92
+                    && is_structure_los_clear(physics_world, eye_origin, aim_pt, t_rad + 1.5)
+                {
+                    fire_target = Some((aim_pt, false));
+                } else {
+                    move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
                 }
             } else {
                 move_target = next_lane_waypoint(config, my_team, brain.assigned_lane, my_pos, &mut brain.lane_wp_idx);
@@ -1079,6 +1143,24 @@ fn pick_clearest_escape_dir(
     best_dir
 }
 
+fn is_structure_los_clear(
+    physics_world: &CustomPhysicsWorld,
+    eye_origin: Vec3,
+    target_pos: Vec3,
+    structure_pad: f32,
+) -> bool {
+    let to_t = target_pos - eye_origin;
+    let dist = to_t.length();
+    if dist <= structure_pad + 0.5 {
+        return true;
+    }
+    let dir = to_t / dist;
+    let query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
+    physics_world
+        .cast_ray(eye_origin, dir, (dist - structure_pad).max(0.2), query_groups, |_| true)
+        .is_none()
+}
+
 fn is_shot_los_clear(
     physics_world: &CustomPhysicsWorld,
     eye_origin: Vec3,
@@ -1192,16 +1274,41 @@ fn find_lane_enemy_turret(
     best.map(|(i, _)| i)
 }
 
-fn has_allied_creeps_near(
+fn has_allied_lane_creeps_near(
     world: &AuthoritativeWorldState,
     my_team: TeamId,
     center: Vec3,
     radius: f32,
 ) -> bool {
-    world
-        .creeps
-        .iter()
-        .any(|c| !c.is_dead && c.team == my_team && horizontal_dist(c.pos, center) <= radius)
+    world.creeps.iter().any(|c| {
+        !c.is_dead
+            && c.camp_index.is_none()
+            && c.team == my_team
+            && horizontal_dist(c.pos, center) <= radius
+    })
+}
+
+/// بررسی دقیق قوانین Backdoor تاور: تاور فقط زمانی قابل حمله است که invulnerable نباشد و سرباز لاین خودی داخل شعاع Backdoor باشد
+fn is_turret_attackable_by_team(
+    config: &GameConfig,
+    world: &AuthoritativeWorldState,
+    my_team: TeamId,
+    t: &crate::TurretState,
+) -> bool {
+    if t.is_dead || t.is_invulnerable || t.team == my_team {
+        return false;
+    }
+    let requires_creeps = config
+        .map
+        .turrets
+        .get(t.index)
+        .map(|td| td.backdoor_protection_requires_creeps)
+        .unwrap_or(true);
+    if !requires_creeps {
+        return true;
+    }
+    let backdoor_r = config.combat.turret_backdoor_creep_radius;
+    has_allied_lane_creeps_near(world, my_team, t.pos, backdoor_r)
 }
 
 fn enemy_turret_danger_escape_dir(
@@ -1222,7 +1329,10 @@ fn enemy_turret_danger_escape_dir(
             .map(|td| td.attack_range)
             .unwrap_or(24.0);
         let d = horizontal_dist(my_pos, t.pos);
-        if d < t_range + margin && !has_allied_creeps_near(world, my_team, t.pos, t_range + 2.0) {
+        // اگر داخل برد تاور هستیم و یا Backdoor فعال است یا سرباز لاین خودی داخل برد تاور نیست، فوراً عقب بکش
+        let creeps_tanking = has_allied_lane_creeps_near(world, my_team, t.pos, t_range + 1.5);
+        let attackable = is_turret_attackable_by_team(config, world, my_team, t);
+        if d < t_range + margin && (!creeps_tanking || !attackable) {
             let away = Vec3::new(my_pos.x - t.pos.x, 0.0, my_pos.z - t.pos.z).normalize_or_zero();
             if away.length_squared() > 0.01 {
                 return Some(away);

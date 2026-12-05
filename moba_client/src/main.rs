@@ -1503,6 +1503,37 @@ fn spawn_ingame_exit_button_ui(commands: &mut Commands) {
                 TextColor(Color::WHITE),
             ));
         });
+
+    // آمار K / D / A و LH / DN زیر دکمه‌های KEYS و EXIT در بالا سمت چپ تصویر (سبک Dota 2)
+    commands
+        .spawn((
+            Pickable::IGNORE,
+            GlobalZIndex(205),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(48.0),
+                left: px(16.0),
+                padding: UiRect::axes(px(10.0), px(5.0)),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                border: UiRect::all(px(1.0)),
+                border_radius: BorderRadius::all(px(6.0)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(0.36, 0.52, 0.66, 0.65)),
+            BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.86)),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                HeroHudKdaText,
+                Text::new("0 / 0 / 0   |   0 / 0"),
+                TextFont {
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.88, 0.93, 0.98)),
+            ));
+        });
 }
 
 fn on_exit_ingame_system(
@@ -5366,16 +5397,20 @@ fn client_receive_snapshot_and_sync_system(
     let fx_live_muzzle = hud_sync.muzzle_query.single().ok().map(|gtf| gtf.translation());
     for fx in all_fx_events {
         if let GameplayFxEvent::HeroKillFeed {
+            killer_hero_id,
             killer_name,
             killer_team,
+            victim_hero_id,
             victim_name,
             victim_team,
             rewards,
         } = fx
         {
             hud_sync.kill_feed.0.push(HeroKillFeedItem {
+                killer_hero_id,
                 killer_name,
                 killer_team,
+                victim_hero_id,
                 victim_name,
                 victim_team,
                 rewards,
@@ -7440,13 +7475,19 @@ fn soldier_animation_player_system(
     };
     let lower_node = anim_assets.get_or_fallback(&render_state.current_locomotion, fallback_anim);
 
+    let loco_anim_speed =
+        config.compute_locomotion_anim_speed(&render_state.current_locomotion, hero_hud.0.move_speed);
+
     if render_state.current_locomotion != render_state.previous_lower_anim
         || !lower_player.is_playing_animation(lower_node)
     {
-        lower_trans
+        let active = lower_trans
             .play(&mut lower_player, lower_node, loco_blend)
             .repeat();
+        active.set_speed(loco_anim_speed);
         render_state.previous_lower_anim = render_state.current_locomotion.clone();
+    } else if let Some(active) = lower_player.animation_mut(lower_node) {
+        active.set_speed(loco_anim_speed);
     }
 
     match render_state.upper_action {
@@ -7552,10 +7593,13 @@ fn soldier_animation_player_system(
                 let active = upper_trans
                     .play(&mut upper_player, lower_node, loco_blend)
                     .repeat();
+                active.set_speed(loco_anim_speed);
                 if let Some(lower_seek) = lower_seek_opt {
                     active.seek_to(lower_seek);
                 }
                 render_state.previous_upper_anim = render_state.current_locomotion.clone();
+            } else if let Some(active) = upper_player.animation_mut(lower_node) {
+                active.set_speed(loco_anim_speed);
             }
         }
     }
@@ -9468,20 +9512,54 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
             BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.90)),
         ))
         .with_children(|root| {
-            // ستون چپ: دایره توخالی نمایش سطح (Level) + حلقه XP دور دایره
+            // ستون چپ فشرده: تصویر هیرو بالا + دایره سطح و حلقه XP دقیقاً زیر آن (بدون تداخل با اینونتوری)
             root.spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: px(4.0),
+                    row_gap: px(5.0),
+                    width: px(68.0),
+                    flex_shrink: 0.0,
                     ..default()
                 },
             ))
             .with_children(|lvl_col| {
-                let ring_box = 86.0_f32;
+                // تصویر پرتره هیرو در بالا
+                lvl_col
+                    .spawn((
+                        HeroHudPortraitFrame,
+                        Node {
+                            width: px(62.0),
+                            height: px(62.0),
+                            flex_shrink: 0.0,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(2.0)),
+                            border_radius: BorderRadius::all(px(8.0)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgb(0.95, 0.78, 0.24)),
+                        BackgroundColor(Color::srgba(0.05, 0.08, 0.12, 0.96)),
+                    ))
+                    .with_children(|pf| {
+                        pf.spawn((
+                            HeroHudPortraitImage,
+                            ImageNode::default(),
+                            Node {
+                                width: percent(100),
+                                height: percent(100),
+                                border_radius: BorderRadius::all(px(6.0)),
+                                ..default()
+                            },
+                        ));
+                    });
+
+                // دایره سطح + حلقه XP فشرده زیر عکس هیرو
+                let ring_box = 48.0_f32;
                 let center_xy = ring_box * 0.5;
-                let arc_r = 37.0_f32;
-                let seg_size = 6.5_f32;
+                let arc_r = 21.0_f32;
+                let seg_size = 4.2_f32;
 
                 lvl_col
                     .spawn(Node {
@@ -9492,7 +9570,6 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
                         ..default()
                     })
                     .with_children(|ring| {
-                        // سگمنت‌های دایره‌ای XP دور دایره سطح
                         for i in 0..XP_RING_SEGMENTS {
                             let angle = -std::f32::consts::FRAC_PI_2
                                 + (i as f32) * (std::f32::consts::TAU / XP_RING_SEGMENTS as f32);
@@ -9513,14 +9590,13 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
                             ));
                         }
 
-                        // دایره توخالی مرکزی با عدد سطح
                         ring.spawn((
                             Node {
-                                width: px(56.0),
-                                height: px(56.0),
+                                width: px(32.0),
+                                height: px(32.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
-                                border: UiRect::all(px(2.5)),
+                                border: UiRect::all(px(2.0)),
                                 border_radius: BorderRadius::MAX,
                                 ..default()
                             },
@@ -9532,7 +9608,7 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
                                 HeroHudLevelText,
                                 Text::new("1"),
                                 TextFont {
-                                    font_size: FontSize::Px(22.0),
+                                    font_size: FontSize::Px(14.5),
                                     ..default()
                                 },
                                 TextColor(Color::srgb(1.0, 0.88, 0.36)),
@@ -9542,20 +9618,20 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
 
                 lvl_col.spawn((
                     HeroHudXpLabelText,
-                    Text::new("XP 0/240"),
+                    Text::new("0/240"),
                     TextFont {
-                        font_size: FontSize::Px(10.5),
+                        font_size: FontSize::Px(9.5),
                         ..default()
                     },
                     TextColor(Color::srgb(0.85, 0.78, 0.45)),
                 ));
             });
 
-            // ستون راست: نام هیرو، گلد، KDA، نوار سلامتی و کارت‌های آمار آیکون‌دار
+            // ستون راست فشرده: نام هیرو، گلد، نوار سلامتی و کارت‌های آمار
             root.spawn(Node {
                 flex_direction: FlexDirection::Column,
-                row_gap: px(7.0),
-                width: px(425.0),
+                row_gap: px(6.0),
+                width: px(386.0),
                 ..default()
             })
             .with_children(|info| {
@@ -9688,24 +9764,15 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
                     ));
                 });
 
-                // ردیف ۳: آمار KDA و مهمات اسلحه
+                // ردیف ۳: مهمات و نارنجک (آمار KDA/LH/DN به بالا سمت چپ منتقل شد)
                 info.spawn(Node {
                     width: percent(100),
                     flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
+                    justify_content: JustifyContent::FlexEnd,
                     align_items: AlignItems::Center,
                     ..default()
                 })
                 .with_children(|mid| {
-                    mid.spawn((
-                        HeroHudKdaText,
-                        Text::new("K 0 / D 0 / A 0  |  LH 0  DN 0"),
-                        TextFont {
-                            font_size: FontSize::Px(11.5),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.76, 0.84, 0.92)),
-                    ));
 
                     mid.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -9741,8 +9808,18 @@ fn spawn_hero_hud_ui(commands: &mut Commands) {
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[derive(Component)]
+struct HeroHudPortraitFrame;
+
+#[derive(Component)]
+struct HeroHudPortraitImage;
+
 #[derive(SystemParam)]
 struct HeroHudExtraStatQueries<'w, 's> {
+    asset_server: Res<'w, AssetServer>,
+    portrait_frame_q: Query<'w, 's, (&'static mut Node, &'static mut BorderColor), (With<HeroHudPortraitFrame>, Without<HeroHpBarFill>)>,
+    portrait_img_q: Query<'w, 's, &'static mut ImageNode, With<HeroHudPortraitImage>>,
+
     dmg_q: Query<'w, 's, &'static mut Text, (With<HeroStatDmgText>, Without<HeroHpBarText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>, Without<HeroHudXpLabelText>)>,
     rate_q: Query<'w, 's, &'static mut Text, (With<HeroStatRateText>, Without<HeroStatDmgText>, Without<HeroHpBarText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>, Without<HeroHudXpLabelText>)>,
     range_q: Query<'w, 's, &'static mut Text, (With<HeroStatRangeText>, Without<HeroStatRateText>, Without<HeroStatDmgText>, Without<HeroHpBarText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>, Without<HeroHudXpLabelText>)>,
@@ -9770,9 +9847,9 @@ fn update_hero_hud_system(
     mut lvl_q: Query<&mut Text, (With<HeroHudLevelText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>)>,
     mut xp_lbl_q: Query<&mut Text, (With<HeroHudXpLabelText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>)>,
     mut hp_txt_q: Query<&mut Text, (With<HeroHpBarText>, Without<HeroHudHeaderText>, Without<HeroHudGoldText>, Without<HeroHudKdaText>, Without<HeroHudLevelText>, Without<HeroHudXpLabelText>)>,
-    mut hud_cache: Local<(f32, bool)>,
+    mut hud_cache: Local<(f32, bool, String)>,
 ) {
-    let (refresh_accum, initialized) = &mut *hud_cache;
+    let (refresh_accum, initialized, last_portrait_hero_id) = &mut *hud_cache;
     let any_changed = !*initialized
         || hero_state.is_changed()
         || inspect_p.inspected.is_changed()
@@ -9816,7 +9893,58 @@ fn update_hero_hud_system(
         if let Ok(mut t) = extra.grenade_q.single_mut() { set_text_if_changed(&mut t, "N/A"); }
     };
 
+    // به‌روزرسانی همیشگی آمار K/D/A و LH/DN خود بازیکن در بالا سمت چپ زیر KEYS و EXIT
+    if let Ok(mut t) = kda_q.single_mut() {
+        set_text_if_changed(
+            &mut t,
+            &format!(
+                "KDA  {}/{}/{}   |   CS  {}/{}",
+                h.kills, h.deaths, h.assists, h.last_hits, h.denies
+            ),
+        );
+    }
+
     let show_own_courier = inspect_p.courier_ctrl.selected || *inspect_p.inspected == InspectedUnit::OwnCourier;
+
+    // به‌روزرسانی تصویر هیرو در کپسول پایین سمت چپ (هیروی خودی یا هیروی کلیک‌راست‌شده)
+    let (portrait_hero_id_opt, portrait_border_col): (Option<&str>, Color) = if show_own_courier {
+        (None, Color::srgb(0.28, 0.86, 1.0))
+    } else {
+        match *inspect_p.inspected {
+            InspectedUnit::OwnHero => (Some(h.hero_id.as_str()), Color::srgb(0.95, 0.78, 0.24)),
+            InspectedUnit::RemoteHero(slot) => {
+                if let Some(rp) = inspect_p.latest_remotes.0.iter().find(|r| r.slot_index == slot) {
+                    let b_col = if rp.team == h.team {
+                        Color::srgb(0.24, 0.88, 0.56)
+                    } else {
+                        Color::srgb(0.95, 0.34, 0.34)
+                    };
+                    (Some(rp.hero_id.as_str()), b_col)
+                } else {
+                    (Some(h.hero_id.as_str()), Color::srgb(0.95, 0.78, 0.24))
+                }
+            }
+            _ => (None, Color::srgba(0.42, 0.58, 0.72, 0.78)),
+        }
+    };
+    if let Ok((mut pf_node, mut pf_border)) = extra_stats.portrait_frame_q.single_mut() {
+        if let Some(target_hid) = portrait_hero_id_opt {
+            if let Some(h_def) = config.heroes.iter().find(|hd| hd.id == target_hid) {
+                pf_node.display = Display::Flex;
+                *pf_border = BorderColor::all(portrait_border_col);
+                if last_portrait_hero_id.as_str() != target_hid {
+                    *last_portrait_hero_id = target_hid.to_string();
+                    if let Ok(mut img_node) = extra_stats.portrait_img_q.single_mut() {
+                        img_node.image = extra_stats.asset_server.load(h_def.portrait_path.clone());
+                    }
+                }
+            } else {
+                pf_node.display = Display::None;
+            }
+        } else {
+            pf_node.display = Display::None;
+        }
+    }
     if show_own_courier {
         let my_hero_cfg = config.heroes.iter().find(|hd| hd.id == h.hero_id).unwrap_or(config.active_hero(0));
         let pct = if h.courier_is_dead || h.courier_max_hp <= 0.0 {
@@ -9838,9 +9966,7 @@ fn update_hero_hud_system(
                 format!("{:.0} / {:.0} [{:?}]", h.courier_hp, h.courier_max_hp, h.courier_order)
             };
         }
-        if let Ok(mut t) = kda_q.single_mut() {
-            **t = format!("STASH {}/6  |  RMB: Fly  |  [F3] Deliver  |  [F1] Hero", h.courier_inventory.len());
-        }
+
         clear_bonuses(&mut extra_stats);
         set_unit_extra_stats(
             &mut extra_stats,
@@ -9869,7 +9995,7 @@ fn update_hero_hud_system(
                 }
                 if let Ok(mut t) = header_q.single_mut() { **t = format!("ENEMY COURIER [{:?}]", c.team); }
                 if let Ok(mut t) = hp_txt_q.single_mut() { **t = format!("{:.0} / {:.0}", c.hp, c.max_hp); }
-                if let Ok(mut t) = kda_q.single_mut() { **t = "Enemy Flying Courier".to_string(); }
+
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(&mut extra_stats, &mut lvl_q, &mut xp_lbl_q, "DRN", "ENEMY", 0.0, 0.0, 0.0, 0.0, 14.0, 6.0, "N/A");
                 return;
@@ -9884,7 +10010,7 @@ fn update_hero_hud_system(
                 }
                 if let Ok(mut t) = header_q.single_mut() { **t = format!("{} [{:?}]", rp.display_name, rp.team); }
                 if let Ok(mut t) = hp_txt_q.single_mut() { **t = format!("{:.0} / {:.0}", rp.hp, rp.max_hp); }
-                if let Ok(mut t) = kda_q.single_mut() { **t = format!("Weapon: {:?}", rp.weapon_kind); }
+
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(
                     &mut extra_stats,
@@ -9912,7 +10038,6 @@ fn update_hero_hud_system(
                 }
                 if let Ok(mut t) = header_q.single_mut() { **t = format!("CREEP [{:?}]", cr.team); }
                 if let Ok(mut t) = hp_txt_q.single_mut() { **t = format!("{:.0} / {:.0}", cr.hp, cr.max_hp); }
-                if let Ok(mut t) = kda_q.single_mut() { **t = cr.creep_type_id.clone().unwrap_or_else(|| "Lane Creep".to_string()); }
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(
                     &mut extra_stats,
@@ -9942,7 +10067,6 @@ fn update_hero_hud_system(
                 if let Ok(mut t) = hp_txt_q.single_mut() {
                     **t = if ts.is_invulnerable { format!("{:.0} / {:.0} [INVULNERABLE]", ts.hp, ts.max_hp) } else { format!("{:.0} / {:.0}", ts.hp, ts.max_hp) };
                 }
-                if let Ok(mut t) = kda_q.single_mut() { **t = format!("Lane: {:?}  |  Tower Structure", td.lane); }
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(&mut extra_stats, &mut lvl_q, &mut xp_lbl_q, &format!("T{}", td.tier), "TOWER", td.bullet_damage, td.fire_rate_secs, td.attack_range, td.armor, 0.0, td.vision_range, "INF");
                 return;
@@ -9959,7 +10083,7 @@ fn update_hero_hud_system(
                 if let Ok(mut t) = hp_txt_q.single_mut() {
                     **t = if bs.is_invulnerable { format!("{:.0} / {:.0} [INVULNERABLE]", bs.hp, bs.max_hp) } else { format!("{:.0} / {:.0}", bs.hp, bs.max_hp) };
                 }
-                if let Ok(mut t) = kda_q.single_mut() { **t = format!("Lane: {:?}  |  Barracks Structure", bd.lane); }
+
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(&mut extra_stats, &mut lvl_q, &mut xp_lbl_q, "BRK", "BLDG", 0.0, 0.0, 0.0, bd.armor, 0.0, config.map.base_vision_range, "N/A");
                 return;
@@ -9976,7 +10100,7 @@ fn update_hero_hud_system(
                 if let Ok(mut t) = hp_txt_q.single_mut() {
                     **t = if ans.is_invulnerable { format!("{:.0} / {:.0} [INVULNERABLE]", ans.hp, ans.max_hp) } else { format!("{:.0} / {:.0}", ans.hp, ans.max_hp) };
                 }
-                if let Ok(mut t) = kda_q.single_mut() { **t = "Main Base Objective".to_string(); }
+
                 clear_bonuses(&mut extra_stats);
                 set_unit_extra_stats(&mut extra_stats, &mut lvl_q, &mut xp_lbl_q, "ANC", "CORE", 0.0, 0.0, 0.0, ad.armor, 0.0, config.map.base_vision_range, "N/A");
                 return;
@@ -10020,9 +10144,7 @@ fn update_hero_hud_system(
     if let Ok(mut t) = gold_q.single_mut() {
         **t = format!("{}", h.gold);
     }
-    if let Ok(mut t) = kda_q.single_mut() {
-        **t = format!("K {} / D {} / A {}   |   LH {}  DN {}", h.kills, h.deaths, h.assists, h.last_hits, h.denies);
-    }
+
     if let Ok(mut t) = lvl_q.single_mut() {
         **t = format!("{}", h.level);
     }
@@ -10030,7 +10152,7 @@ fn update_hero_hud_system(
         **t = if h.level >= 25 {
             "MAX LVL".to_string()
         } else {
-            format!("XP {}/{}", h.xp_into_level, h.xp_for_next_level)
+            format!("{}/{}", h.xp_into_level, h.xp_for_next_level)
         };
     }
     if let Ok(mut t) = hp_txt_q.single_mut() {
@@ -13737,11 +13859,26 @@ fn sync_remote_players_system(
                                     active.set_speed(0.0);
                                 } else if lower_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
+                                } else {
+                                    let spd = res
+                                        .config
+                                        .compute_locomotion_anim_speed(lower_clip_name, rp.move_speed);
+                                    active.set_speed(spd);
                                 }
                                 if is_looping_lower {
                                     active.repeat();
                                 }
                                 vis_comp.last_lower = desired_lower.clone();
+                            } else if !lower_is_paused
+                                && !lower_clip_name.starts_with("climbing_")
+                                && is_looping_lower
+                            {
+                                if let Some(active) = player.animation_mut(lower_node) {
+                                    let spd = res
+                                        .config
+                                        .compute_locomotion_anim_speed(lower_clip_name, rp.move_speed);
+                                    active.set_speed(spd);
+                                }
                             }
                         }
                     }
@@ -13769,11 +13906,26 @@ fn sync_remote_players_system(
                                     active.set_speed(0.0);
                                 } else if upper_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
+                                } else if is_looping_upper {
+                                    let spd = res
+                                        .config
+                                        .compute_locomotion_anim_speed(upper_clip_name, rp.move_speed);
+                                    active.set_speed(spd);
                                 }
                                 if is_looping_upper {
                                     active.repeat();
                                 }
                                 vis_comp.last_upper = desired_upper.clone();
+                            } else if !upper_is_paused
+                                && !upper_clip_name.starts_with("climbing_")
+                                && is_looping_upper
+                            {
+                                if let Some(active) = player.animation_mut(upper_node) {
+                                    let spd = res
+                                        .config
+                                        .compute_locomotion_anim_speed(upper_clip_name, rp.move_speed);
+                                    active.set_speed(spd);
+                                }
                             }
                         }
                     }
@@ -14694,8 +14846,10 @@ struct TopDuskPortraitsRow;
 
 #[derive(Clone)]
 struct HeroKillFeedItem {
+    killer_hero_id: Option<String>,
     killer_name: String,
     killer_team: TeamId,
+    victim_hero_id: String,
     victim_name: String,
     victim_team: TeamId,
     rewards: Vec<HeroKillRewardEntry>,
@@ -15438,7 +15592,7 @@ fn spawn_hero_kill_feed_ui(commands: &mut Commands) {
             position_type: PositionType::Absolute,
             left: px(16.0),
             bottom: px(275.0),
-            width: px(390.0),
+            width: Val::Auto,
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexStart,
             row_gap: px(6.0),
@@ -15459,6 +15613,8 @@ fn kill_feed_team_color(team: TeamId) -> Color {
 fn update_hero_kill_feed_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
+    asset_server: Res<AssetServer>,
     match_flow: Res<ClientMatchFlow>,
     mut feed: ResMut<LatestHeroKillFeed>,
     mut root_q: Query<(Entity, &mut Node, Option<&Children>), With<HeroKillFeedRoot>>,
@@ -15519,18 +15675,129 @@ fn update_hero_kill_feed_system(
                 .spawn((
                     Pickable::IGNORE,
                     Node {
-                        width: percent(100),
-                        padding: UiRect::axes(px(10.0), px(6.0)),
+                        padding: UiRect::axes(px(8.0), px(5.0)),
                         flex_direction: FlexDirection::Column,
-                        row_gap: px(3.0),
-                        border: UiRect::left(px(3.5)),
+                        row_gap: px(4.0),
+                        border: UiRect::left(px(3.0)),
                         border_radius: BorderRadius::all(px(5.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.03, 0.06, 0.09, 0.88)),
+                    BackgroundColor(Color::srgba(0.03, 0.06, 0.09, 0.86)),
                     BorderColor::all(k_col),
                 ))
                 .with_children(|card| {
+                    let hero_portrait_path = |hid: &str| -> Option<String> {
+                        config
+                            .heroes
+                            .iter()
+                            .find(|h| h.id == hid)
+                            .map(|h| h.portrait_path.clone())
+                    };
+                    let spawn_mini_portrait = |p: &mut ChildSpawnerCommands, path: String, size: f32, border_col: Color| {
+                        p.spawn((
+                            Pickable::IGNORE,
+                            Node {
+                                width: px(size),
+                                height: px(size),
+                                flex_shrink: 0.0,
+                                border: UiRect::all(px(1.5)),
+                                border_radius: BorderRadius::all(px(4.0)),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BorderColor::all(border_col),
+                            BackgroundColor(Color::srgba(0.05, 0.08, 0.12, 0.95)),
+                        ))
+                        .with_children(|frame| {
+                            frame.spawn((
+                                Pickable::IGNORE,
+                                ImageNode::new(asset_server.load(path)),
+                                Node {
+                                    width: percent(100),
+                                    height: percent(100),
+                                    ..default()
+                                },
+                            ));
+                        });
+                    };
+                    // آیکون مینیمال سکه طلا و الماس XP بدون نوشته اضافه
+                    let spawn_gold_xp_icons = |p: &mut ChildSpawnerCommands, gold: u32, xp: u32, font_sz: f32| {
+                        p.spawn((
+                            Pickable::IGNORE,
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: px(6.0),
+                                margin: UiRect::left(px(4.0)),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|gx| {
+                            // آیکون سکه طلا
+                            gx.spawn((
+                                Pickable::IGNORE,
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: px(3.0),
+                                    ..default()
+                                },
+                            ))
+                            .with_children(|g| {
+                                g.spawn((
+                                    Pickable::IGNORE,
+                                    Node {
+                                        width: px(8.0),
+                                        height: px(8.0),
+                                        border_radius: BorderRadius::MAX,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(1.0, 0.82, 0.18)),
+                                ));
+                                g.spawn((
+                                    Text::new(format!("+{}", gold)),
+                                    TextFont { font_size: FontSize::Px(font_sz), ..default() },
+                                    TextColor(Color::srgb(1.0, 0.86, 0.34)),
+                                ));
+                            });
+                            // آیکون XP (مربع چرخیده / کریستال آبی-بنفش)
+                            gx.spawn((
+                                Pickable::IGNORE,
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: px(3.0),
+                                    ..default()
+                                },
+                            ))
+                            .with_children(|x| {
+                                x.spawn((
+                                    Pickable::IGNORE,
+                                    Node {
+                                        width: px(7.0),
+                                        height: px(7.0),
+                                        border_radius: BorderRadius::all(px(2.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.42, 0.80, 1.0)),
+                                ));
+                                x.spawn((
+                                    Text::new(format!("+{}", xp)),
+                                    TextFont { font_size: FontSize::Px(font_sz), ..default() },
+                                    TextColor(Color::srgb(0.62, 0.88, 1.0)),
+                                ));
+                            });
+                        });
+                    };
+
+                    let killer_reward = item.rewards.iter().find(|r| r.is_killer);
+                    let assisters: Vec<&HeroKillRewardEntry> = item
+                        .rewards
+                        .iter()
+                        .filter(|r| !r.is_killer)
+                        .collect();
+
+                    // ردیف اصلی: فقط عکس کشنده -> عکس قربانی + آیکون سکه و XP (بدون اسم هیروها)
                     card.spawn((
                         Pickable::IGNORE,
                         Node {
@@ -15541,37 +15808,62 @@ fn update_hero_kill_feed_system(
                         },
                     ))
                     .with_children(|row| {
+                        if let Some(ref k_hid) = item.killer_hero_id {
+                            if let Some(kp) = hero_portrait_path(k_hid) {
+                                spawn_mini_portrait(row, kp, 26.0, k_col);
+                            }
+                        } else {
+                            // کشته شدن توسط تاور/کریپ: فقط یک نقطه رنگی تیم
+                            row.spawn((
+                                Pickable::IGNORE,
+                                Node {
+                                    width: px(16.0),
+                                    height: px(16.0),
+                                    border_radius: BorderRadius::all(px(4.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(k_col),
+                            ));
+                        }
                         row.spawn((
-                            Text::new(item.killer_name.clone()),
-                            TextFont { font_size: FontSize::Px(12.5), ..default() },
-                            TextColor(k_col),
+                            Text::new(">"),
+                            TextFont { font_size: FontSize::Px(13.0), ..default() },
+                            TextColor(Color::srgb(0.95, 0.38, 0.36)),
                         ));
-                        row.spawn((
-                            Text::new("KILLED"),
-                            TextFont { font_size: FontSize::Px(10.5), ..default() },
-                            TextColor(Color::srgb(0.86, 0.88, 0.92)),
-                        ));
-                        row.spawn((
-                            Text::new(item.victim_name.clone()),
-                            TextFont { font_size: FontSize::Px(12.5), ..default() },
-                            TextColor(v_col),
-                        ));
+                        if let Some(vp) = hero_portrait_path(&item.victim_hero_id) {
+                            spawn_mini_portrait(row, vp, 26.0, v_col);
+                        }
+                        if let Some(kr) = killer_reward {
+                            spawn_gold_xp_icons(row, kr.gold, kr.xp, 10.5);
+                        }
                     });
 
-                    if !item.rewards.is_empty() {
-                        let summary: Vec<String> = item
-                            .rewards
-                            .iter()
-                            .map(|r| {
-                                let role = if r.is_killer { "KILL" } else { "AST" };
-                                format!("{}: +{}G +{}XP ({})", r.player_name, r.gold, r.xp, role)
-                            })
-                            .collect();
+                    // ردیف مینیمال مشارکت‌کنندگان: فقط عکس کوچک هر هیرو + آیکون سکه و XP
+                    if !assisters.is_empty() {
                         card.spawn((
-                            Text::new(summary.join("  |  ")),
-                            TextFont { font_size: FontSize::Px(10.5), ..default() },
-                            TextColor(Color::srgb(0.98, 0.84, 0.36)),
-                        ));
+                            Pickable::IGNORE,
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: px(4.0),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|arow| {
+                            arow.spawn((
+                                Text::new("+"),
+                                TextFont { font_size: FontSize::Px(11.0), ..default() },
+                                TextColor(Color::srgb(0.68, 0.78, 0.88)),
+                            ));
+                            for a in &assisters {
+                                if let Some(ap) = hero_portrait_path(&a.hero_id) {
+                                    spawn_mini_portrait(arow, ap, 19.0, k_col.with_alpha(0.85));
+                                }
+                            }
+                            if let Some(first_a) = assisters.first() {
+                                spawn_gold_xp_icons(arow, first_a.gold, first_a.xp, 9.5);
+                            }
+                        });
                     }
                 });
         }

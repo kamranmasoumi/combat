@@ -955,7 +955,7 @@ fn spawn_shop_and_inventory_ui(
             ));
         });
 
-    // ۰.۴ نوار Stash (۶ اسلاته در چشمه، نمایش بالای سبد خرید سریع)
+    // ۰.۴ نوار Stash (۶ اسلاته در چشمه، نمایش دقیقاً بالای اینونتوری)
     commands
         .spawn((
             HudStashBarRoot,
@@ -964,7 +964,7 @@ fn spawn_shop_and_inventory_ui(
             Node {
                 position_type: PositionType::Absolute,
                 left: px(sui.hud_inventory_left_px),
-                bottom: px(152.0),
+                bottom: px(88.0),
                 padding: UiRect::axes(px(8.0), px(5.0)),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -1024,7 +1024,7 @@ fn spawn_shop_and_inventory_ui(
             });
         });
 
-    // ۰.۵ نوار سبد خرید سریع بالای اینونتوری در HUD
+    // ۰.۵ نوار سبد خرید سریع بالای Stash در HUD
     commands
         .spawn((
             HudCartBarRoot,
@@ -1033,7 +1033,7 @@ fn spawn_shop_and_inventory_ui(
             Node {
                 position_type: PositionType::Absolute,
                 left: px(sui.hud_inventory_left_px),
-                bottom: px(88.0),
+                bottom: px(152.0),
                 padding: UiRect::axes(px(8.0), px(5.0)),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,

@@ -589,6 +589,7 @@ impl GameConfig {
         cfg.validate_creeps();
         cfg.validate_neutral_camps();
         cfg.validate_bot_ai();
+        cfg.validate_animations();
         cfg.validate_obstacles();
         cfg.validate_canyon_mountain_align();
         align_canyon_mountains_to_rim(
@@ -597,6 +598,47 @@ impl GameConfig {
             &mut cfg.map.mountains,
         );
         cfg
+    }
+
+    pub fn validate_animations(&self) {
+        let a = &self.animations;
+        assert!(
+            a.locomotion_anim_speed_min > 0.1 && a.locomotion_anim_speed_min <= 1.0,
+            "animations.locomotion_anim_speed_min باید بین 0.1 تا 1.0 باشد"
+        );
+        assert!(
+            a.locomotion_anim_speed_max >= 1.0 && a.locomotion_anim_speed_max <= 2.5,
+            "animations.locomotion_anim_speed_max باید بین 1.0 تا 2.5 باشد"
+        );
+        assert!(
+            a.locomotion_anim_speed_exponent > 0.0 && a.locomotion_anim_speed_exponent <= 1.5,
+            "animations.locomotion_anim_speed_exponent باید بین 0 تا 1.5 باشد"
+        );
+    }
+
+    /// محاسبه ضریب طبیعی و غیرمصنوعی سرعت پخش انیمیشن حرکت/دویدن متناسب با سرعت واقعی هیرو
+    pub fn compute_locomotion_anim_speed(&self, clip_name: &str, actual_move_speed: f32) -> f32 {
+        let ref_speed = if clip_name.starts_with("run_") || clip_name == "pistol_run" {
+            self.soldier.run_speed
+        } else if clip_name.starts_with("walk_crouching_") {
+            self.soldier.crouch_speed
+        } else if clip_name.starts_with("walk_") {
+            self.soldier.walk_speed
+        } else if clip_name == "swimming" {
+            self.soldier.walk_speed * 0.85
+        } else {
+            return 1.0;
+        };
+        if ref_speed <= 0.05 || actual_move_speed <= 0.05 {
+            return 1.0;
+        }
+        let ratio = (actual_move_speed / ref_speed).max(0.05);
+        ratio
+            .powf(self.animations.locomotion_anim_speed_exponent)
+            .clamp(
+                self.animations.locomotion_anim_speed_min,
+                self.animations.locomotion_anim_speed_max,
+            )
     }
 
     pub fn validate_bot_ai(&self) {
@@ -4262,6 +4304,9 @@ pub struct AnimationConfig {
     pub grenade_blend_ms: u64,
     pub reload_blend_ms: u64,
     pub firing_blend_ms: u64,
+    pub locomotion_anim_speed_min: f32,
+    pub locomotion_anim_speed_max: f32,
+    pub locomotion_anim_speed_exponent: f32,
     pub clip_durations: HashMap<String, f32>,
 }
 
@@ -4867,6 +4912,7 @@ pub enum ShotAudioSource {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeroKillRewardEntry {
+    pub hero_id: String,
     pub player_name: String,
     pub is_killer: bool,
     pub gold: u32,
@@ -4958,8 +5004,10 @@ pub enum GameplayFxEvent {
         gold: u32,
     },
     HeroKillFeed {
+        killer_hero_id: Option<String>,
         killer_name: String,
         killer_team: TeamId,
+        victim_hero_id: String,
         victim_name: String,
         victim_team: TeamId,
         rewards: Vec<HeroKillRewardEntry>,
@@ -15371,6 +15419,7 @@ fn award_hero_kill_rewards(
     items_cfg: &crate::shop_shared::ItemsConfig,
 ) {
     let c = &config.combat;
+    let victim_hero_id = world.players[victim_idx].hero_id.clone();
     let victim_name = world.players[victim_idx].hero_display_name.clone();
     let victim_team = world.players[victim_idx].hero_team;
     let victim_pos = world.players[victim_idx].soldier_pos;
@@ -15419,6 +15468,7 @@ fn award_hero_kill_rewards(
     let streak_xp_bonus = streak_steps.saturating_mul(c.streak_xp_bonus_per_kill);
 
     let mut rewards: Vec<HeroKillRewardEntry> = Vec::new();
+    let mut killer_hero_id: Option<String> = None;
     let mut killer_name = if victim_team == TeamId::Dawn {
         "Dusk".to_string()
     } else {
@@ -15449,6 +15499,7 @@ fn award_hero_kill_rewards(
             attacker.kills += 1;
             attacker.kill_streak = attacker.kill_streak.saturating_add(1);
             attacker.hero_gold = attacker.hero_gold.saturating_add(kill_gold);
+            killer_hero_id = Some(attacker.hero_id.clone());
             killer_name = attacker.hero_display_name.clone();
             killer_team = attacker.hero_team;
             grant_xp_to_player_slot(
@@ -15459,6 +15510,7 @@ fn award_hero_kill_rewards(
                 &mut world.pending_private_fx,
             );
             rewards.push(HeroKillRewardEntry {
+                hero_id: attacker.hero_id.clone(),
                 player_name: attacker.hero_display_name.clone(),
                 is_killer: true,
                 gold: kill_gold,
@@ -15511,6 +15563,7 @@ fn award_hero_kill_rewards(
             let assist_xp = (base_assist_xp * ax_mult).round().max(1.0) as u32;
             p.assists += 1;
             p.hero_gold = p.hero_gold.saturating_add(assist_gold);
+            let phero_id = p.hero_id.clone();
             let pname = p.hero_display_name.clone();
             grant_xp_to_player_slot(
                 p,
@@ -15520,6 +15573,7 @@ fn award_hero_kill_rewards(
                 &mut world.pending_private_fx,
             );
             rewards.push(HeroKillRewardEntry {
+                hero_id: phero_id,
                 player_name: pname,
                 is_killer: false,
                 gold: assist_gold,
@@ -15529,8 +15583,10 @@ fn award_hero_kill_rewards(
     }
 
     world.pending_fx.push(GameplayFxEvent::HeroKillFeed {
+        killer_hero_id,
         killer_name,
         killer_team,
+        victim_hero_id,
         victim_name,
         victim_team,
         rewards,

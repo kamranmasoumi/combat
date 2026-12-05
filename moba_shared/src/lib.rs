@@ -8493,9 +8493,20 @@ pub struct TectonicWallCollider {
     pub zone_id: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulletHomingTarget {
+    Hero(usize),
+    Creep(u64),
+    Courier(usize),
+    Turret(usize),
+    Barracks(usize),
+    Ancient(usize),
+}
+
 #[derive(Component)]
 pub struct PhysicsBullet {
     pub id: u64,
+    pub homing_target: Option<BulletHomingTarget>,
     pub owner_slot: Option<usize>,
     pub owner_creep_id: Option<u64>,
     pub owner_turret_index: Option<usize>,
@@ -10450,6 +10461,7 @@ pub struct PlayerSlotState {
     pub hovered_turret_index: Option<usize>,
     pub hovered_barracks_index: Option<usize>,
     pub hovered_ancient_index: Option<usize>,
+    pub locked_homing_target: Option<BulletHomingTarget>,
     pub is_moving: bool,
     pub move_input: Vec3,
     pub move_vel_xz: Vec2,
@@ -10693,6 +10705,7 @@ pub struct AuthoritativeWorldState {
     pub hovered_turret_index: Option<usize>,
     pub hovered_barracks_index: Option<usize>,
     pub hovered_ancient_index: Option<usize>,
+    pub locked_homing_target: Option<BulletHomingTarget>,
     pub is_moving: bool,
     pub move_input: Vec3,
     pub move_vel_xz: Vec2,
@@ -11345,6 +11358,7 @@ impl AuthoritativeWorldState {
             hovered_turret_index: None,
             hovered_barracks_index: None,
             hovered_ancient_index: None,
+            locked_homing_target: None,
             is_moving: false,
             move_input: Vec3::ZERO,
             move_vel_xz: Vec2::ZERO,
@@ -11978,6 +11992,7 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.hovered_turret_index, &mut p.hovered_turret_index);
         std::mem::swap(&mut self.hovered_barracks_index, &mut p.hovered_barracks_index);
         std::mem::swap(&mut self.hovered_ancient_index, &mut p.hovered_ancient_index);
+        std::mem::swap(&mut self.locked_homing_target, &mut p.locked_homing_target);
         std::mem::swap(&mut self.is_moving, &mut p.is_moving);
         std::mem::swap(&mut self.move_input, &mut p.move_input);
         std::mem::swap(&mut self.move_vel_xz, &mut p.move_vel_xz);
@@ -12565,6 +12580,7 @@ impl AuthoritativeWorldState {
                 hovered_turret_index: None,
             hovered_barracks_index: None,
             hovered_ancient_index: None,
+            locked_homing_target: None,
                 is_moving: false,
                 move_input: Vec3::ZERO,
                 move_vel_xz: Vec2::ZERO,
@@ -12855,6 +12871,7 @@ impl AuthoritativeWorldState {
                 hovered_turret_index: None,
             hovered_barracks_index: None,
             hovered_ancient_index: None,
+            locked_homing_target: None,
                 is_moving: false,
                 move_input: Vec3::ZERO,
                 move_vel_xz: Vec2::ZERO,
@@ -16970,7 +16987,11 @@ fn shared_drive_single_player(
             };
         }
 
+        let is_firing_commitment =
+            input.fire_held || input.fire_just_pressed || world.firing_anim_remaining.is_some();
         world.effective_stance = if input.shift_held {
+            Stance::Walk
+        } else if is_firing_commitment && world.base_stance == Stance::Run {
             Stance::Walk
         } else {
             world.base_stance
@@ -17036,7 +17057,7 @@ fn shared_drive_single_player(
             // ب) بررسی برخورد تحلیلی اشعه ماوس با کپسول هیروهای دشمن قابل مشاهده (و هم‌تیمی‌های زخمی هنگام استفاده از DualImpactDart)
             let can_heal_allies_aim = world.active_weapon == ActiveWeaponSlot::Primary
                 && world.hero_weapon.ally_heal_amount > 0.0;
-            let mut best_enemy_hit: Option<(f32, Vec3)> = None;
+            let mut best_enemy_hit: Option<(usize, f32, Vec3)> = None;
             for &(e_slot, e_team, e_pos, e_scale, e_stance, e_dead, e_water_vis_dawn, e_water_vis_dusk) in hero_aim_targets {
                 if e_slot == world.active_slot || e_dead {
                     continue;
@@ -17094,13 +17115,13 @@ fn shared_drive_single_player(
                     config.combat.bullet_hit_forgiveness_height_bottom,
                     config.combat.bullet_hit_forgiveness_height_top,
                 ) {
-                    if best_enemy_hit.map_or(true, |(prev_toi, _)| toi < prev_toi) {
+                    if best_enemy_hit.map_or(true, |(_, prev_toi, _)| toi < prev_toi) {
                         let chest_h = if e_stance == Stance::Crouch {
                             config.combat.hero_crouch_aim_chest_height * e_scale
                         } else {
                             config.combat.hero_stand_aim_chest_height * e_scale
                         };
-                        best_enemy_hit = Some((toi, e_pos + Vec3::Y * chest_h));
+                        best_enemy_hit = Some((e_slot, toi, e_pos + Vec3::Y * chest_h));
                     }
                 }
             }
@@ -17154,8 +17175,9 @@ fn shared_drive_single_player(
             let mut hovered_turret: Option<usize> = None;
             let mut hovered_barracks: Option<usize> = None;
             let mut hovered_ancient: Option<usize> = None;
+            let mut locked_homing: Option<BulletHomingTarget> = None;
 
-            let mut best_courier_hit: Option<(f32, Vec3)> = None;
+            let mut best_courier_hit: Option<(usize, f32, Vec3)> = None;
             for p in &world.players {
                 if p.hero_team == world.hero_team || p.courier_is_dead {
                     continue;
@@ -17178,58 +17200,67 @@ fn shared_drive_single_player(
                     0.2,
                     0.2,
                 ) {
-                    let prev_best = best_courier_hit.map(|(t, _)| t).unwrap_or(f32::MAX);
+                    let prev_best = best_courier_hit.map(|(_, t, _)| t).unwrap_or(f32::MAX);
                     if toi < prev_best {
-                        best_courier_hit = Some((toi, p.courier_pos));
+                        best_courier_hit = Some((p.slot_index, toi, p.courier_pos));
                     }
                 }
             }
 
             let hero_wins_aim = match (best_enemy_hit, best_creep_hit) {
-                (Some((h_t, _)), Some((_, c_t, _))) => h_t <= c_t,
+                (Some((_, h_t, _)), Some((_, c_t, _))) => h_t <= c_t,
                 (Some(_), None) => true,
                 _ => false,
             };
 
             if hero_wins_aim {
-                resolved_hit = Some(best_enemy_hit.unwrap().1);
+                let (h_slot, _, h_chest_pos) = best_enemy_hit.unwrap();
+                resolved_hit = Some(h_chest_pos);
                 locked_enemy = true;
+                locked_homing = Some(BulletHomingTarget::Hero(h_slot));
             } else if let Some((c_id, c_toi, c_chest_pos)) = best_creep_hit {
-                if let Some((cour_toi, cour_pos)) = best_courier_hit {
+                if let Some((cour_slot, cour_toi, cour_pos)) = best_courier_hit {
                     if cour_toi < c_toi {
                         resolved_hit = Some(cour_pos);
                         locked_enemy = true;
+                        locked_homing = Some(BulletHomingTarget::Courier(cour_slot));
                     } else {
                         resolved_hit = Some(c_chest_pos);
                         locked_enemy = true;
                         hovered_creep = Some(c_id);
+                        locked_homing = Some(BulletHomingTarget::Creep(c_id));
                     }
                 } else {
                     resolved_hit = Some(c_chest_pos);
                     locked_enemy = true;
                     hovered_creep = Some(c_id);
+                    locked_homing = Some(BulletHomingTarget::Creep(c_id));
                 }
-            } else if let Some((_, cour_pos)) = best_courier_hit {
+            } else if let Some((cour_slot, _, cour_pos)) = best_courier_hit {
                 resolved_hit = Some(cour_pos);
                 locked_enemy = true;
+                locked_homing = Some(BulletHomingTarget::Courier(cour_slot));
             } else if let Some((hit_ent, hit)) = world_hit_opt {
                 if let Ok(pt) = turret_query.get(hit_ent) {
                     if pt.team != world.hero_team && !world.turrets[pt.index].is_dead {
                         resolved_hit = Some(hit.point);
                         locked_enemy = true;
                         hovered_turret = Some(pt.index);
+                        locked_homing = Some(BulletHomingTarget::Turret(pt.index));
                     }
                 } else if let Ok(pb) = barracks_query.get(hit_ent) {
                     if pb.team != world.hero_team && !world.barracks[pb.index].is_dead {
                         resolved_hit = Some(hit.point);
                         locked_enemy = true;
                         hovered_barracks = Some(pb.index);
+                        locked_homing = Some(BulletHomingTarget::Barracks(pb.index));
                     }
                 } else if let Ok(pa) = ancient_query.get(hit_ent) {
                     if pa.team != world.hero_team && !world.ancients[pa.index].is_dead {
                         resolved_hit = Some(hit.point);
                         locked_enemy = true;
                         hovered_ancient = Some(pa.index);
+                        locked_homing = Some(BulletHomingTarget::Ancient(pa.index));
                     }
                 } else if target_query.get(hit_ent).is_ok() {
                     resolved_hit = Some(hit.point);
@@ -17288,6 +17319,7 @@ fn shared_drive_single_player(
             world.hovered_turret_index = hovered_turret;
             world.hovered_barracks_index = hovered_barracks;
             world.hovered_ancient_index = hovered_ancient;
+            world.locked_homing_target = locked_homing;
 
             if let Some(hit) = resolved_hit {
                 world.aim_hit_pos = hit;
@@ -19128,6 +19160,14 @@ fn step_shooting_and_grenade_spawn(
             commands.spawn((
                 PhysicsBullet {
                     id,
+                    homing_target: if active_w.gravity <= 0.0
+                        && pellets <= 1
+                        && active_w.weapon_kind != WeaponKind::Shotgun
+                    {
+                        world.locked_homing_target
+                    } else {
+                        None
+                    },
                     owner_slot: Some(world.active_slot),
                     owner_creep_id: None,
                     owner_turret_index: None,
@@ -20971,6 +21011,66 @@ fn shared_authoritative_react_system(
         let old_pos = tf.translation;
         if bullet.gravity > 0.0 {
             bullet.velocity.y -= bullet.gravity * dt;
+        } else if let Some(h_target) = bullet.homing_target {
+            if !bullet.hit_entity_keys.is_empty() {
+                bullet.homing_target = None;
+            } else {
+            let live_target_pos = match h_target {
+                BulletHomingTarget::Hero(slot) => world
+                    .players
+                    .iter()
+                    .find(|p| p.slot_index == slot && !p.is_dead)
+                    .map(|p| {
+                        let chest_h = if p.effective_stance == Stance::Crouch {
+                            config.combat.hero_crouch_aim_chest_height * p.hero_scale
+                        } else {
+                            config.combat.hero_stand_aim_chest_height * p.hero_scale
+                        };
+                        p.soldier_pos + Vec3::Y * chest_h
+                    }),
+                BulletHomingTarget::Creep(cid) => world
+                    .creeps
+                    .iter()
+                    .find(|c| c.id == cid && !c.is_dead)
+                    .map(|c| {
+                        let c_stats = resolve_creep_stats(&config, c.creep_type_id.as_deref());
+                        c.pos + Vec3::Y * c_stats.aim_chest_height
+                    }),
+                BulletHomingTarget::Courier(slot) => world
+                    .players
+                    .iter()
+                    .find(|p| p.slot_index == slot && !p.courier_is_dead)
+                    .map(|p| p.courier_pos),
+                BulletHomingTarget::Turret(idx) => world
+                    .turrets
+                    .get(idx)
+                    .filter(|t| !t.is_dead)
+                    .map(|t| t.pos + Vec3::Y * (t.height * 0.5)),
+                BulletHomingTarget::Barracks(idx) => world
+                    .barracks
+                    .get(idx)
+                    .filter(|b| !b.is_dead)
+                    .map(|b| b.pos + Vec3::Y * (b.height * 0.5)),
+                BulletHomingTarget::Ancient(idx) => world
+                    .ancients
+                    .get(idx)
+                    .filter(|a| !a.is_dead)
+                    .map(|a| a.pos + Vec3::Y * (a.height * 0.5)),
+            };
+            if let Some(t_pos) = live_target_pos {
+                let to_t = t_pos - old_pos;
+                let dist_t = to_t.length();
+                let spd = bullet.velocity.length();
+                if dist_t > 1e-4 && spd > 1e-3 {
+                    bullet.velocity = (to_t / dist_t) * spd;
+                }
+                if dist_t <= 6.0 && bullet.remaining_range < dist_t + 1.5 {
+                    bullet.remaining_range = dist_t + 1.5;
+                }
+            } else {
+                bullet.homing_target = None;
+            }
+            }
         }
         let step_vec = bullet.velocity * dt;
         let step_dist = step_vec.length();
@@ -21935,6 +22035,7 @@ fn shared_authoritative_react_system(
                     commands.spawn((
                         PhysicsBullet {
                             id: sid,
+                            homing_target: None,
                             owner_slot: bullet.owner_slot,
                             owner_creep_id: bullet.owner_creep_id,
                             owner_turret_index: bullet.owner_turret_index,
@@ -22056,6 +22157,7 @@ fn shared_authoritative_react_system(
                 });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
+                bullet.homing_target = None;
                 bullet.remaining_bounces -= 1;
                 bullet.bounces_done += 1;
                 if mag_dir.is_none() {
@@ -22216,6 +22318,7 @@ fn shared_authoritative_react_system(
                 });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
+                bullet.homing_target = None;
                 bullet.remaining_bounces -= 1;
                 bullet.bounces_done += 1;
                 if mag_dir.is_none() {
@@ -22487,6 +22590,7 @@ fn shared_authoritative_react_system(
                     commands.spawn((
                         PhysicsBullet {
                             id: sid,
+                            homing_target: None,
                             owner_slot: bullet.owner_slot,
                             owner_creep_id: bullet.owner_creep_id,
                             owner_turret_index: bullet.owner_turret_index,
@@ -22608,6 +22712,7 @@ fn shared_authoritative_react_system(
                 });
                 let speed = bullet.velocity.length().max(1.0);
                 bullet.velocity = next_dir * speed;
+                bullet.homing_target = None;
                 bullet.remaining_bounces -= 1;
                 bullet.bounces_done += 1;
                 if mag_dir.is_none() {
@@ -22836,6 +22941,7 @@ fn shared_authoritative_react_system(
                         commands.spawn((
                             PhysicsBullet {
                                 id: sid,
+                                homing_target: None,
                                 owner_slot: bullet.owner_slot,
                                 owner_creep_id: bullet.owner_creep_id,
                                 owner_turret_index: bullet.owner_turret_index,
@@ -22956,7 +23062,8 @@ fn shared_authoritative_react_system(
                 let refl_dir = mag_dir.unwrap_or_else(|| refl.normalize_or_zero());
                 if refl_dir.length_squared() > 0.01 {
                     bullet.velocity = refl_dir * speed;
-                    bullet.remaining_bounces -= 1;
+                    bullet.homing_target = None;
+                bullet.remaining_bounces -= 1;
                     bullet.bounces_done += 1;
                     if mag_dir.is_none() {
                         bullet.damage = (bullet.damage * (1.0 + bullet.bounce_damage_bonus_pct).max(0.05)).max(items_cfg.stat_limits.min_weapon_damage);
@@ -23038,7 +23145,8 @@ fn shared_authoritative_react_system(
                             vfx_source: bullet.vfx_source.clone(),
                         });
                         bullet.water_skipped = true;
-                        bullet.remaining_bounces -= 1;
+                        bullet.homing_target = None;
+                bullet.remaining_bounces -= 1;
                         bullet.bounces_done += 1;
                         bullet.remaining_range += bullet.water_skip_range_bonus;
                         let speed = bullet.velocity.length().max(1.0);
@@ -24853,8 +24961,15 @@ pub fn shared_client_drive_system(
     };
 
     let flat_input = Vec3::new(input.move_input.x, 0.0, input.move_input.z);
+    let predicted_stance = if (input.fire_held || input.fire_just_pressed)
+        && prediction.effective_stance == Stance::Run
+    {
+        Stance::Walk
+    } else {
+        prediction.effective_stance
+    };
     let desired_vel_xz = if flat_input != Vec3::ZERO {
-        let speed = match prediction.effective_stance {
+        let speed = match predicted_stance {
             Stance::Run => config.soldier.run_speed,
             Stance::Walk => config.soldier.walk_speed,
             Stance::Crouch => config.soldier.crouch_speed,
@@ -26340,6 +26455,7 @@ fn step_lane_creeps_system(
                     commands.spawn((
                         PhysicsBullet {
                             id: b_id,
+                            homing_target: None,
                             owner_slot: None,
                             owner_creep_id: Some(world.creeps[idx].id),
                             owner_turret_index: None,
@@ -26472,6 +26588,7 @@ fn step_lane_creeps_system(
                     commands.spawn((
                         PhysicsBullet {
                             id: b_id,
+                            homing_target: None,
                             owner_slot: None,
                             owner_creep_id: Some(world.creeps[idx].id),
                             owner_turret_index: None,
@@ -27536,6 +27653,7 @@ fn step_turrets_system(
                 commands.spawn((
                     PhysicsBullet {
                         id: b_id,
+                        homing_target: None,
                         owner_slot: None,
                         owner_creep_id: None,
                         owner_turret_index: Some(idx),
@@ -27665,6 +27783,7 @@ fn step_turrets_system(
                     commands.spawn((
                         PhysicsBullet {
                             id: b_id,
+                            homing_target: None,
                             owner_slot: None,
                             owner_creep_id: None,
                             owner_turret_index: None,

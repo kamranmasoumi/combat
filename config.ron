@@ -6277,7 +6277,7 @@ GameConfig(
         hero_stand_aim_chest_height: 1.30,
         hero_crouch_aim_chest_height: 0.82,
         hero_hitbox_radius_multiplier: 1.35,
-        aim_lock_radius_multiplier: 1.75,
+        aim_lock_radius_multiplier: 2.35,
         aim_lock_ray_max_distance: 180.0,
         bullet_hit_forgiveness_radius: 0.18,
         bullet_hit_forgiveness_height_bottom: 0.15,

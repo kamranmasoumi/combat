@@ -969,6 +969,10 @@ pub enum ClientVfxEvent {
         pos: Vec3,
         dir: Vec3,
     },
+    GrenadeIntercepted {
+        pos: Vec3,
+        grenade_kind: GrenadeKind,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -1148,8 +1152,14 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<TremorWeakenMaterial>::default())
             .add_plugins(MaterialPlugin::<TremorShadowAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<AutumnLeafMaterial>::default())
+            .add_plugins(MaterialPlugin::<GrenadeBodyMaterial>::default())
+            .add_plugins(MaterialPlugin::<GrenadeAuraMaterial>::default())
+            .add_plugins(MaterialPlugin::<GrenadeInterceptMaterial>::default())
+            .add_plugins(MaterialPlugin::<GrenadeInterceptAddMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
+            .init_resource::<GrenadeInterceptVfxQueue>()
+            .init_resource::<GrenadeFlightTrailQueue>()
             .init_resource::<TacticalAuraSyncState>()
             .init_resource::<TargetTrackerSmokeTrailState>()
             .init_resource::<VenomSlowTrailState>()
@@ -1196,6 +1206,7 @@ impl Plugin for MobaVfxPlugin {
                     update_magnetic_lock_vfx_system,
                     update_tremor_vfx_system,
                     update_autumn_leaves_scatter_system,
+                    update_grenade_intercept_vfx_system,
                 )
                     .chain()
                     .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
@@ -3695,6 +3706,13 @@ fn process_vfx_events_system(
                     Transform::from_translation(pos),
                     Visibility::default(),
                 ));
+            }
+            ClientVfxEvent::GrenadeIntercepted { pos, grenade_kind } => {
+                commands.queue(move |world: &mut World| {
+                    if let Some(mut q) = world.get_resource_mut::<GrenadeInterceptVfxQueue>() {
+                        q.0.push((pos, grenade_kind));
+                    }
+                });
             }
             ClientVfxEvent::StaminaDrainSplash { pos, dir } => {
                 let sd = &config.fx.stamina_drain_vfx;
@@ -9200,4 +9218,461 @@ fn prewarm_bullet_vfx_shaders_system(
         tf,
         BulletShaderPrewarmDummy { frames_left: 3 },
     );
+}
+// =============================================================================
+// AAA WESL Grenade Body + Additive HDR Aura + Flight Trails + Mid-Air Intercept VFX
+// =============================================================================
+
+pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32, f32, f32) {
+    let ge = &config.fx.grenade_explosion_vfx;
+    match kind {
+        GrenadeKind::Explosive => ge.fireball_edge_rgb,
+        GrenadeKind::Smoke => ge.smoke_color_rgb,
+        GrenadeKind::Sonic => ge.sonic_color_rgb,
+        GrenadeKind::Fire => ge.fire_core_rgb,
+        GrenadeKind::Slow => ge.slow_color_rgb,
+        GrenadeKind::StaminaDrain => ge.stamina_drain_color_rgb,
+        GrenadeKind::Disarm => ge.disarm_color_rgb,
+        GrenadeKind::Vision => ge.vision_color_rgb,
+        GrenadeKind::GravityVortex => ge.vortex_core_rgb,
+        GrenadeKind::TectonicWall => ge.wall_crack_rgb,
+        GrenadeKind::BioNano => ge.bionano_heal_rgb,
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct GrenadeBodyUniforms {
+    pub effect_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct GrenadeBodyMaterial {
+    #[uniform(0)]
+    pub uniforms: GrenadeBodyUniforms,
+}
+
+impl Material for GrenadeBodyMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_grenade_body.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct GrenadeAuraMaterial {
+    #[uniform(0)]
+    pub uniforms: GrenadeBodyUniforms,
+}
+
+impl Material for GrenadeAuraMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_grenade_body.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+struct GrenadeInterceptUniforms {
+    effect_color: Vec4,
+    params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+struct GrenadeInterceptMaterial {
+    #[uniform(0)]
+    uniforms: GrenadeInterceptUniforms,
+}
+
+impl Material for GrenadeInterceptMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_grenade_intercept.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+struct GrenadeInterceptAddMaterial {
+    #[uniform(0)]
+    uniforms: GrenadeInterceptUniforms,
+}
+
+impl Material for GrenadeInterceptAddMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_grenade_intercept.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct GrenadeInterceptVfxQueue(pub Vec<(Vec3, GrenadeKind)>);
+
+#[derive(Resource, Default)]
+pub struct GrenadeFlightTrailQueue(pub Vec<(Vec3, GrenadeKind, bool)>);
+
+#[derive(Component)]
+struct GrenadeInterceptParticle {
+    timer: Timer,
+    vel: Vec3,
+    gravity: f32,
+    drag: f32,
+    start_scale: Vec3,
+    end_scale: Vec3,
+    stretch_along_vel: bool,
+    blend_mat: Option<Handle<GrenadeInterceptMaterial>>,
+    add_mat: Option<Handle<GrenadeInterceptAddMaterial>>,
+}
+
+fn update_grenade_intercept_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut body_mats: ResMut<Assets<GrenadeBodyMaterial>>,
+    mut aura_mats: ResMut<Assets<GrenadeAuraMaterial>>,
+    mut blend_mats: ResMut<Assets<GrenadeInterceptMaterial>>,
+    mut add_mats: ResMut<Assets<GrenadeInterceptAddMaterial>>,
+    mut queue: ResMut<GrenadeInterceptVfxQueue>,
+    mut trail_queue: ResMut<GrenadeFlightTrailQueue>,
+    mut particle_q: Query<(Entity, &mut Transform, &mut GrenadeInterceptParticle)>,
+    mut shared_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>)>>,
+    mut rng_seed: Local<u32>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    if *rng_seed == 0 {
+        *rng_seed = 0x51A7_BEEF;
+    }
+
+    // 1. Update elapsed time on all active blinking grenade WESL core & additive aura materials
+    for (_, mat) in body_mats.iter_mut() {
+        mat.uniforms.params.x = t;
+    }
+    for (_, mat) in aura_mats.iter_mut() {
+        mat.uniforms.params.x = t;
+    }
+
+    let (sphere_mesh, ring_mesh) = shared_meshes
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Sphere::new(0.5)),
+                meshes.add(Torus::new(0.055, 0.5)),
+            )
+        })
+        .clone();
+
+    // 2. Spawn luminous in-flight grenade arc trail sparks, wisps & periodic strobe pulse rings
+    if !trail_queue.0.is_empty() {
+        let trails: Vec<(Vec3, GrenadeKind, bool)> = trail_queue.0.drain(..).collect();
+        for (pos, kind, emit_pulse) in trails {
+            let rgb = grenade_effect_color_rgb(&config, kind);
+            let effect_vec = Vec4::new(rgb.0, rgb.1, rgb.2, 1.0);
+            let r1 = next_vfx_rand(&mut rng_seed);
+            let r2 = next_vfx_rand(&mut rng_seed);
+            let r3 = next_vfx_rand(&mut rng_seed);
+            let jitter = Vec3::new((r1 - 0.5) * 0.22, (r2 - 0.5) * 0.22, (r3 - 0.5) * 0.22);
+
+            // Bright HDR trail spark
+            let spark_mat = add_mats.add(GrenadeInterceptAddMaterial {
+                uniforms: GrenadeInterceptUniforms {
+                    effect_color: effect_vec,
+                    params: Vec4::new(0.0, 4.0, r1 * 100.0, 0.0),
+                },
+            });
+            commands.spawn((
+                Mesh3d(sphere_mesh.clone()),
+                MeshMaterial3d(spark_mat.clone()),
+                Transform::from_translation(pos + jitter).with_scale(Vec3::splat(0.26)),
+                NotShadowCaster,
+                GrenadeInterceptParticle {
+                    timer: Timer::from_seconds(0.32, TimerMode::Once),
+                    vel: jitter * 2.2 + Vec3::Y * 0.4,
+                    gravity: 1.5,
+                    drag: 3.0,
+                    start_scale: Vec3::splat(0.28),
+                    end_scale: Vec3::splat(0.02),
+                    stretch_along_vel: false,
+                    blend_mat: None,
+                    add_mat: Some(spark_mat),
+                },
+            ));
+
+            // Soft white smoke wisp along arc
+            let wisp_mat = blend_mats.add(GrenadeInterceptMaterial {
+                uniforms: GrenadeInterceptUniforms {
+                    effect_color: effect_vec,
+                    params: Vec4::new(0.0, 1.0, r2 * 100.0, 0.0),
+                },
+            });
+            commands.spawn((
+                Mesh3d(sphere_mesh.clone()),
+                MeshMaterial3d(wisp_mat.clone()),
+                Transform::from_translation(pos).with_scale(Vec3::splat(0.22)),
+                NotShadowCaster,
+                GrenadeInterceptParticle {
+                    timer: Timer::from_seconds(0.38, TimerMode::Once),
+                    vel: Vec3::Y * 0.65,
+                    gravity: 0.0,
+                    drag: 2.0,
+                    start_scale: Vec3::splat(0.22),
+                    end_scale: Vec3::splat(0.75),
+                    stretch_along_vel: false,
+                    blend_mat: Some(wisp_mat),
+                    add_mat: None,
+                },
+            ));
+
+            // Periodic expanding strobe pulse ring so the grenade grabs attention in 5v5 fights
+            if emit_pulse {
+                let p_mat = add_mats.add(GrenadeInterceptAddMaterial {
+                    uniforms: GrenadeInterceptUniforms {
+                        effect_color: effect_vec,
+                        params: Vec4::new(0.0, 3.0, 0.0, 0.0),
+                    },
+                });
+                commands.spawn((
+                    Mesh3d(ring_mesh.clone()),
+                    MeshMaterial3d(p_mat.clone()),
+                    Transform::from_translation(pos).with_scale(Vec3::splat(0.45)),
+                    NotShadowCaster,
+                    GrenadeInterceptParticle {
+                        timer: Timer::from_seconds(0.24, TimerMode::Once),
+                        vel: Vec3::ZERO,
+                        gravity: 0.0,
+                        drag: 0.0,
+                        start_scale: Vec3::splat(0.45),
+                        end_scale: Vec3::splat(2.1),
+                        stretch_along_vel: false,
+                        blend_mat: None,
+                        add_mat: Some(p_mat),
+                    },
+                ));
+            }
+        }
+    }
+
+    // 3. Spawn AAA multi-layer mid-air interception bursts
+    if !queue.0.is_empty() {
+        let events: Vec<(Vec3, GrenadeKind)> = queue.0.drain(..).collect();
+        for (pos, kind) in events {
+            let rgb = grenade_effect_color_rgb(&config, kind);
+            let effect_vec = Vec4::new(rgb.0, rgb.1, rgb.2, 1.0);
+
+            // Layer 1: Blinding HDR starburst core flash (mode = 2.0, Add)
+            let flash_mat = add_mats.add(GrenadeInterceptAddMaterial {
+                uniforms: GrenadeInterceptUniforms {
+                    effect_color: effect_vec,
+                    params: Vec4::new(0.0, 2.0, 0.0, 0.0),
+                },
+            });
+            commands.spawn((
+                Mesh3d(sphere_mesh.clone()),
+                MeshMaterial3d(flash_mat.clone()),
+                Transform::from_translation(pos).with_scale(Vec3::splat(0.45)),
+                NotShadowCaster,
+                GrenadeInterceptParticle {
+                    timer: Timer::from_seconds(0.26, TimerMode::Once),
+                    vel: Vec3::ZERO,
+                    gravity: 0.0,
+                    drag: 0.0,
+                    start_scale: Vec3::splat(0.45),
+                    end_scale: Vec3::splat(3.8),
+                    stretch_along_vel: false,
+                    blend_mat: None,
+                    add_mat: Some(flash_mat),
+                },
+            ));
+
+            // Layer 2: Double 3D supersonic shockwave rings (horizontal + tilted, mode = 3.0, Add)
+            for rot in [
+                Quat::IDENTITY,
+                Quat::from_euler(EulerRot::XYZ, 0.85, 0.4, 0.65),
+            ] {
+                let r_mat = add_mats.add(GrenadeInterceptAddMaterial {
+                    uniforms: GrenadeInterceptUniforms {
+                        effect_color: effect_vec,
+                        params: Vec4::new(0.0, 3.0, 0.0, 0.0),
+                    },
+                });
+                commands.spawn((
+                    Mesh3d(ring_mesh.clone()),
+                    MeshMaterial3d(r_mat.clone()),
+                    Transform::from_translation(pos)
+                        .with_rotation(rot)
+                        .with_scale(Vec3::splat(0.55)),
+                    NotShadowCaster,
+                    GrenadeInterceptParticle {
+                        timer: Timer::from_seconds(0.36, TimerMode::Once),
+                        vel: Vec3::ZERO,
+                        gravity: 0.0,
+                        drag: 0.0,
+                        start_scale: Vec3::splat(0.55),
+                        end_scale: Vec3::splat(5.2),
+                        stretch_along_vel: false,
+                        blend_mat: None,
+                        add_mat: Some(r_mat),
+                    },
+                ));
+            }
+
+            // Intense dynamic PointLight illuminating the battlefield below the air-burst
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(rgb.0, rgb.1, rgb.2),
+                    intensity: 650_000.0,
+                    range: 15.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(pos),
+                OneShotLightFade {
+                    timer: Timer::from_seconds(0.32, TimerMode::Once),
+                    initial_intensity: 650_000.0,
+                },
+            ));
+
+            // Layer 3: 36 chunky glossy HDR liquid-energy droplets spraying in a 360-degree 3D splash
+            for _ in 0..36 {
+                let r1 = next_vfx_rand(&mut rng_seed);
+                let r2 = next_vfx_rand(&mut rng_seed);
+                let r3 = next_vfx_rand(&mut rng_seed);
+                let theta = r1 * std::f32::consts::TAU;
+                let cos_phi = r2 * 2.0 - 1.0;
+                let sin_phi = (1.0 - cos_phi * cos_phi).max(0.0).sqrt();
+                let dir = Vec3::new(sin_phi * theta.cos(), cos_phi, sin_phi * theta.sin())
+                    .normalize_or_zero();
+                let speed = 5.5 + r3 * 8.2;
+                let vel = dir * speed + Vec3::Y * (2.0 + r2 * 4.5);
+                let life = 0.55 + r3 * 0.42;
+                let drop_s = 0.24 + r1 * 0.20;
+                let drop_mat = add_mats.add(GrenadeInterceptAddMaterial {
+                    uniforms: GrenadeInterceptUniforms {
+                        effect_color: effect_vec,
+                        params: Vec4::new(0.0, 0.0, r1 * 100.0, 0.0),
+                    },
+                });
+                commands.spawn((
+                    Mesh3d(sphere_mesh.clone()),
+                    MeshMaterial3d(drop_mat.clone()),
+                    Transform::from_translation(pos + dir * 0.20)
+                        .with_scale(Vec3::new(drop_s, drop_s, drop_s * 2.8)),
+                    NotShadowCaster,
+                    GrenadeInterceptParticle {
+                        timer: Timer::from_seconds(life, TimerMode::Once),
+                        vel,
+                        gravity: 15.5,
+                        drag: 1.0,
+                        start_scale: Vec3::new(drop_s, drop_s, drop_s * 3.0),
+                        end_scale: Vec3::new(drop_s * 0.30, drop_s * 0.30, drop_s * 1.1),
+                        stretch_along_vel: true,
+                        blend_mat: None,
+                        add_mat: Some(drop_mat),
+                    },
+                ));
+            }
+
+            // Layer 4: 18 voluminous billowy white mid-air smoke clouds expanding & hanging in the air
+            for _ in 0..18 {
+                let r1 = next_vfx_rand(&mut rng_seed);
+                let r2 = next_vfx_rand(&mut rng_seed);
+                let r3 = next_vfx_rand(&mut rng_seed);
+                let theta = r1 * std::f32::consts::TAU;
+                let cos_phi = r2 * 1.5 - 0.55;
+                let sin_phi = (1.0 - (cos_phi.clamp(-1.0, 1.0)).powi(2)).max(0.0).sqrt();
+                let dir = Vec3::new(sin_phi * theta.cos(), cos_phi, sin_phi * theta.sin())
+                    .normalize_or_zero();
+                let speed = 1.6 + r3 * 2.8;
+                let vel = dir * speed + Vec3::Y * (1.0 + r2 * 1.5);
+                let life = 0.85 + r3 * 0.50;
+                let start_s = 0.55 + r1 * 0.35;
+                let end_s = 1.85 + r2 * 1.05;
+                let smoke_mat = blend_mats.add(GrenadeInterceptMaterial {
+                    uniforms: GrenadeInterceptUniforms {
+                        effect_color: effect_vec,
+                        params: Vec4::new(0.0, 1.0, r3 * 100.0, 0.0),
+                    },
+                });
+                commands.spawn((
+                    Mesh3d(sphere_mesh.clone()),
+                    MeshMaterial3d(smoke_mat.clone()),
+                    Transform::from_translation(pos + dir * 0.32).with_scale(Vec3::splat(start_s)),
+                    NotShadowCaster,
+                    GrenadeInterceptParticle {
+                        timer: Timer::from_seconds(life, TimerMode::Once),
+                        vel,
+                        gravity: 0.0,
+                        drag: 2.4,
+                        start_scale: Vec3::splat(start_s),
+                        end_scale: Vec3::splat(end_s),
+                        stretch_along_vel: false,
+                        blend_mat: Some(smoke_mat),
+                        add_mat: None,
+                    },
+                ));
+            }
+        }
+    }
+
+    // 4. Step all active intercept & flight-trail particles
+    for (ent, mut tf, mut p) in &mut particle_q {
+        p.timer.tick(time.delta());
+        if p.timer.is_finished() {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        let age = p.timer.fraction();
+        p.vel.y -= p.gravity * dt;
+        if p.drag > 0.0 {
+            let damp = (1.0 - p.drag * dt).max(0.05);
+            p.vel *= damp;
+        }
+        tf.translation += p.vel * dt;
+        tf.scale = p.start_scale.lerp(p.end_scale, age);
+        if p.stretch_along_vel && p.vel.length_squared() > 0.04 {
+            let look_dir = p.vel.normalize();
+            tf.look_to(look_dir, Vec3::Y);
+        }
+        if let Some(ref h) = p.blend_mat {
+            if let Some(mut mat) = blend_mats.get_mut(h) {
+                mat.uniforms.params.x = age;
+            }
+        }
+        if let Some(ref h) = p.add_mat {
+            if let Some(mut mat) = add_mats.get_mut(h) {
+                mat.uniforms.params.x = age;
+            }
+        }
+    }
 }

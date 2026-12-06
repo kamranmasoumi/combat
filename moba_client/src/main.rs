@@ -484,6 +484,7 @@ fn main() {
                 (
                     sync_remote_players_system,
                     update_overhead_hero_bars_system,
+                    sync_grenade_hit_bars_system,
                 )
                     .chain(),
                 (
@@ -730,13 +731,34 @@ struct NetworkBulletVisual {
 #[allow(dead_code)]
 struct NetworkGrenadeVisual {
     server_id: u64,
+    kind: GrenadeKind,
     spawn_time: f32,
+    hits_remaining: u32,
+    max_hits: u32,
+    effect_rgb: (f32, f32, f32),
+    visual_scale: f32,
+    body_mat: Handle<vfx_client::GrenadeBodyMaterial>,
+    aura_mat: Handle<vfx_client::GrenadeAuraMaterial>,
+    trail_accum: f32,
+    pulse_accum: f32,
 }
 
 #[derive(Component)]
 struct GrenadeBlinkLed {
     mat: Handle<StandardMaterial>,
+    color_rgb: (f32, f32, f32),
     was_on: bool,
+}
+
+#[derive(Component)]
+struct GrenadeHitBarUi {
+    server_id: u64,
+}
+
+#[derive(Component)]
+struct GrenadeHitDash {
+    server_id: u64,
+    index: u32,
 }
 
 #[derive(Component)]
@@ -4983,6 +5005,8 @@ struct TurretFxResources<'w, 's> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     audio_q: ResMut<'w, AudioEventQueue>,
     vfx_q: ResMut<'w, VfxEventQueue>,
+    grenade_body_mats: ResMut<'w, Assets<vfx_client::GrenadeBodyMaterial>>,
+    grenade_aura_mats: ResMut<'w, Assets<vfx_client::GrenadeAuraMaterial>>,
     aura_sync: ResMut<'w, vfx_client::TacticalAuraSyncState>,
     boss_roar_q: ResMut<'w, PendingBossRoarQueue>,
     turret_gun_q: Query<'w, 's, &'static mut TurretGunBone>,
@@ -5031,7 +5055,7 @@ fn client_receive_snapshot_and_sync_system(
         ),
     >,
     mut grenade_query: Query<
-        (Entity, &NetworkGrenadeVisual, &mut Transform, &mut Velocity),
+        (Entity, &mut NetworkGrenadeVisual, &mut Transform, &mut Velocity),
         (
             Without<SoldierMarker>,
             Without<PhysicsSoldier>,
@@ -5313,12 +5337,28 @@ fn client_receive_snapshot_and_sync_system(
         let grenade_map: HashMap<u64, _> = snap.grenades.iter().map(|g| (g.id, g)).collect();
         let mut seen_grenades = HashSet::new();
 
-        for (entity, vis, mut tf, mut vel) in &mut grenade_query {
+        for (entity, mut vis, mut tf, mut vel) in &mut grenade_query {
             if let Some(g_snap) = grenade_map.get(&vis.server_id) {
                 tf.translation = g_snap.translation;
                 tf.rotation = g_snap.rotation;
+                tf.scale = Vec3::splat(g_snap.visual_scale);
                 vel.linear = g_snap.linear_velocity;
                 vel.angular = g_snap.angular_velocity;
+                vis.hits_remaining = g_snap.hits_remaining;
+                vis.max_hits = g_snap.max_hits;
+                vis.visual_scale = g_snap.visual_scale;
+                let dmg_ratio = if g_snap.max_hits > 0 {
+                    (g_snap.max_hits.saturating_sub(g_snap.hits_remaining) as f32)
+                        / (g_snap.max_hits as f32)
+                } else {
+                    0.0
+                };
+                if let Some(mut body_mat) = fx_res.grenade_body_mats.get_mut(&vis.body_mat) {
+                    body_mat.uniforms.params.z = dmg_ratio;
+                }
+                if let Some(mut aura_mat) = fx_res.grenade_aura_mats.get_mut(&vis.aura_mat) {
+                    aura_mat.uniforms.params.z = dmg_ratio;
+                }
                 seen_grenades.insert(vis.server_id);
             } else {
                 safe_despawn(&mut commands, entity);
@@ -5327,63 +5367,88 @@ fn client_receive_snapshot_and_sync_system(
 
         for g_snap in &snap.grenades {
             if !seen_grenades.contains(&g_snap.id) {
-                let ge = &config.fx.grenade_explosion_vfx;
-                let led_rgb = match g_snap.kind {
-                    GrenadeKind::Explosive => ge.fireball_edge_rgb,
-                    GrenadeKind::Smoke => ge.smoke_color_rgb,
-                    GrenadeKind::Sonic => ge.sonic_color_rgb,
-                    GrenadeKind::Fire => ge.fire_core_rgb,
-                    GrenadeKind::Slow => ge.slow_color_rgb,
-                    GrenadeKind::StaminaDrain => ge.stamina_drain_color_rgb,
-                    GrenadeKind::Disarm => ge.disarm_color_rgb,
-                    GrenadeKind::Vision => ge.vision_color_rgb,
-                    GrenadeKind::GravityVortex => ge.vortex_core_rgb,
-                    GrenadeKind::TectonicWall => ge.wall_crack_rgb,
-                    GrenadeKind::BioNano => ge.bionano_heal_rgb,
-                };
+                let led_rgb = vfx_client::grenade_effect_color_rgb(&config, g_snap.kind);
+                let r = config.physics.grenade_collider_radius;
+                let body_mat = fx_res.grenade_body_mats.add(vfx_client::GrenadeBodyMaterial {
+                    uniforms: vfx_client::GrenadeBodyUniforms {
+                        effect_color: Vec4::new(led_rgb.0, led_rgb.1, led_rgb.2, 1.0),
+                        params: Vec4::new(time.elapsed_secs(), 22.0, 0.0, 0.0),
+                    },
+                });
+                let aura_mat = fx_res.grenade_aura_mats.add(vfx_client::GrenadeAuraMaterial {
+                    uniforms: vfx_client::GrenadeBodyUniforms {
+                        effect_color: Vec4::new(led_rgb.0, led_rgb.1, led_rgb.2, 1.0),
+                        params: Vec4::new(time.elapsed_secs(), 22.0, 0.0, 1.0),
+                    },
+                });
                 let led_mat = fx_res.materials.add(StandardMaterial {
                     base_color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
-                    emissive: LinearRgba::new(led_rgb.0 * 12.0, led_rgb.1 * 12.0, led_rgb.2 * 12.0, 1.0),
+                    emissive: LinearRgba::new(led_rgb.0 * 24.0, led_rgb.1 * 24.0, led_rgb.2 * 24.0, 1.0),
                     unlit: true,
                     ..default()
                 });
+                let mut g_bundle = grenade_physics_bundle(
+                    &config,
+                    g_snap.id,
+                    g_snap.kind,
+                    0,
+                    g_snap.owner_team,
+                    1.5,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    g_snap.max_hits,
+                    r * g_snap.visual_scale,
+                    g_snap.visual_scale,
+                    0.0,
+                    g_snap.translation,
+                    g_snap.rotation,
+                    g_snap.linear_velocity,
+                    g_snap.angular_velocity,
+                );
+                g_bundle.6.scale = Vec3::splat(g_snap.visual_scale);
                 commands
                     .spawn((
                         Mesh3d(fx_res.shared_fx.grenade_mesh.clone()),
-                        MeshMaterial3d(fx_res.shared_fx.grenade_mat.clone()),
+                        MeshMaterial3d(body_mat.clone()),
                         NetworkGrenadeVisual {
                             server_id: g_snap.id,
+                            kind: g_snap.kind,
                             spawn_time: time.elapsed_secs(),
+                            hits_remaining: g_snap.hits_remaining,
+                            max_hits: g_snap.max_hits,
+                            effect_rgb: led_rgb,
+                            visual_scale: g_snap.visual_scale,
+                            body_mat,
+                            aura_mat: aura_mat.clone(),
+                            trail_accum: 0.0,
+                            pulse_accum: 0.14,
                         },
-                        grenade_physics_bundle(
-                            &config,
-                            g_snap.id,
-                            g_snap.kind,
-                            0,
-                            TeamId::Dawn,
-                            1.5,
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            g_snap.translation,
-                            g_snap.rotation,
-                            g_snap.linear_velocity,
-                            g_snap.angular_velocity,
-                        ),
+                        g_bundle,
                     ))
                     .with_children(|g| {
+                        // Additive HDR pulsing energy halo shell around the grenade
                         g.spawn((
-                            GrenadeBlinkLed { mat: led_mat.clone(), was_on: false },
+                            Mesh3d(fx_res.shared_fx.grenade_mesh.clone()),
+                            MeshMaterial3d(aura_mat),
+                            Transform::from_scale(Vec3::splat(1.65)),
+                            NotShadowCaster,
+                        ));
+                        g.spawn((
+                            GrenadeBlinkLed {
+                                mat: led_mat.clone(),
+                                color_rgb: led_rgb,
+                                was_on: false,
+                            },
                             Mesh3d(fx_res.shared_fx.grenade_led_mesh.clone()),
                             MeshMaterial3d(led_mat),
-                            Transform::from_xyz(0.0, config.physics.grenade_collider_radius * 0.9, 0.0),
+                            Transform::from_xyz(0.0, r * 0.95, 0.0).with_scale(Vec3::splat(1.35)),
                             PointLight {
                                 color: Color::srgb(led_rgb.0, led_rgb.1, led_rgb.2),
-                                intensity: 95_000.0,
-                                range: 5.5,
+                                intensity: 320_000.0,
+                                range: 9.5,
                                 shadow_maps_enabled: false,
                                 ..default()
                             },
@@ -5982,6 +6047,18 @@ fn spawn_fx_from_server_event(
         }
         GameplayFxEvent::StaminaDrainSplash { pos, dir } => {
             vfx_q.0.push(ClientVfxEvent::StaminaDrainSplash { pos, dir });
+        }
+        GameplayFxEvent::GrenadeIntercepted { pos, kind } => {
+            vfx_q.0.push(ClientVfxEvent::GrenadeIntercepted {
+                pos,
+                grenade_kind: kind,
+            });
+            audio_q.0.push(ClientAudioEvent::GrenadeExploded {
+                pos,
+                grenade_kind: GrenadeKind::Smoke,
+                in_water: false,
+                weapon_source: None,
+            });
         }
         GameplayFxEvent::CombatPopup {
             pos,
@@ -6905,12 +6982,13 @@ fn gameplay_fx_system(
             });
         }
         led.was_on = blink_on;
-        light.intensity = if blink_on { 120_000.0 } else { 0.0 };
+        light.intensity = if blink_on { 360_000.0 } else { 40_000.0 };
         if let Some(mut mat) = materials.get_mut(&led.mat) {
+            let (cr, cg, cb) = led.color_rgb;
             mat.emissive = if blink_on {
-                LinearRgba::new(16.0, 0.8, 0.4, 1.0)
+                LinearRgba::new(cr * 28.0 + 4.0, cg * 28.0 + 4.0, cb * 28.0 + 4.0, 1.0)
             } else {
-                LinearRgba::new(0.8, 0.05, 0.05, 1.0)
+                LinearRgba::new(cr * 2.0, cg * 2.0, cb * 2.0, 1.0)
             };
         }
     }
@@ -24483,4 +24561,146 @@ fn set_window_icon_system(
             window.set_window_icon(Some(icon.clone()));
         }
     });
+}
+fn sync_grenade_hit_bars_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    screen_state: Res<State<AppScreenState>>,
+    config: Res<GameConfig>,
+    mut trail_q: ResMut<vfx_client::GrenadeFlightTrailQueue>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<MobaCamera>>,
+    mut grenade_q: Query<(&mut NetworkGrenadeVisual, &Transform)>,
+    mut bar_q: Query<(Entity, &GrenadeHitBarUi, &mut Node, &mut Visibility)>,
+    mut dash_q: Query<(&GrenadeHitDash, &mut BackgroundColor)>,
+) {
+    if *screen_state.get() != AppScreenState::InGame {
+        for (ent, _, _, _) in &bar_q {
+            safe_despawn(&mut commands, ent);
+        }
+        return;
+    }
+
+    let Ok((camera, cam_gtf)) = camera_q.single() else {
+        return;
+    };
+
+    let dt = time.delta_secs();
+    let mut active_grenades: HashMap<u64, (Vec3, u32, u32, (f32, f32, f32), f32)> = HashMap::new();
+    for (mut vis, tf) in &mut grenade_q {
+        vis.trail_accum += dt;
+        vis.pulse_accum += dt;
+        if vis.trail_accum >= 0.025 {
+            vis.trail_accum = 0.0;
+            let emit_pulse = if vis.pulse_accum >= 0.22 {
+                vis.pulse_accum = 0.0;
+                true
+            } else {
+                false
+            };
+            trail_q.0.push((tf.translation, vis.kind, emit_pulse));
+        }
+        active_grenades.insert(
+            vis.server_id,
+            (
+                tf.translation,
+                vis.hits_remaining,
+                vis.max_hits,
+                vis.effect_rgb,
+                vis.visual_scale,
+            ),
+        );
+    }
+
+    let r = config.physics.grenade_collider_radius;
+    let mut existing_bars: HashSet<u64> = HashSet::new();
+
+    for (ent, bar, mut node, mut vis) in &mut bar_q {
+        if let Some(&(world_pos, _rem, max_hits, _rgb, v_scale)) = active_grenades.get(&bar.server_id) {
+            existing_bars.insert(bar.server_id);
+            let anchor = world_pos + Vec3::Y * (r * v_scale * 1.45 + 0.45);
+            if let Ok(vp) = camera.world_to_viewport(cam_gtf, anchor) {
+                let total_w = (max_hits as f32) * 18.0 + (max_hits.saturating_sub(1) as f32) * 3.0;
+                node.left = Val::Px(vp.x - total_w * 0.5);
+                node.top = Val::Px(vp.y - 10.0);
+                *vis = Visibility::Visible;
+            } else {
+                *vis = Visibility::Hidden;
+            }
+        } else {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+
+    for (dash, mut bg) in &mut dash_q {
+        if let Some(&(_, hits_rem, _max_hits, rgb, _)) = active_grenades.get(&dash.server_id) {
+            if dash.index < hits_rem {
+                bg.0 = Color::srgb(
+                    (rgb.0 * 0.85 + 0.15).min(1.0),
+                    (rgb.1 * 0.85 + 0.15).min(1.0),
+                    (rgb.2 * 0.85 + 0.15).min(1.0),
+                );
+            } else {
+                bg.0 = Color::srgb(0.05, 0.05, 0.07);
+            }
+        }
+    }
+
+    for (&gid, &(world_pos, hits_rem, max_hits, rgb, v_scale)) in &active_grenades {
+        if existing_bars.contains(&gid) || max_hits == 0 {
+            continue;
+        }
+        let anchor = world_pos + Vec3::Y * (r * v_scale * 1.45 + 0.45);
+        let (left_px, top_px, init_vis) = if let Ok(vp) = camera.world_to_viewport(cam_gtf, anchor) {
+            let total_w = (max_hits as f32) * 18.0 + (max_hits.saturating_sub(1) as f32) * 3.0;
+            (vp.x - total_w * 0.5, vp.y - 10.0, Visibility::Visible)
+        } else {
+            (0.0, 0.0, Visibility::Hidden)
+        };
+        let active_col = Color::srgb(
+            (rgb.0 * 0.85 + 0.15).min(1.0),
+            (rgb.1 * 0.85 + 0.15).min(1.0),
+            (rgb.2 * 0.85 + 0.15).min(1.0),
+        );
+        commands
+            .spawn((
+                GrenadeHitBarUi { server_id: gid },
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(left_px),
+                    top: Val::Px(top_px),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(3.0),
+                    padding: UiRect::all(Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.03, 0.05, 0.65)),
+                init_vis,
+                GlobalZIndex(18),
+            ))
+            .with_children(|parent| {
+                for idx in 0..max_hits {
+                    let col = if idx < hits_rem {
+                        active_col
+                    } else {
+                        Color::srgb(0.05, 0.05, 0.07)
+                    };
+                    parent.spawn((
+                        GrenadeHitDash {
+                            server_id: gid,
+                            index: idx,
+                        },
+                        Node {
+                            width: Val::Px(18.0),
+                            height: Val::Px(6.0),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(col),
+                        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.9)),
+                    ));
+                }
+            });
+    }
 }

@@ -1429,6 +1429,9 @@ impl GameConfig {
             assert!(hero.grenade.effect_duration_secs >= 0.0 && hero.grenade.effect_duration_secs.is_finite(), "grenade.effect_duration_secs هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.grenade.effect_strength >= 0.0 && hero.grenade.effect_strength.is_finite(), "grenade.effect_strength هیرو '{}' نامعتبر است", hero.id);
             assert!(hero.grenade.secondary_effect_strength >= 0.0 && hero.grenade.secondary_effect_strength.is_finite(), "grenade.secondary_effect_strength هیرو '{}' نامعتبر است", hero.id);
+        assert!(hero.grenade.hits_to_destroy >= 1, "grenade.hits_to_destroy هیرو '{}' باید حداقل 1 باشد", hero.id);
+        assert!(hero.grenade.intercept_hit_radius > 0.0 && hero.grenade.intercept_hit_radius.is_finite(), "grenade.intercept_hit_radius هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
+        assert!(hero.grenade.visual_scale > 0.0 && hero.grenade.visual_scale.is_finite(), "grenade.visual_scale هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             match hero.grenade.kind {
                 GrenadeKind::Explosive => assert!(hero.grenade.damage > 0.0, "نارنجک انفجاری هیرو '{}' باید damage > 0 داشته باشد", hero.id),
                 GrenadeKind::Smoke | GrenadeKind::Disarm | GrenadeKind::Vision => {
@@ -3284,6 +3287,9 @@ pub struct HeroGrenadeDef {
     pub effect_duration_secs: f32,
     pub effect_strength: f32,
     pub secondary_effect_strength: f32,
+    pub hits_to_destroy: u32,
+    pub intercept_hit_radius: f32,
+    pub visual_scale: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4998,6 +5004,10 @@ pub enum GameplayFxEvent {
         sound_path: String,
         sound_volume: f32,
     },
+    GrenadeIntercepted {
+        pos: Vec3,
+        kind: GrenadeKind,
+    },
     SimorghReincarnationStart {
         pos: Vec3,
         sound_path: String,
@@ -5168,6 +5178,10 @@ pub struct ToxicPoolSnapshot {
 pub struct GrenadeSnapshot {
     pub id: u64,
     pub kind: GrenadeKind,
+    pub owner_team: TeamId,
+    pub hits_remaining: u32,
+    pub max_hits: u32,
+    pub visual_scale: f32,
     pub translation: Vec3,
     pub rotation: Quat,
     pub linear_velocity: Vec3,
@@ -8486,6 +8500,11 @@ pub struct PhysicsGrenade {
     pub secondary_effect_strength: f32,
     pub throw_yaw: f32,
     pub impacted_pos: Option<Vec3>,
+    pub hits_remaining: u32,
+    pub max_hits: u32,
+    pub intercept_hit_radius: f32,
+    pub visual_scale: f32,
+    pub intercepted: bool,
 }
 
 #[derive(Component)]
@@ -8498,6 +8517,7 @@ pub enum BulletHomingTarget {
     Hero(usize),
     Creep(u64),
     Courier(usize),
+    Grenade(u64),
     Turret(usize),
     Barracks(usize),
     Ancient(usize),
@@ -9268,6 +9288,9 @@ pub fn grenade_physics_bundle(
     effect_duration_secs: f32,
     effect_strength: f32,
     secondary_effect_strength: f32,
+    hits_to_destroy: u32,
+    intercept_hit_radius: f32,
+    visual_scale: f32,
     throw_yaw: f32,
     translation: Vec3,
     rotation: Quat,
@@ -9296,6 +9319,11 @@ pub fn grenade_physics_bundle(
             secondary_effect_strength,
             throw_yaw,
             impacted_pos: None,
+            hits_remaining: hits_to_destroy.max(1),
+            max_hits: hits_to_destroy.max(1),
+            intercept_hit_radius,
+            visual_scale,
+            intercepted: false,
         },
         CustomRigidBody::Dynamic,
         CustomCollider::ball(config.physics.grenade_collider_radius),
@@ -14098,7 +14126,8 @@ impl AuthoritativeWorldState {
                         || self.demo_reveal_full_map
                         || fow.is_world_pos_visible(config, *pos)
                 }
-                GameplayFxEvent::CombatPopup { pos, .. }
+                GameplayFxEvent::GrenadeIntercepted { pos, .. }
+            | GameplayFxEvent::CombatPopup { pos, .. }
                 | GameplayFxEvent::StaminaDrainSplash { pos, .. }
                 | GameplayFxEvent::TacticalPulse { pos, .. }
                 | GameplayFxEvent::DamageNumber { pos, .. }
@@ -17207,13 +17236,53 @@ fn shared_drive_single_player(
                 }
             }
 
+            let mut best_grenade_hit: Option<(u64, f32, Vec3)> = None;
+            for g in &world.grenades_snapshot {
+                if g.owner_team == world.hero_team || g.hits_remaining == 0 {
+                    continue;
+                }
+                if !world.demo_reveal_full_map
+                    && !world.fog_of_war.is_world_pos_visible(config, g.translation)
+                {
+                    continue;
+                }
+                let g_rad = (config.physics.grenade_collider_radius * g.visual_scale + 0.35)
+                    * config.combat.aim_lock_radius_multiplier;
+                if let Some(toi) = segment_hits_hero_capsule(
+                    input.aim_ray_origin,
+                    ray_dir,
+                    max_aim_dist,
+                    g.translation - Vec3::Y * g_rad,
+                    g_rad,
+                    g_rad * 2.0,
+                    0.25,
+                    0.25,
+                ) {
+                    let prev_best = best_grenade_hit.map(|(_, t, _)| t).unwrap_or(f32::MAX);
+                    if toi < prev_best {
+                        best_grenade_hit = Some((g.id, toi, g.translation));
+                    }
+                }
+            }
+
             let hero_wins_aim = match (best_enemy_hit, best_creep_hit) {
                 (Some((_, h_t, _)), Some((_, c_t, _))) => h_t <= c_t,
                 (Some(_), None) => true,
                 _ => false,
             };
 
-            if hero_wins_aim {
+            if let Some((g_id, g_toi, g_pos)) = best_grenade_hit {
+                let hero_closer = best_enemy_hit.is_some_and(|(_, h_t, _)| h_t + 1.5 < g_toi);
+                if !hero_closer {
+                    resolved_hit = Some(g_pos);
+                    locked_enemy = true;
+                    locked_homing = Some(BulletHomingTarget::Grenade(g_id));
+                }
+            }
+
+            if resolved_hit.is_some() {
+                // Locked onto an enemy in-flight grenade
+            } else if hero_wins_aim {
                 let (h_slot, _, h_chest_pos) = best_enemy_hit.unwrap();
                 resolved_hit = Some(h_chest_pos);
                 locked_enemy = true;
@@ -18977,6 +19046,9 @@ fn step_shooting_and_grenade_spawn(
                 world.hero_grenade.effect_duration_secs,
                 world.hero_grenade.effect_strength,
                 world.hero_grenade.secondary_effect_strength,
+                world.hero_grenade.hits_to_destroy,
+                world.hero_grenade.intercept_hit_radius,
+                world.hero_grenade.visual_scale,
                 lin_vel.x.atan2(lin_vel.z),
                 spawn_pos,
                 Quat::IDENTITY,
@@ -20739,6 +20811,10 @@ fn shared_authoritative_react_system(
     world.grenades_snapshot.clear();
 
     for (entity, mut grenade, tf, vel) in &mut grenade_query {
+        if grenade.intercepted || grenade.hits_remaining == 0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
         grenade.remaining_fuse -= dt;
         if grenade.impacted_pos.is_some() || grenade.remaining_fuse <= 0.0 {
             let detonate_pos = grenade.impacted_pos.unwrap_or(tf.translation);
@@ -20759,6 +20835,10 @@ fn shared_authoritative_react_system(
             world.grenades_snapshot.push(GrenadeSnapshot {
                 id: grenade.id,
                 kind: grenade.kind,
+                owner_team: grenade.owner_team,
+                hits_remaining: grenade.hits_remaining,
+                max_hits: grenade.max_hits,
+                visual_scale: grenade.visual_scale,
                 translation: tf.translation,
                 rotation: tf.rotation,
                 linear_velocity: vel.linear,
@@ -21041,6 +21121,11 @@ fn shared_authoritative_react_system(
                     .iter()
                     .find(|p| p.slot_index == slot && !p.courier_is_dead)
                     .map(|p| p.courier_pos),
+                BulletHomingTarget::Grenade(gid) => world
+                    .grenades_snapshot
+                    .iter()
+                    .find(|g| g.id == gid && g.hits_remaining > 0)
+                    .map(|g| g.translation),
                 BulletHomingTarget::Turret(idx) => world
                     .turrets
                     .get(idx)
@@ -21077,6 +21162,83 @@ fn shared_authoritative_react_system(
         let step_dir = step_vec.normalize_or_zero();
         let new_pos = old_pos + step_vec;
         bullet.remaining_range -= step_dist;
+
+        // Mid-air grenade interception: hero primary & pistol bullets can shoot down enemy grenades!
+        if bullet.owner_slot.is_some() && step_dist > f32::EPSILON {
+            let mut hit_grenade: Option<(Entity, u64, f32, Vec3)> = None;
+            for (g_ent, grenade, g_tf, _g_vel) in &grenade_query {
+                if grenade.intercepted
+                    || grenade.hits_remaining == 0
+                    || grenade.owner_team == bullet.owner_team
+                {
+                    continue;
+                }
+                let g_key = 5_000_000_u64 + grenade.id;
+                if !bullet.hit_entity_keys.is_empty() && bullet.hit_entity_keys.contains(&g_key) {
+                    continue;
+                }
+                let g_rad = grenade.intercept_hit_radius + config.combat.bullet_hit_forgiveness_radius;
+                if let Some(toi) = segment_hits_hero_capsule(
+                    old_pos,
+                    step_dir,
+                    step_dist,
+                    g_tf.translation - Vec3::Y * g_rad,
+                    g_rad,
+                    g_rad * 2.0,
+                    0.2,
+                    0.2,
+                ) {
+                    if hit_grenade.map_or(true, |(_, _, prev_toi, _)| toi < prev_toi) {
+                        hit_grenade = Some((g_ent, grenade.id, toi, old_pos + step_dir * toi));
+                    }
+                }
+            }
+            if let Some((g_ent, g_id, _toi, impact_pos)) = hit_grenade {
+                if let Ok((_, mut grenade, _, _)) = grenade_query.get_mut(g_ent) {
+                    grenade.hits_remaining = grenade.hits_remaining.saturating_sub(1);
+                    let destroyed = grenade.hits_remaining == 0;
+                    world.pending_fx.push(GameplayFxEvent::BulletImpact {
+                        impact_pos,
+                        bullet_dir: step_dir,
+                        surface: ImpactSurface::Turret,
+                        target_destroyed: destroyed,
+                        trauma_add: 0.0,
+                        trauma_max: 0.0,
+                        vfx_source: bullet.vfx_source.clone(),
+                    });
+                    if destroyed {
+                        grenade.intercepted = true;
+                        commands.entity(g_ent).despawn();
+                        world.grenades_snapshot.retain(|gs| gs.id != g_id);
+                        world.pending_fx.push(GameplayFxEvent::GrenadeIntercepted {
+                            pos: impact_pos,
+                            kind: grenade.kind,
+                        });
+                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                            pos: impact_pos + Vec3::Y * 0.55,
+                            text: "INTERCEPTED!".to_string(),
+                            color_rgb: (0.28, 1.0, 0.85),
+                        });
+                    } else {
+                        if let Some(gs) = world.grenades_snapshot.iter_mut().find(|gs| gs.id == g_id) {
+                            gs.hits_remaining = grenade.hits_remaining;
+                        }
+                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                            pos: impact_pos + Vec3::Y * 0.45,
+                            text: format!("{}/{}", grenade.hits_remaining, grenade.max_hits),
+                            color_rgb: (1.0, 0.88, 0.25),
+                        });
+                    }
+                }
+                if bullet.piercing {
+                    bullet.hit_entity_keys.push(5_000_000_u64 + g_id);
+                    bullet.homing_target = None;
+                } else {
+                    commands.entity(entity).despawn();
+                    continue;
+                }
+            }
+        }
 
         let mut best_hero_hit: Option<(usize, f32)> = None;
         let mut best_creep_hit: Option<(usize, f32)> = None;

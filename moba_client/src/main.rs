@@ -42,7 +42,7 @@ use moba_shared::{
     RemotePlayerSnapshot, ServerLobbyPacket, TopBarHeroInfo, TurretSnapshot, SharedFogOfWar,
     GrenadeKind, GrenadeZoneKind, GrenadeZoneSnapshot, WeaponKind, CHANNEL_RELIABLE_LOBBY,
     BulletVfxSource, FOW_GRID_H, FOW_GRID_W, ColliderDisabled, GameConfig,
-    GameplayFxEvent, HeroKillRewardEntry, ItemsConfig, MapObjectId, MobaSharedPhysicsPlugin, PhysicsRole, PhysicsSoldier,
+    GameplayFxEvent, HeroKillRewardEntry, ItemsConfig, KillAnnouncementKind, MapObjectId, MobaSharedPhysicsPlugin, PhysicsRole, PhysicsSoldier,
     ScoreboardHeroInfo, ServerWorldSnapshot, SpectatorCameraMode, SpectatorFogMode, SpectatorPlaybackSnapshot, Stance, TeamId, UpperBodyAction, Velocity, CHANNEL_RELIABLE_FX,
     CHANNEL_UNRELIABLE_STATE,
 };
@@ -358,6 +358,7 @@ fn main() {
         .init_resource::<PendingBossRoarQueue>()
         .insert_resource(LatestTopBarState::default())
         .insert_resource(LatestHeroKillFeed::default())
+        .insert_resource(KillAnnouncementBannerQueue::default())
         .insert_resource(WeatherLightningFlashState::default())
         .insert_resource(LatestScoreboard::default())
         .insert_resource(LatestTurrets::default())
@@ -536,6 +537,7 @@ fn main() {
             Update,
             (
                 update_hero_kill_feed_system,
+                update_kill_announcement_banner_system,
                 minimap_remote_heroes_system,
             )
                 .run_if(in_state(AppScreenState::InGame)),
@@ -2895,6 +2897,7 @@ fn setup_scene(
     spawn_hero_hud_ui(&mut commands);
     spawn_top_match_hud_ui(&mut commands);
     spawn_hero_kill_feed_ui(&mut commands);
+    spawn_kill_announcement_banner_ui(&mut commands, &config);
     spawn_scoreboard_ui(&mut commands, &config);
     spawn_death_screen_overlay(&mut commands);
     spawn_end_of_match_overlay(&mut commands);
@@ -6014,6 +6017,38 @@ fn client_receive_snapshot_and_sync_system(
             }
             continue;
         }
+        if let GameplayFxEvent::HeroKillAnnouncement {
+            kind,
+            killer_slot: _,
+            killer_hero_id: _,
+            killer_name,
+            killer_team,
+            victim_name,
+            victim_team,
+            multi_kill_count,
+        } = fx
+        {
+            let tier = config.kill_announcer.tier(kind);
+            fx_res
+                .audio_q
+                .0
+                .push(audio_client::ClientAudioEvent::KillAnnouncement { kind });
+            if tier.camera_trauma > 0.0 {
+                shake.trauma =
+                    (shake.trauma + tier.camera_trauma).min(config.combat.shot_fire_trauma_max);
+            }
+            hud_sync.kill_announcer.enqueue(KillAnnouncementBannerItem {
+                kind,
+                killer_name,
+                killer_team,
+                victim_name,
+                victim_team,
+                multi_kill_count,
+                elapsed: 0.0,
+                duration: tier.display_duration_secs,
+            });
+            continue;
+        }
         let cam_focus_pos = fx_res
             .camera_ctrl
             .free_look_target
@@ -6338,6 +6373,7 @@ fn spawn_fx_from_server_event(
             }
         }
         GameplayFxEvent::HeroKillFeed { .. } => {}
+        GameplayFxEvent::HeroKillAnnouncement { .. } => {}
         GameplayFxEvent::LastHitGold { pos, gold } => {
             audio_q.0.push(ClientAudioEvent::LastHitGold);
             let coin_mat = shared_fx.coin_mat.clone();
@@ -11653,6 +11689,7 @@ struct SnapshotHudSyncParams<'w, 's> {
     active_teleports: ResMut<'w, LatestActiveTeleports>,
     match_result: ResMut<'w, LatestMatchResult>,
     kill_feed: ResMut<'w, LatestHeroKillFeed>,
+    kill_announcer: ResMut<'w, KillAnnouncementBannerQueue>,
     chat_state: ResMut<'w, ChatUiState>,
     ping_state: ResMut<'w, ClientPingState>,
     minimap_root_q: Query<'w, 's, Entity, With<MinimapRoot>>,
@@ -16372,6 +16409,566 @@ fn update_top_match_hud_system(
 // -----------------------------------------------------------------------------
 // سیستم پاپ‌آپ سکه گلد / علامت تعجب دیناید + افکت صفحه سیاه‌وسفید هنگام مرگ
 // -----------------------------------------------------------------------------
+
+
+#[derive(Clone, Debug)]
+struct KillAnnouncementBannerItem {
+    kind: KillAnnouncementKind,
+    killer_name: String,
+    killer_team: TeamId,
+    victim_name: String,
+    victim_team: TeamId,
+    multi_kill_count: u32,
+    elapsed: f32,
+    duration: f32,
+}
+
+#[derive(Resource, Default)]
+struct KillAnnouncementBannerQueue {
+    active: Option<KillAnnouncementBannerItem>,
+    pending: std::collections::VecDeque<KillAnnouncementBannerItem>,
+    generation: u64,
+}
+
+impl KillAnnouncementBannerQueue {
+    fn tier_priority(kind: KillAnnouncementKind) -> u8 {
+        match kind {
+            KillAnnouncementKind::NormalKill => 1,
+            KillAnnouncementKind::DoubleKill => 2,
+            KillAnnouncementKind::FirstBlood => 3,
+            KillAnnouncementKind::TripleKill => 4,
+            KillAnnouncementKind::UltraKill => 5,
+            KillAnnouncementKind::Rampage => 6,
+        }
+    }
+
+    fn enqueue(&mut self, item: KillAnnouncementBannerItem) {
+        if let Some(ref cur) = self.active {
+            // اگر اعلان جدید هیجان‌انگیزتر/مهم‌تر است (مثلاً Double Kill یا Rampage روی Kill معمولی)، فوراً جایگزین شود
+            if Self::tier_priority(item.kind) >= Self::tier_priority(cur.kind) {
+                self.active = Some(item);
+                self.generation = self.generation.wrapping_add(1);
+                return;
+            }
+            self.pending.push_back(item);
+            while self.pending.len() > 4 {
+                self.pending.pop_front();
+            }
+        } else {
+            self.active = Some(item);
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.active = None;
+        self.pending.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
+#[derive(Component)]
+struct KillAnnouncementBannerRoot;
+
+#[derive(Component)]
+struct KillAnnouncementCard;
+
+#[derive(Component)]
+struct KillAnnouncementTopAccentBar;
+
+#[derive(Component)]
+struct KillAnnouncementBottomAccentBar;
+
+#[derive(Component)]
+struct KillAnnouncementTitleText;
+
+#[derive(Component)]
+struct KillAnnouncementSubtitleKiller;
+
+#[derive(Component)]
+struct KillAnnouncementSubtitleMid;
+
+#[derive(Component)]
+struct KillAnnouncementSubtitleVictim;
+
+#[derive(Component)]
+struct KillAnnouncementScreenFlash;
+
+fn spawn_kill_announcement_banner_ui(commands: &mut Commands, config: &GameConfig) {
+    let ka = &config.kill_announcer;
+
+    // فلش آدرنالین اطراف لبه صفحه برای اوج هیجان هنگام First Blood / Multi-Kill / Rampage
+    commands.spawn((
+        KillAnnouncementScreenFlash,
+        Pickable::IGNORE,
+        GlobalZIndex(ka.banner_z_index - 1),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.0),
+            right: px(0.0),
+            top: px(0.0),
+            bottom: px(0.0),
+            border: UiRect::all(px(14.0)),
+            display: Display::None,
+            ..default()
+        },
+        BorderColor::all(Color::NONE),
+        BackgroundColor(Color::NONE),
+    ));
+
+    // کانتینر مرکزی بنر دقیقاً زیر تایمر بالای صفحه
+    commands
+        .spawn((
+            KillAnnouncementBannerRoot,
+            Pickable::IGNORE,
+            GlobalZIndex(ka.banner_z_index),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                right: px(0.0),
+                top: px(ka.banner_top_px),
+                width: percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn((
+                KillAnnouncementCard,
+                Pickable::IGNORE,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect::axes(px(34.0), px(12.0)),
+                    row_gap: px(5.0),
+                    border: UiRect::all(px(2.5)),
+                    border_radius: BorderRadius::all(px(10.0)),
+                    ..default()
+                },
+                BorderColor::all(Color::NONE),
+                BackgroundColor(Color::NONE),
+            ))
+            .with_children(|card| {
+                // نوار نورانی انرژی بالا
+                card.spawn((
+                    KillAnnouncementTopAccentBar,
+                    Pickable::IGNORE,
+                    Node {
+                        width: percent(100.0),
+                        height: px(4.0),
+                        border_radius: BorderRadius::all(px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::WHITE),
+                ));
+
+                // تیتر اصلی بزرگ و پرانرژی (FIRST BLOOD! / DOUBLE KILL! / RAMPAGE!!!)
+                card.spawn((
+                    KillAnnouncementTitleText,
+                    Pickable::IGNORE,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(48.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    TextShadow {
+                        offset: Vec2::new(0.0, 3.0),
+                        color: Color::srgba(0.0, 0.0, 0.0, 0.92),
+                    },
+                ));
+
+                // زیرتیتر نام قاتل و قربانی با رنگ تیم‌ها
+                card.spawn((
+                    Pickable::IGNORE,
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: px(8.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|sub| {
+                    sub.spawn((
+                        KillAnnouncementSubtitleKiller,
+                        Pickable::IGNORE,
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(16.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ));
+                    sub.spawn((
+                        KillAnnouncementSubtitleMid,
+                        Pickable::IGNORE,
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgba(0.88, 0.90, 0.95, 0.90)),
+                    ));
+                    sub.spawn((
+                        KillAnnouncementSubtitleVictim,
+                        Pickable::IGNORE,
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(16.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ));
+                });
+
+                // نوار نورانی انرژی پایین
+                card.spawn((
+                    KillAnnouncementBottomAccentBar,
+                    Pickable::IGNORE,
+                    Node {
+                        width: percent(80.0),
+                        height: px(3.0),
+                        border_radius: BorderRadius::all(px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::WHITE),
+                ));
+            });
+        });
+}
+
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+struct KillBannerUiQueries<'w, 's> {
+    root_q: Query<'w, 's, &'static mut Node, With<KillAnnouncementBannerRoot>>,
+    card_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor, &'static mut BorderColor),
+        (
+            With<KillAnnouncementCard>,
+            Without<KillAnnouncementBannerRoot>,
+            Without<KillAnnouncementTopAccentBar>,
+            Without<KillAnnouncementBottomAccentBar>,
+            Without<KillAnnouncementScreenFlash>,
+        ),
+    >,
+    top_bar_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
+        (
+            With<KillAnnouncementTopAccentBar>,
+            Without<KillAnnouncementBannerRoot>,
+            Without<KillAnnouncementCard>,
+            Without<KillAnnouncementBottomAccentBar>,
+            Without<KillAnnouncementScreenFlash>,
+        ),
+    >,
+    bot_bar_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
+        (
+            With<KillAnnouncementBottomAccentBar>,
+            Without<KillAnnouncementBannerRoot>,
+            Without<KillAnnouncementCard>,
+            Without<KillAnnouncementTopAccentBar>,
+            Without<KillAnnouncementScreenFlash>,
+        ),
+    >,
+    title_q: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextFont, &'static mut TextColor, &'static mut TextShadow),
+        (
+            With<KillAnnouncementTitleText>,
+            Without<KillAnnouncementSubtitleKiller>,
+            Without<KillAnnouncementSubtitleMid>,
+            Without<KillAnnouncementSubtitleVictim>,
+        ),
+    >,
+    sub_killer_q: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
+        (
+            With<KillAnnouncementSubtitleKiller>,
+            Without<KillAnnouncementTitleText>,
+            Without<KillAnnouncementSubtitleMid>,
+            Without<KillAnnouncementSubtitleVictim>,
+        ),
+    >,
+    sub_mid_q: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
+        (
+            With<KillAnnouncementSubtitleMid>,
+            Without<KillAnnouncementTitleText>,
+            Without<KillAnnouncementSubtitleKiller>,
+            Without<KillAnnouncementSubtitleVictim>,
+        ),
+    >,
+    sub_victim_q: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
+        (
+            With<KillAnnouncementSubtitleVictim>,
+            Without<KillAnnouncementTitleText>,
+            Without<KillAnnouncementSubtitleKiller>,
+            Without<KillAnnouncementSubtitleMid>,
+        ),
+    >,
+    flash_q: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BorderColor, &'static mut BackgroundColor),
+        (
+            With<KillAnnouncementScreenFlash>,
+            Without<KillAnnouncementBannerRoot>,
+            Without<KillAnnouncementCard>,
+            Without<KillAnnouncementTopAccentBar>,
+            Without<KillAnnouncementBottomAccentBar>,
+        ),
+    >,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_kill_announcement_banner_system(
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    asset_server: Res<AssetServer>,
+    match_flow: Res<ClientMatchFlow>,
+    mut queue: ResMut<KillAnnouncementBannerQueue>,
+    mut ui: KillBannerUiQueries,
+    mut font_cache: Local<HashMap<String, Option<Handle<Font>>>>,
+    mut last_gen: Local<u64>,
+) {
+    let Ok(mut root_node) = ui.root_q.single_mut() else {
+        return;
+    };
+    if !match_flow.is_in_game() {
+        queue.clear();
+        root_node.display = Display::None;
+        if let Ok((mut fn_node, mut fn_border, mut fn_bg)) = ui.flash_q.single_mut() {
+            fn_node.display = Display::None;
+            *fn_border = BorderColor::all(Color::NONE);
+            fn_bg.0 = Color::NONE;
+        }
+        return;
+    }
+
+    let dt = time.delta_secs();
+    if let Some(ref mut active) = queue.active {
+        active.elapsed += dt;
+        if active.elapsed >= active.duration {
+            queue.active = queue.pending.pop_front();
+            queue.generation = queue.generation.wrapping_add(1);
+        }
+    } else if let Some(next) = queue.pending.pop_front() {
+        queue.active = Some(next);
+        queue.generation = queue.generation.wrapping_add(1);
+    }
+
+    let Some(active) = queue.active.as_ref() else {
+        root_node.display = Display::None;
+        if let Ok((mut fn_node, mut fn_border, mut fn_bg)) = ui.flash_q.single_mut() {
+            fn_node.display = Display::None;
+            *fn_border = BorderColor::all(Color::NONE);
+            fn_bg.0 = Color::NONE;
+        }
+        return;
+    };
+
+    let ka = &config.kill_announcer;
+    let tier = ka.tier(active.kind);
+    let t = active.elapsed;
+    let dur = active.duration.max(0.1);
+    let slam_t = (t / tier.slam_in_secs.max(0.01)).clamp(0.0, 1.0);
+    let fade_start = (dur - tier.fade_out_secs).max(tier.slam_in_secs);
+    let alpha = if t < tier.slam_in_secs {
+        slam_t.powf(0.45)
+    } else if t > fade_start {
+        (1.0 - ((t - fade_start) / tier.fade_out_secs.max(0.01))).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+
+    // انیمیشن Slam-In + پالس آدرنالینی + لرزش ضربه (Shake)
+    let ease_out_cubic = 1.0 - (1.0 - slam_t).powi(3);
+    let slam_scale = tier.peak_scale + (1.0 - tier.peak_scale) * ease_out_cubic;
+    let pulse_wave = (t * tier.pulse_hz * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+    let pulse_scale = 1.0 + (pulse_wave - 0.5) * 2.0 * tier.pulse_amplitude;
+    let total_scale = slam_scale * pulse_scale;
+
+    // شدت لرزش: هنگام ورود شدید است و در Rampage / UltraKill لرزش خفیف مداوم باقی می‌ماند
+    let sustained_rumble = match active.kind {
+        KillAnnouncementKind::Rampage => 0.28,
+        KillAnnouncementKind::UltraKill => 0.16,
+        KillAnnouncementKind::FirstBlood | KillAnnouncementKind::TripleKill => 0.08,
+        _ => 0.0,
+    };
+    let shake_decay = ((1.0 - (t / (tier.slam_in_secs * 2.2)).clamp(0.0, 1.0)).powi(2))
+        .max(sustained_rumble * alpha);
+    let shake_x = (t * 73.0).sin() * tier.shake_px * shake_decay;
+    let shake_y = (t * 97.0).cos() * tier.shake_px * 0.65 * shake_decay;
+    let exit_lift_y = if t > fade_start {
+        -18.0 * (1.0 - alpha)
+    } else {
+        0.0
+    };
+
+    root_node.display = Display::Flex;
+    root_node.top = px(ka.banner_top_px + shake_y + exit_lift_y);
+    root_node.left = px(shake_x);
+
+    // ترکیب رنگ دینامیک منحصر‌به‌فرد برای هر سطح
+    let color_mix = match active.kind {
+        KillAnnouncementKind::Rampage => ((t * 16.0).sin() * 0.5 + 0.5),
+        KillAnnouncementKind::UltraKill => ((t * 11.0).sin() * 0.5 + 0.5) * 0.75,
+        KillAnnouncementKind::FirstBlood => ((t * 8.0).sin() * 0.5 + 0.5) * 0.55,
+        KillAnnouncementKind::TripleKill => ((t * 9.0).sin() * 0.5 + 0.5) * 0.50,
+        KillAnnouncementKind::DoubleKill => ((t * 6.5).sin() * 0.5 + 0.5) * 0.40,
+        KillAnnouncementKind::NormalKill => ((t * 4.5).sin() * 0.5 + 0.5) * 0.25,
+    };
+    let p_rgb = tier.primary_color_rgb;
+    let a_rgb = tier.accent_color_rgb;
+    let g_rgb = tier.glow_color_rgb;
+    let live_r = (p_rgb.0 + (a_rgb.0 - p_rgb.0) * color_mix).clamp(0.0, 1.0);
+    let live_g = (p_rgb.1 + (a_rgb.1 - p_rgb.1) * color_mix).clamp(0.0, 1.0);
+    let live_b = (p_rgb.2 + (a_rgb.2 - p_rgb.2) * color_mix).clamp(0.0, 1.0);
+
+    // بارگذاری فونت اختصاصی هر حالت از مسیر کانفیگ (با کشینگ و بدون کرش در صورت نبودن فایل فونت روی دیسک)
+    let font_handle_opt = font_cache
+        .entry(tier.font_path.clone())
+        .or_insert_with(|| {
+            if client_assets_dir().join(&tier.font_path).is_file() {
+                Some(asset_server.load(tier.font_path.clone()))
+            } else {
+                println!(
+                    "هشدار فونت اعلان کیل: فایل '{}' در پوشه assets پیدا نشد؛ از فونت پیش‌فرض Bevy استفاده می‌شود.",
+                    tier.font_path
+                );
+                None
+            }
+        })
+        .clone();
+
+    if let Ok((mut card_node, mut card_bg, mut card_border)) = ui.card_q.single_mut() {
+        let pad_x = (32.0 + (total_scale - 1.0) * 28.0).max(20.0);
+        let pad_y = (11.0 + (total_scale - 1.0) * 8.0).max(8.0);
+        card_node.padding = UiRect::axes(px(pad_x), px(pad_y));
+        let border_w = match active.kind {
+            KillAnnouncementKind::Rampage => 4.0,
+            KillAnnouncementKind::UltraKill | KillAnnouncementKind::FirstBlood => 3.2,
+            KillAnnouncementKind::TripleKill => 2.8,
+            _ => 2.2,
+        };
+        card_node.border = UiRect::all(px(border_w));
+        card_bg.0 = Color::srgba(
+            tier.bg_color_rgba.0,
+            tier.bg_color_rgba.1,
+            tier.bg_color_rgba.2,
+            tier.bg_color_rgba.3 * alpha,
+        );
+        let border_glow = 0.65 + 0.35 * pulse_wave;
+        *card_border = BorderColor::all(Color::srgba(
+            (a_rgb.0 * border_glow + g_rgb.0 * (1.0 - border_glow)).clamp(0.0, 1.0),
+            (a_rgb.1 * border_glow + g_rgb.1 * (1.0 - border_glow)).clamp(0.0, 1.0),
+            (a_rgb.2 * border_glow + g_rgb.2 * (1.0 - border_glow)).clamp(0.0, 1.0),
+            alpha * (0.78 + 0.22 * pulse_wave),
+        ));
+    }
+
+    // نوارهای انرژی بالا و پایین که با ضربه باز می‌شوند
+    let bar_expand = (ease_out_cubic * 100.0).clamp(15.0, 100.0);
+    if let Ok((mut tb_node, mut tb_bg)) = ui.top_bar_q.single_mut() {
+        tb_node.width = percent(bar_expand);
+        tb_bg.0 = Color::srgba(a_rgb.0, a_rgb.1, a_rgb.2, alpha * (0.75 + 0.25 * pulse_wave));
+    }
+    if let Ok((mut bb_node, mut bb_bg)) = ui.bot_bar_q.single_mut() {
+        bb_node.width = percent(bar_expand * 0.85);
+        bb_bg.0 = Color::srgba(g_rgb.0, g_rgb.1, g_rgb.2, alpha * (0.70 + 0.30 * pulse_wave));
+    }
+
+    if let Ok((mut txt, mut tfont, mut tcol, mut tshadow)) = ui.title_q.single_mut() {
+        if *last_gen != queue.generation {
+            **txt = if active.kind == KillAnnouncementKind::Rampage && active.multi_kill_count > 5 {
+                format!("{} (x{})", tier.title, active.multi_kill_count)
+            } else {
+                tier.title.clone()
+            };
+        }
+        tfont.font_size = FontSize::Px((tier.font_size_px * total_scale).clamp(14.0, 160.0));
+        if let Some(ref fh) = font_handle_opt {
+            tfont.font = fh.clone().into();
+        } else {
+            tfont.font = default();
+        }
+        tcol.0 = Color::srgba(live_r, live_g, live_b, alpha);
+        let shadow_spread = 3.0 + pulse_wave * 3.5;
+        tshadow.offset = Vec2::new(shake_x * 0.15, shadow_spread);
+        tshadow.color = Color::srgba(g_rgb.0, g_rgb.1, g_rgb.2, alpha * 0.92);
+    }
+
+    if let Ok((mut txt, mut tfont, mut tcol)) = ui.sub_killer_q.single_mut() {
+        if *last_gen != queue.generation {
+            **txt = active.killer_name.clone();
+        }
+        tfont.font_size = FontSize::Px(tier.subtitle_font_size_px);
+        let kc = kill_feed_team_color(active.killer_team).to_srgba();
+        tcol.0 = Color::srgba(kc.red, kc.green, kc.blue, alpha);
+    }
+    if let Ok((mut txt, mut tfont, mut tcol)) = ui.sub_mid_q.single_mut() {
+        if *last_gen != queue.generation {
+            **txt = match active.kind {
+                KillAnnouncementKind::FirstBlood => "DREW FIRST BLOOD ON".to_string(),
+                KillAnnouncementKind::Rampage => "IS ON A RAMPAGE OVER".to_string(),
+                _ => "ELIMINATED".to_string(),
+            };
+        }
+        tfont.font_size = FontSize::Px((tier.subtitle_font_size_px * 0.85).max(11.0));
+        tcol.0 = Color::srgba(0.92, 0.94, 0.98, alpha * 0.90);
+    }
+    if let Ok((mut txt, mut tfont, mut tcol)) = ui.sub_victim_q.single_mut() {
+        if *last_gen != queue.generation {
+            **txt = active.victim_name.clone();
+        }
+        tfont.font_size = FontSize::Px(tier.subtitle_font_size_px);
+        let vc = kill_feed_team_color(active.victim_team).to_srgba();
+        tcol.0 = Color::srgba(vc.red, vc.green, vc.blue, alpha);
+    }
+
+    *last_gen = queue.generation;
+
+    // فلش لبه صفحه برای انتقال موج آدرنالین در لحظه ضربه
+    if let Ok((mut fn_node, mut fn_border, mut fn_bg)) = ui.flash_q.single_mut() {
+        let flash_dur = (tier.slam_in_secs * 3.0).max(0.35);
+        let flash_env = if t < flash_dur {
+            (1.0 - (t / flash_dur)).powf(1.5)
+        } else if active.kind == KillAnnouncementKind::Rampage {
+            0.22 * pulse_wave * alpha
+        } else {
+            0.0
+        };
+        let fa = (tier.screen_flash_alpha * flash_env).clamp(0.0, 0.65);
+        if fa > 0.004 {
+            fn_node.display = Display::Flex;
+            *fn_border = BorderColor::all(Color::srgba(g_rgb.0, g_rgb.1, g_rgb.2, fa));
+            fn_bg.0 = Color::srgba(g_rgb.0, g_rgb.1, g_rgb.2, fa * 0.14);
+        } else {
+            fn_node.display = Display::None;
+            *fn_border = BorderColor::all(Color::NONE);
+            fn_bg.0 = Color::NONE;
+        }
+    }
+}
 
 fn spawn_hero_kill_feed_ui(commands: &mut Commands) {
     commands.spawn((

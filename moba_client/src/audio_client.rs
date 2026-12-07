@@ -1,7 +1,7 @@
 use bevy::audio::{SpatialListener, Volume};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use moba_shared::{BulletVfxSource, GameConfig, GrenadeKind, GrenadeZoneKind, ImpactSurface, ItemActiveAbility, ItemsConfig, ShotAudioSource, WeaponKind, WeatherKind};
+use moba_shared::{BulletVfxSource, GameConfig, GrenadeKind, GrenadeZoneKind, ImpactSurface, ItemActiveAbility, ItemsConfig, KillAnnouncementKind, ShotAudioSource, WeaponKind, WeatherKind};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,6 +147,9 @@ pub enum ClientAudioEvent {
     SwingLand,
     HeroDeath,
     HeroRespawn,
+    KillAnnouncement {
+        kind: KillAnnouncementKind,
+    },
     TurretDestroyed {
         pos: Vec3,
     },
@@ -870,6 +873,19 @@ fn process_audio_events_system(
             }
             ClientAudioEvent::HeroRespawn => {
                 play_2d_sound(&mut commands, &asset_server, &mut cache, &settings, duck, AudioCategory::Alerts, &a.hero_respawn_sound, a.hero_respawn_volume);
+            }
+            ClientAudioEvent::KillAnnouncement { kind } => {
+                let tier = config.kill_announcer.tier(kind);
+                play_2d_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    1.0,
+                    AudioCategory::Alerts,
+                    &tier.sound_path,
+                    tier.sound_volume,
+                );
             }
             ClientAudioEvent::TurretDestroyed { pos } => {
                 play_spatial_sound(&mut commands, &asset_server, &mut cache, &settings, &config, ctx.listener_pos, pos, duck, AudioCategory::Units, &a.turret_destroy_sound, a.turret_destroy_volume);

@@ -85,6 +85,65 @@ pub struct AmbientZoneAudioDef {
     pub base_volume: f32,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KillAnnouncementKind {
+    FirstBlood,
+    NormalKill,
+    DoubleKill,
+    TripleKill,
+    UltraKill,
+    Rampage,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct KillAnnouncementTierConfig {
+    pub title: String,
+    pub sound_path: String,
+    pub sound_volume: f32,
+    pub font_path: String,
+    pub font_size_px: f32,
+    pub subtitle_font_size_px: f32,
+    pub primary_color_rgb: (f32, f32, f32),
+    pub accent_color_rgb: (f32, f32, f32),
+    pub glow_color_rgb: (f32, f32, f32),
+    pub bg_color_rgba: (f32, f32, f32, f32),
+    pub display_duration_secs: f32,
+    pub slam_in_secs: f32,
+    pub fade_out_secs: f32,
+    pub peak_scale: f32,
+    pub pulse_hz: f32,
+    pub pulse_amplitude: f32,
+    pub shake_px: f32,
+    pub screen_flash_alpha: f32,
+    pub camera_trauma: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct KillAnnouncerConfig {
+    pub multi_kill_window_secs: f32,
+    pub banner_top_px: f32,
+    pub banner_z_index: i32,
+    pub first_blood: KillAnnouncementTierConfig,
+    pub normal_kill: KillAnnouncementTierConfig,
+    pub double_kill: KillAnnouncementTierConfig,
+    pub triple_kill: KillAnnouncementTierConfig,
+    pub ultra_kill: KillAnnouncementTierConfig,
+    pub rampage: KillAnnouncementTierConfig,
+}
+
+impl KillAnnouncerConfig {
+    pub fn tier(&self, kind: KillAnnouncementKind) -> &KillAnnouncementTierConfig {
+        match kind {
+            KillAnnouncementKind::FirstBlood => &self.first_blood,
+            KillAnnouncementKind::NormalKill => &self.normal_kill,
+            KillAnnouncementKind::DoubleKill => &self.double_kill,
+            KillAnnouncementKind::TripleKill => &self.triple_kill,
+            KillAnnouncementKind::UltraKill => &self.ultra_kill,
+            KillAnnouncementKind::Rampage => &self.rampage,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AudioConfig {
     pub master_volume: f32,
@@ -530,6 +589,7 @@ pub struct GameConfig {
     pub ping: PingConfig,
     pub chat: ChatConfig,
     pub scoreboard: ScoreboardConfig,
+    pub kill_announcer: KillAnnouncerConfig,
     pub audio: AudioConfig,
     pub network: NetworkConfig,
     pub performance: PerformanceConfig,
@@ -575,6 +635,7 @@ impl GameConfig {
         cfg.validate_chat();
         cfg.validate_performance();
         cfg.validate_scoreboard();
+        cfg.validate_kill_announcer();
         cfg.validate_audio();
         cfg.validate_weather();
         cfg.validate_day_night();
@@ -2179,6 +2240,42 @@ impl GameConfig {
             gt.safety_fuse_margin_secs.is_finite() && gt.safety_fuse_margin_secs > 0.0,
             "خطای بحرانی کانفیگ: combat.grenade_targeting.safety_fuse_margin_secs باید مثبت باشد"
         );
+    }
+
+    pub fn validate_kill_announcer(&self) {
+        let ka = &self.kill_announcer;
+        assert!(
+            ka.multi_kill_window_secs > 0.0 && ka.multi_kill_window_secs.is_finite(),
+            "kill_announcer.multi_kill_window_secs در config.ron باید مثبت و معتبر باشد"
+        );
+        assert!(
+            ka.banner_top_px >= 0.0 && ka.banner_top_px.is_finite(),
+            "kill_announcer.banner_top_px در config.ron نامعتبر است"
+        );
+        for (label, t) in [
+            ("first_blood", &ka.first_blood),
+            ("normal_kill", &ka.normal_kill),
+            ("double_kill", &ka.double_kill),
+            ("triple_kill", &ka.triple_kill),
+            ("ultra_kill", &ka.ultra_kill),
+            ("rampage", &ka.rampage),
+        ] {
+            assert!(!t.title.trim().is_empty(), "kill_announcer.{}.title نباید خالی باشد", label);
+            assert!(!t.sound_path.trim().is_empty(), "kill_announcer.{}.sound_path نباید خالی باشد", label);
+            assert!(t.sound_volume >= 0.0 && t.sound_volume <= 3.0 && t.sound_volume.is_finite(), "kill_announcer.{}.sound_volume نامعتبر است", label);
+            assert!(!t.font_path.trim().is_empty(), "kill_announcer.{}.font_path نباید خالی باشد", label);
+            assert!(t.font_size_px > 8.0 && t.font_size_px.is_finite(), "kill_announcer.{}.font_size_px نامعتبر است", label);
+            assert!(t.subtitle_font_size_px > 6.0 && t.subtitle_font_size_px.is_finite(), "kill_announcer.{}.subtitle_font_size_px نامعتبر است", label);
+            assert!(t.display_duration_secs > 0.2 && t.display_duration_secs.is_finite(), "kill_announcer.{}.display_duration_secs نامعتبر است", label);
+            assert!(t.slam_in_secs > 0.01 && t.slam_in_secs < t.display_duration_secs && t.slam_in_secs.is_finite(), "kill_announcer.{}.slam_in_secs نامعتبر است", label);
+            assert!(t.fade_out_secs > 0.01 && t.fade_out_secs < t.display_duration_secs && t.fade_out_secs.is_finite(), "kill_announcer.{}.fade_out_secs نامعتبر است", label);
+            assert!(t.peak_scale >= 1.0 && t.peak_scale.is_finite(), "kill_announcer.{}.peak_scale باید >= 1.0 باشد", label);
+            assert!(t.pulse_hz >= 0.0 && t.pulse_hz.is_finite(), "kill_announcer.{}.pulse_hz نامعتبر است", label);
+            assert!(t.pulse_amplitude >= 0.0 && t.pulse_amplitude <= 0.5 && t.pulse_amplitude.is_finite(), "kill_announcer.{}.pulse_amplitude نامعتبر است", label);
+            assert!(t.shake_px >= 0.0 && t.shake_px.is_finite(), "kill_announcer.{}.shake_px نامعتبر است", label);
+            assert!((0.0..=1.0).contains(&t.screen_flash_alpha) && t.screen_flash_alpha.is_finite(), "kill_announcer.{}.screen_flash_alpha باید بین 0 و 1 باشد", label);
+            assert!((0.0..=1.0).contains(&t.camera_trauma) && t.camera_trauma.is_finite(), "kill_announcer.{}.camera_trauma باید بین 0 و 1 باشد", label);
+        }
     }
 
     pub fn validate_audio(&self) {
@@ -5276,6 +5373,16 @@ pub enum GameplayFxEvent {
     LastHitGold {
         pos: Vec3,
         gold: u32,
+    },
+    HeroKillAnnouncement {
+        kind: KillAnnouncementKind,
+        killer_slot: usize,
+        killer_hero_id: Option<String>,
+        killer_name: String,
+        killer_team: TeamId,
+        victim_name: String,
+        victim_team: TeamId,
+        multi_kill_count: u32,
     },
     HeroKillFeed {
         killer_hero_id: Option<String>,
@@ -10849,6 +10956,8 @@ pub struct PlayerSlotState {
     pub kills: u32,
     pub deaths: u32,
     pub kill_streak: u32,
+    pub multi_kill_count: u32,
+    pub multi_kill_timer: f32,
     pub inventory: Vec<InventoryItemState>,
     pub tp_slot: Option<InventoryItemState>,
     pub courier_pos: Vec3,
@@ -11090,6 +11199,9 @@ pub struct AuthoritativeWorldState {
     pub kills: u32,
     pub deaths: u32,
     pub kill_streak: u32,
+    pub multi_kill_count: u32,
+    pub multi_kill_timer: f32,
+    pub first_blood_claimed: bool,
     pub inventory: Vec<InventoryItemState>,
     pub tp_slot: Option<InventoryItemState>,
     pub fog_of_war: SharedFogOfWar,
@@ -11747,6 +11859,9 @@ impl AuthoritativeWorldState {
             kills: 0,
             deaths: 0,
             kill_streak: 0,
+            multi_kill_count: 0,
+            multi_kill_timer: 0.0,
+            first_blood_claimed: false,
             inventory: Vec::new(),
             tp_slot: None,
             fog_of_war,
@@ -12378,6 +12493,8 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.kills, &mut p.kills);
         std::mem::swap(&mut self.deaths, &mut p.deaths);
         std::mem::swap(&mut self.kill_streak, &mut p.kill_streak);
+        std::mem::swap(&mut self.multi_kill_count, &mut p.multi_kill_count);
+        std::mem::swap(&mut self.multi_kill_timer, &mut p.multi_kill_timer);
         std::mem::swap(&mut self.inventory, &mut p.inventory);
         std::mem::swap(&mut self.tp_slot, &mut p.tp_slot);
         std::mem::swap(&mut self.fog_of_war, &mut p.fog_of_war);
@@ -12757,6 +12874,7 @@ impl AuthoritativeWorldState {
         }
         self.players.clear();
         self.env_stats_initialized = false;
+        self.first_blood_claimed = false;
 
         let mut dawn_count = 0_usize;
         let mut dusk_count = 0_usize;
@@ -12968,6 +13086,8 @@ impl AuthoritativeWorldState {
                 kills: 0,
                 deaths: 0,
                 kill_streak: 0,
+                multi_kill_count: 0,
+                multi_kill_timer: 0.0,
                 inventory: Vec::new(),
                 tp_slot: None,
                 courier_pos: Vec3::new(spawn_pos.x, hero.courier.fly_height, spawn_pos.z),
@@ -13259,6 +13379,8 @@ impl AuthoritativeWorldState {
                 kills: 0,
                 deaths: 0,
                 kill_streak: 0,
+                multi_kill_count: 0,
+                multi_kill_timer: 0.0,
                 inventory: Vec::new(),
                 tp_slot: None,
                 courier_pos: Vec3::new(spawn_pos.x, hero.courier.fly_height, spawn_pos.z),
@@ -14233,7 +14355,8 @@ impl AuthoritativeWorldState {
                 | GameplayFxEvent::BossDeathSound { .. }
                 | GameplayFxEvent::SimorghReincarnationStart { .. }
                 | GameplayFxEvent::SimorghReincarnationRevive { .. }
-                | GameplayFxEvent::HeroKillFeed { .. } => true,
+                | GameplayFxEvent::HeroKillFeed { .. }
+                | GameplayFxEvent::HeroKillAnnouncement { .. } => true,
                 GameplayFxEvent::CreepDenied { pos } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
@@ -15816,6 +15939,12 @@ fn award_hero_kill_rewards(
 
             attacker.kills += 1;
             attacker.kill_streak = attacker.kill_streak.saturating_add(1);
+            if attacker.multi_kill_timer > 0.0 {
+                attacker.multi_kill_count = attacker.multi_kill_count.saturating_add(1);
+            } else {
+                attacker.multi_kill_count = 1;
+            }
+            attacker.multi_kill_timer = config.kill_announcer.multi_kill_window_secs;
             attacker.hero_gold = attacker.hero_gold.saturating_add(kill_gold);
             killer_hero_id = Some(attacker.hero_id.clone());
             killer_name = attacker.hero_display_name.clone();
@@ -15835,6 +15964,35 @@ fn award_hero_kill_rewards(
                 xp: kill_xp,
             });
         }
+
+        let attacker_multi_count = world
+            .players
+            .iter()
+            .find(|p| p.slot_index == k_slot)
+            .map(|p| p.multi_kill_count)
+            .unwrap_or(1);
+        let announcement_kind = if !world.first_blood_claimed {
+            world.first_blood_claimed = true;
+            KillAnnouncementKind::FirstBlood
+        } else {
+            match attacker_multi_count {
+                1 => KillAnnouncementKind::NormalKill,
+                2 => KillAnnouncementKind::DoubleKill,
+                3 => KillAnnouncementKind::TripleKill,
+                4 => KillAnnouncementKind::UltraKill,
+                _ => KillAnnouncementKind::Rampage,
+            }
+        };
+        world.pending_fx.push(GameplayFxEvent::HeroKillAnnouncement {
+            kind: announcement_kind,
+            killer_slot: k_slot,
+            killer_hero_id: killer_hero_id.clone(),
+            killer_name: killer_name.clone(),
+            killer_team,
+            victim_name: victim_name.clone(),
+            victim_team,
+            multi_kill_count: attacker_multi_count,
+        });
 
         if awarded_kill_gold > 0 {
             world.pending_private_fx.push((
@@ -16844,6 +17002,13 @@ fn shared_drive_single_player(
     elev_query: &Query<&ElevationSurface>,
     hero_aim_targets: &[(usize, TeamId, Vec3, f32, Stance, bool, bool, bool)],
 ) {
+
+    if world.multi_kill_timer > 0.0 {
+        world.multi_kill_timer = (world.multi_kill_timer - dt).max(0.0);
+        if world.multi_kill_timer <= 0.0 {
+            world.multi_kill_count = 0;
+        }
+    }
 
     // تایمر زنده شدن مجدد در چشمه پایگاه
 

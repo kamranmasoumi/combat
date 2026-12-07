@@ -615,6 +615,22 @@ impl GameConfig {
         );
         let a = &self.animations;
         assert!(
+            a.locomotion_dir_blend_ms > 0 && a.locomotion_dir_blend_ms <= 1000,
+            "animations.locomotion_dir_blend_ms باید بین 1 تا 1000 میلی‌ثانیه باشد"
+        );
+        assert!(
+            a.locomotion_stance_blend_ms > 0 && a.locomotion_stance_blend_ms <= 1000,
+            "animations.locomotion_stance_blend_ms باید بین 1 تا 1000 میلی‌ثانیه باشد"
+        );
+        assert!(
+            a.remote_lower_blend_ms > 0 && a.remote_lower_blend_ms <= 1000,
+            "animations.remote_lower_blend_ms باید بین 1 تا 1000 میلی‌ثانیه باشد"
+        );
+        assert!(
+            a.remote_upper_blend_ms > 0 && a.remote_upper_blend_ms <= 1000,
+            "animations.remote_upper_blend_ms باید بین 1 تا 1000 میلی‌ثانیه باشد"
+        );
+        assert!(
             a.locomotion_anim_speed_min > 0.1 && a.locomotion_anim_speed_min <= 1.0,
             "animations.locomotion_anim_speed_min باید بین 0.1 تا 1.0 باشد"
         );
@@ -626,6 +642,84 @@ impl GameConfig {
             a.locomotion_anim_speed_exponent > 0.0 && a.locomotion_anim_speed_exponent <= 1.5,
             "animations.locomotion_anim_speed_exponent باید بین 0 تا 1.5 باشد"
         );
+        assert!(
+            a.locomotion_speed_smoothing_hz > 0.5 && a.locomotion_speed_smoothing_hz.is_finite(),
+            "animations.locomotion_speed_smoothing_hz باید بزرگ‌تر از 0.5 باشد"
+        );
+        assert!(
+            a.locomotion_stop_speed_threshold >= 0.0 && a.locomotion_stop_speed_threshold < 2.0,
+            "animations.locomotion_stop_speed_threshold باید بین 0 تا 2 باشد"
+        );
+        assert!(
+            !a.clip_reference_speeds.is_empty(),
+            "animations.clip_reference_speeds نمی‌تواند خالی باشد"
+        );
+        for (clip, &spd) in &a.clip_reference_speeds {
+            assert!(
+                spd > 0.1 && spd.is_finite(),
+                "animations.clip_reference_speeds['{}'] باید عددی مثبت و معتبر باشد",
+                clip
+            );
+        }
+        for clip in a.clip_durations.keys() {
+            if Self::is_stride_matched_locomotion_clip(clip) {
+                assert!(
+                    a.clip_reference_speeds.contains_key(clip),
+                    "خطای بحرانی: کلیپ لوکوموشن '{}' در animations.clip_reference_speeds تعریف نشده است!",
+                    clip
+                );
+            }
+        }
+        let ik = &a.two_hand_ik;
+        assert!(
+            ik.blend_speed_hz > 0.1 && ik.blend_speed_hz.is_finite(),
+            "animations.two_hand_ik.blend_speed_hz باید بزرگ‌تر از 0.1 باشد"
+        );
+        assert!(
+            ik.min_reach_ratio > 0.0 && ik.min_reach_ratio < ik.max_reach_ratio && ik.max_reach_ratio <= 0.9999,
+            "animations.two_hand_ik.min_reach_ratio و max_reach_ratio نامعتبر هستند"
+        );
+        assert!(
+            ik.hand_rotation_weight >= 0.0 && ik.hand_rotation_weight <= 1.0,
+            "animations.two_hand_ik.hand_rotation_weight باید بین 0 تا 1 باشد"
+        );
+        assert!(
+            ik.aim_align_weight >= 0.0 && ik.aim_align_weight <= 1.0,
+            "animations.two_hand_ik.aim_align_weight باید بین 0 تا 1 باشد"
+        );
+        assert!(
+            ik.two_hand_barrel_pitch_flatten >= 0.0 && ik.two_hand_barrel_pitch_flatten <= 1.0,
+            "animations.two_hand_ik.two_hand_barrel_pitch_flatten باید بین 0 تا 1 باشد"
+        );
+        assert!(
+            ik.aim_pitch_max_rad > 0.0 && ik.aim_pitch_max_rad <= 1.55,
+            "animations.two_hand_ik.aim_pitch_max_rad باید بین 0 تا 1.55 رادیان باشد"
+        );
+        assert!(
+            ik.aim_pitch_smoothing_hz > 0.5 && ik.aim_pitch_smoothing_hz.is_finite(),
+            "animations.two_hand_ik.aim_pitch_smoothing_hz باید بزرگ‌تر از 0.5 باشد"
+        );
+        assert!(
+            ik.aim_pitch_height_deadzone >= 0.0 && ik.aim_pitch_height_deadzone.is_finite(),
+            "animations.two_hand_ik.aim_pitch_height_deadzone باید غیرمنفی و معتبر باشد"
+        );
+        assert!(
+            ik.aiming_pose_blend_hz > 0.5 && ik.aiming_pose_blend_hz.is_finite(),
+            "animations.two_hand_ik.aiming_pose_blend_hz باید بزرگ‌تر از 0.5 باشد"
+        );
+        assert!(
+            ik.elbow_pole_offset_local.0.is_finite()
+                && ik.elbow_pole_offset_local.1.is_finite()
+                && ik.elbow_pole_offset_local.2.is_finite(),
+            "animations.two_hand_ik.elbow_pole_offset_local نامعتبر است"
+        );
+    }
+
+    pub fn is_stride_matched_locomotion_clip(clip_name: &str) -> bool {
+        (clip_name.starts_with("run_") && clip_name != "run_to_dive")
+            || clip_name.starts_with("walk_")
+            || clip_name == "pistol_run"
+            || clip_name == "swimming"
     }
 
     /// محاسبه ضریب طبیعی و غیرمصنوعی سرعت پخش انیمیشن حرکت/دویدن متناسب با سرعت واقعی هیرو
@@ -665,28 +759,61 @@ impl GameConfig {
         }
     }
 
-    pub fn compute_locomotion_anim_speed(&self, clip_name: &str, actual_move_speed: f32) -> f32 {
-        let ref_speed = if clip_name.starts_with("run_") || clip_name == "pistol_run" {
-            self.soldier.run_speed
-        } else if clip_name.starts_with("walk_crouching_") {
-            self.soldier.crouch_speed
-        } else if clip_name.starts_with("walk_") {
-            self.soldier.walk_speed
-        } else if clip_name == "swimming" {
-            self.soldier.walk_speed * 0.85
-        } else {
-            return 1.0;
-        };
-        if ref_speed <= 0.05 || actual_move_speed <= 0.05 {
+    /// محاسبه سرعت پخش انیمیشن لوکوموشن به سبک Dota 2:
+    /// ۱) تطابق ۱:۱ گام با سرعت ذاتی هر کلیپ Mixamo در `config.ron` و لحاظ کردن `hero_scale`
+    /// ۲) در سرعت‌های کمتر یا مساوی سرعت پایه (شتاب‌گیری، ترمز، اسلو): تطابق خطی برای حذف کامل Foot-Sliding
+    /// ۳) در سرعت‌های بالاتر از سرعت پایه (آیتم‌های سرعت مثل Boots و باف‌ها): منحنی نرم توانی (Exponent)
+    pub fn compute_locomotion_anim_speed(
+        &self,
+        clip_name: &str,
+        actual_ground_speed: f32,
+        hero_id: &str,
+        hero_scale: f32,
+    ) -> f32 {
+        if !Self::is_stride_matched_locomotion_clip(clip_name) {
             return 1.0;
         }
-        let ratio = (actual_move_speed / ref_speed).max(0.05);
-        ratio
-            .powf(self.animations.locomotion_anim_speed_exponent)
-            .clamp(
-                self.animations.locomotion_anim_speed_min,
-                self.animations.locomotion_anim_speed_max,
-            )
+        let clip_ref_speed = *self
+            .animations
+            .clip_reference_speeds
+            .get(clip_name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "خطای بحرانی: سرعت مرجع کلیپ '{}' در animations.clip_reference_speeds پیدا نشد!",
+                    clip_name
+                )
+            });
+
+        let hero_cfg = self.hero_by_id(hero_id);
+        let base_stance_speed = if clip_name.starts_with("run_") || clip_name == "pistol_run" {
+            self.soldier.run_speed * hero_cfg.move_speed_multiplier
+        } else if clip_name.starts_with("walk_crouching_") {
+            self.soldier.crouch_speed * hero_cfg.move_speed_multiplier
+        } else if clip_name.starts_with("walk_") {
+            self.soldier.walk_speed * hero_cfg.move_speed_multiplier
+        } else {
+            self.soldier.walk_speed
+                * hero_cfg.move_speed_multiplier
+                * hero_cfg.deep_water_speed_multiplier
+        };
+
+        let effective_clip_speed = (clip_ref_speed * hero_scale.max(0.1)).max(0.1);
+        if actual_ground_speed <= self.animations.locomotion_stop_speed_threshold {
+            return self.animations.locomotion_anim_speed_min;
+        }
+
+        let raw_rate = if actual_ground_speed <= base_stance_speed || base_stance_speed <= 0.1 {
+            actual_ground_speed / effective_clip_speed
+        } else {
+            let base_rate = base_stance_speed / effective_clip_speed;
+            let boost_ratio = actual_ground_speed / base_stance_speed;
+            base_rate * boost_ratio.powf(self.animations.locomotion_anim_speed_exponent)
+        };
+
+        raw_rate.clamp(
+            self.animations.locomotion_anim_speed_min,
+            self.animations.locomotion_anim_speed_max,
+        )
     }
 
     pub fn validate_bot_ai(&self) {
@@ -1231,6 +1358,60 @@ impl GameConfig {
             assert!(hero.vision_range > 0.0, "vision_range هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.night_vision_range > 0.0, "night_vision_range هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(!hero.weapon_models.run_upper_anim.trim().is_empty(), "weapon_models.run_upper_anim هیرو '{}' نباید خالی باشد (مقدار 'same' یا نام انیمیشن بدهید)", hero.id);
+            assert!(
+                hero.weapon_models.aiming_offset.0.is_finite()
+                    && hero.weapon_models.aiming_offset.1.is_finite()
+                    && hero.weapon_models.aiming_offset.2.is_finite(),
+                "weapon_models.aiming_offset هیرو '{}' نامعتبر است",
+                hero.id
+            );
+            assert!(
+                hero.weapon_models.aiming_rotation_deg.0.is_finite()
+                    && hero.weapon_models.aiming_rotation_deg.1.is_finite()
+                    && hero.weapon_models.aiming_rotation_deg.2.is_finite(),
+                "weapon_models.aiming_rotation_deg هیرو '{}' نامعتبر است",
+                hero.id
+            );
+            for (slot_label, wm) in [("primary", &hero.weapon_models.primary), ("pistol", &hero.weapon_models.pistol)] {
+                assert!(
+                    wm.off_hand_grip_offset.0.is_finite()
+                        && wm.off_hand_grip_offset.1.is_finite()
+                        && wm.off_hand_grip_offset.2.is_finite(),
+                    "weapon_models.{}.off_hand_grip_offset هیرو '{}' نامعتبر است",
+                    slot_label,
+                    hero.id
+                );
+                assert!(
+                    wm.off_hand_grip_rotation_deg.0.is_finite()
+                        && wm.off_hand_grip_rotation_deg.1.is_finite()
+                        && wm.off_hand_grip_rotation_deg.2.is_finite(),
+                    "weapon_models.{}.off_hand_grip_rotation_deg هیرو '{}' نامعتبر است",
+                    slot_label,
+                    hero.id
+                );
+                assert!(
+                    wm.muzzle_offset.0.is_finite()
+                        && wm.muzzle_offset.1.is_finite()
+                        && wm.muzzle_offset.2.is_finite(),
+                    "weapon_models.{}.muzzle_offset هیرو '{}' نامعتبر است",
+                    slot_label,
+                    hero.id
+                );
+                assert!(
+                    wm.aiming_transform.scale.0 > 0.0
+                        && wm.aiming_transform.scale.1 > 0.0
+                        && wm.aiming_transform.scale.2 > 0.0
+                        && wm.aiming_transform.location.0.is_finite()
+                        && wm.aiming_transform.location.1.is_finite()
+                        && wm.aiming_transform.location.2.is_finite()
+                        && wm.aiming_transform.rotation.0.is_finite()
+                        && wm.aiming_transform.rotation.1.is_finite()
+                        && wm.aiming_transform.rotation.2.is_finite(),
+                    "weapon_models.{}.aiming_transform هیرو '{}' نامعتبر است",
+                    slot_label,
+                    hero.id
+                );
+            }
             assert!(hero.courier.vision_range > 0.0, "courier.vision_range هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.pistol.damage > 0.0, "pistol.damage هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
             assert!(hero.pistol.projectile_speed > 0.0, "pistol.projectile_speed هیرو '{}' باید بزرگ‌تر از صفر باشد", hero.id);
@@ -3099,6 +3280,11 @@ pub enum ActiveWeaponSlot {
 pub struct WeaponModelDef {
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    pub aiming_transform: ModelTransformConfig,
+    pub two_handed: bool,
+    pub off_hand_grip_offset: (f32, f32, f32),
+    pub off_hand_grip_rotation_deg: (f32, f32, f32),
+    pub muzzle_offset: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3108,6 +3294,8 @@ pub struct HeroWeaponModelsConfig {
     pub run_upper_anim: String,
     pub sprint_offset: (f32, f32, f32),
     pub sprint_rotation_deg: (f32, f32, f32),
+    pub aiming_offset: (f32, f32, f32),
+    pub aiming_rotation_deg: (f32, f32, f32),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -4353,17 +4541,42 @@ pub struct FxConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TwoHandIkConfig {
+    pub enabled: bool,
+    pub blend_speed_hz: f32,
+    pub max_reach_ratio: f32,
+    pub min_reach_ratio: f32,
+    pub elbow_pole_offset_local: (f32, f32, f32),
+    pub hand_rotation_weight: f32,
+    pub use_bone_local_transform: bool,
+    pub aim_align_weight: f32,
+    pub two_hand_barrel_pitch_flatten: f32,
+    pub aim_pitch_max_rad: f32,
+    pub aim_pitch_smoothing_hz: f32,
+    pub aim_pitch_height_deadzone: f32,
+    pub aiming_pose_blend_hz: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AnimationConfig {
     pub model_path: String,
     pub death_blend_ms: u64,
     pub traversal_blend_ms: u64,
     pub locomotion_blend_ms: u64,
+    pub locomotion_dir_blend_ms: u64,
+    pub locomotion_stance_blend_ms: u64,
+    pub remote_lower_blend_ms: u64,
+    pub remote_upper_blend_ms: u64,
     pub grenade_blend_ms: u64,
     pub reload_blend_ms: u64,
     pub firing_blend_ms: u64,
     pub locomotion_anim_speed_min: f32,
     pub locomotion_anim_speed_max: f32,
     pub locomotion_anim_speed_exponent: f32,
+    pub locomotion_speed_smoothing_hz: f32,
+    pub locomotion_stop_speed_threshold: f32,
+    pub clip_reference_speeds: HashMap<String, f32>,
+    pub two_hand_ik: TwoHandIkConfig,
     pub clip_durations: HashMap<String, f32>,
 }
 

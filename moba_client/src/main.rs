@@ -550,7 +550,9 @@ fn main() {
             (
                 align_weapon_horizontally_system,
                 align_other_weapons_horizontally_system,
+                solve_two_hand_weapon_ik_system,
             )
+                .chain()
                 .after(compensate_upper_body_hips_twist_system)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(AppScreenState::InGame)),
@@ -605,6 +607,20 @@ struct MobaCamera;
 
 #[derive(Component)]
 struct WeaponRoot;
+
+#[derive(Component)]
+struct WeaponOffHandGripTarget {
+    owner_root: Entity,
+}
+
+#[derive(Component)]
+struct LeftArmIkChain {
+    upper_arm: Entity,
+    forearm: Entity,
+    hand: Entity,
+    grip_target: Option<Entity>,
+    current_weight: f32,
+}
 
 #[derive(Component)]
 struct AttachedWeaponKind {
@@ -1211,6 +1227,9 @@ struct ClientRenderState {
     previous_upper_anim: String,
     neutral_hips_twist: Option<Quat>,
     smoothed_aim_pitch: f32,
+    prev_soldier_pos: Vec3,
+    smoothed_ground_speed_xz: f32,
+    aiming_pose_weight: f32,
     upper_action: UpperBodyAction,
     traversal_active: bool,
     traversal_anim_name: String,
@@ -1264,6 +1283,9 @@ impl ClientRenderState {
             previous_upper_anim: String::new(),
             neutral_hips_twist: None,
             smoothed_aim_pitch: 0.0,
+            prev_soldier_pos: spawn_pos,
+            smoothed_ground_speed_xz: 0.0,
+            aiming_pose_weight: 0.0,
             upper_action: UpperBodyAction::None,
             traversal_active: false,
             traversal_anim_name: String::new(),
@@ -4321,28 +4343,34 @@ fn attach_split_body_animation_graphs(
 // ساخت اسلحه افقی با Bevy و تراز در راستای دست و هدف
 // -----------------------------------------------------------------------------
 
+#[derive(SystemParam)]
+struct WeaponAttachQueries<'w, 's> {
+    existing_weapon_q: Query<'w, 's, (Entity, &'static mut AttachedWeaponKind), With<WeaponRoot>>,
+    primary_vis_q: Query<'w, 's, (Entity, &'static mut Visibility), (With<PrimaryWeaponVisualSlot>, Without<PistolWeaponVisualSlot>)>,
+    pistol_vis_q: Query<'w, 's, (Entity, &'static mut Visibility), (With<PistolWeaponVisualSlot>, Without<PrimaryWeaponVisualSlot>)>,
+    off_hand_target_q: Query<'w, 's, (&'static WeaponOffHandGripTarget, &'static mut Transform), Without<MuzzlePoint>>,
+    muzzle_q: Query<'w, 's, (Entity, &'static mut Transform), (With<MuzzlePoint>, Without<WeaponOffHandGripTarget>)>,
+}
+
 fn attach_weapon_to_left_hand(
     mut commands: Commands,
     config: Res<GameConfig>,
     asset_server: Res<AssetServer>,
     match_flow: Res<ClientMatchFlow>,
     spectator: Res<ClientSpectatorState>,
-    render_state: Res<ClientRenderState>,
     hero_state: Res<LatestHeroSnapshot>,
     mut status: ResMut<WeaponAttachmentStatus>,
     tuner: Res<WeaponTuner>,
-    soldier_marker_query: Query<(), With<SoldierMarker>>,
+    soldier_marker_query: Query<Entity, With<SoldierMarker>>,
     parents_query: Query<&ChildOf>,
     hand_query: Query<(Entity, &Name)>,
-    mut existing_weapon_q: Query<(Entity, &mut AttachedWeaponKind), With<WeaponRoot>>,
-    mut primary_vis_q: Query<&mut Visibility, (With<PrimaryWeaponVisualSlot>, Without<PistolWeaponVisualSlot>)>,
-    mut pistol_vis_q: Query<&mut Visibility, (With<PistolWeaponVisualSlot>, Without<PrimaryWeaponVisualSlot>)>,
+    mut wq: WeaponAttachQueries,
 ) {
     if !match_flow.is_in_game() {
         return;
     }
     if spectator.is_spectator {
-        for (w_ent, _) in &existing_weapon_q {
+        for (w_ent, _) in &wq.existing_weapon_q {
             safe_despawn(&mut commands, w_ent);
         }
         status.attached = false;
@@ -4355,15 +4383,9 @@ fn attach_weapon_to_left_hand(
         .iter()
         .find(|h| h.id == hero_state.0.hero_id)
         .unwrap_or_else(|| config.active_hero(0));
-    let want_right_hand = match render_state.upper_action {
-        UpperBodyAction::Reloading => true,
-        UpperBodyAction::None => {
-            hero_state.0.active_weapon != ActiveWeaponSlot::Pistol
-                && render_state.current_locomotion.starts_with("run_")
-                && hero_cfg.weapon_models.run_upper_anim == "same"
-        }
-        _ => false,
-    };
+    // استاندارد صنعت (AAA Shooter / Mixamo): سلاح همیشه به دست راست (دست ماشه) وصل می‌شود
+    // و دست چپ توسط Analytical Two-Bone IK روی سوکت Foregrip (WeaponOffHandGripTarget) قفل می‌گردد.
+    let want_right_hand = true;
 
     let find_soldier_hand = |right_side: bool| -> Option<Entity> {
         for (entity, name) in &hand_query {
@@ -4405,7 +4427,7 @@ fn attach_weapon_to_left_hand(
 
     let is_pistol = hero_state.0.weapon_kind == WeaponKind::Pistol;
     let mut existing_valid_root: Option<Entity> = None;
-    for (w_ent, mut attached_info) in &mut existing_weapon_q {
+    for (w_ent, mut attached_info) in &mut wq.existing_weapon_q {
         if attached_info.hero_id != hero_state.0.hero_id {
             // فقط هنگام تعویض هیرو مدل‌های قبلی پاک و مدل‌های هیروی جدید ساخته می‌شوند
             safe_despawn(&mut commands, w_ent);
@@ -4415,11 +4437,43 @@ fn attach_weapon_to_left_hand(
             existing_valid_root = Some(w_ent);
             if attached_info.active_kind != hero_state.0.weapon_kind {
                 attached_info.active_kind = hero_state.0.weapon_kind;
-                for mut v in &mut primary_vis_q {
+                let mut primary_slot_ent_opt = None;
+                for (e, mut v) in &mut wq.primary_vis_q {
                     *v = if is_pistol { Visibility::Hidden } else { Visibility::Inherited };
+                    primary_slot_ent_opt = Some(e);
                 }
-                for mut v in &mut pistol_vis_q {
+                let mut pistol_slot_ent_opt = None;
+                for (e, mut v) in &mut wq.pistol_vis_q {
                     *v = if is_pistol { Visibility::Inherited } else { Visibility::Hidden };
+                    pistol_slot_ent_opt = Some(e);
+                }
+                let active_def = if is_pistol {
+                    &hero_cfg.weapon_models.pistol
+                } else {
+                    &hero_cfg.weapon_models.primary
+                };
+                let target_slot_ent_opt = if is_pistol { pistol_slot_ent_opt } else { primary_slot_ent_opt };
+                if let Some(target_slot_ent) = target_slot_ent_opt {
+                    let mo = active_def.muzzle_offset;
+                    for (m_ent, mut m_tf) in &mut wq.muzzle_q {
+                        m_tf.translation = Vec3::new(mo.0, mo.1, mo.2);
+                        commands.entity(target_slot_ent).add_child(m_ent);
+                    }
+                }
+                if let Ok(soldier_ent) = soldier_marker_query.single() {
+                    for (tgt, mut tgt_tf) in &mut wq.off_hand_target_q {
+                        if tgt.owner_root == soldier_ent {
+                            let go = active_def.off_hand_grip_offset;
+                            let gr = active_def.off_hand_grip_rotation_deg;
+                            tgt_tf.translation = Vec3::new(go.0, go.1, go.2);
+                            tgt_tf.rotation = Quat::from_euler(
+                                EulerRot::YXZ,
+                                gr.1.to_radians(),
+                                gr.0.to_radians(),
+                                gr.2.to_radians(),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -4479,24 +4533,66 @@ fn attach_weapon_to_left_hand(
                     &primary_def.model_path,
                     &primary_def.model_transform,
                 );
-                primary_glb.1 = model_transform_to_bevy(&primary_def.model_transform);
+                let mut primary_tf = model_transform_to_bevy(&primary_def.model_transform);
+                // location روی WeaponRoot (در فضای محلی دست راست) اعمال می‌شود تا دقیقاً مطابق استودیوی تنظیم باشد
+                primary_tf.translation = Vec3::ZERO;
+                primary_glb.1 = primary_tf;
                 primary_glb.2 = if is_pistol { Visibility::Hidden } else { Visibility::Inherited };
-                weapon.spawn((PrimaryWeaponVisualSlot, primary_glb));
+                let _ = m_off;
+                let soldier_ent_opt = soldier_marker_query.single().ok();
+                let prim_muzzle = primary_def.muzzle_offset;
+                let pist_muzzle = pistol_def.muzzle_offset;
+
+                weapon
+                    .spawn((PrimaryWeaponVisualSlot, primary_glb))
+                    .with_children(|slot| {
+                        if let Some(soldier_ent) = soldier_ent_opt {
+                            let go = primary_def.off_hand_grip_offset;
+                            let gr = primary_def.off_hand_grip_rotation_deg;
+                            slot.spawn((
+                                WeaponOffHandGripTarget {
+                                    owner_root: soldier_ent,
+                                },
+                                Transform::from_xyz(go.0, go.1, go.2).with_rotation(
+                                    Quat::from_euler(
+                                        EulerRot::YXZ,
+                                        gr.1.to_radians(),
+                                        gr.0.to_radians(),
+                                        gr.2.to_radians(),
+                                    ),
+                                ),
+                                Visibility::Inherited,
+                            ));
+                        }
+                        if !is_pistol {
+                            slot.spawn((
+                                MuzzlePoint,
+                                Transform::from_xyz(prim_muzzle.0, prim_muzzle.1, prim_muzzle.2),
+                                Visibility::Inherited,
+                            ));
+                        }
+                    });
 
                 let mut pistol_glb = glb_model_bundle(
                     &asset_server,
                     &pistol_def.model_path,
                     &pistol_def.model_transform,
                 );
-                pistol_glb.1 = model_transform_to_bevy(&pistol_def.model_transform);
+                let mut pistol_tf = model_transform_to_bevy(&pistol_def.model_transform);
+                pistol_tf.translation = Vec3::ZERO;
+                pistol_glb.1 = pistol_tf;
                 pistol_glb.2 = if is_pistol { Visibility::Inherited } else { Visibility::Hidden };
-                weapon.spawn((PistolWeaponVisualSlot, pistol_glb));
-
-                weapon.spawn((
-                    MuzzlePoint,
-                    Transform::from_xyz(m_off.0, m_off.1, m_off.2),
-                    Visibility::Inherited,
-                ));
+                weapon
+                    .spawn((PistolWeaponVisualSlot, pistol_glb))
+                    .with_children(|slot| {
+                        if is_pistol {
+                            slot.spawn((
+                                MuzzlePoint,
+                                Transform::from_xyz(pist_muzzle.0, pist_muzzle.1, pist_muzzle.2),
+                                Visibility::Inherited,
+                            ));
+                        }
+                    });
             });
     });
 
@@ -4505,36 +4601,49 @@ fn attach_weapon_to_left_hand(
     status.hand_entity = Some(hand_ent);
 }
 
-fn align_weapon_horizontally_system(
-    config: Res<GameConfig>,
-    hero_state: Res<LatestHeroSnapshot>,
-    status: Res<WeaponAttachmentStatus>,
-    tuner: Res<WeaponTuner>,
-    render_state: Res<ClientRenderState>,
-    soldier_query: Query<(Entity, &Transform), (With<SoldierMarker>, Without<WeaponRoot>)>,
-    parents_query: Query<&ChildOf>,
-    transforms_query: Query<&Transform, Without<WeaponRoot>>,
-    mut weapon_query: Query<&mut Transform, With<WeaponRoot>>,
-) {
-    let Some(hand_entity) = status.hand_entity else { return };
-    let Ok((soldier_ent, soldier_tf)) = soldier_query.single() else { return };
-    let Ok(mut weapon_tf) = weapon_query.single_mut() else { return };
-
-    let mut hand_world_rot = Quat::IDENTITY;
-    let mut cur = hand_entity;
-    for _ in 0..32 {
-        if let Ok(tf) = transforms_query.get(cur) {
-            hand_world_rot = tf.rotation * hand_world_rot;
-        }
-        if cur == soldier_ent {
-            break;
-        }
-        if let Ok(parent) = parents_query.get(cur) {
-            cur = parent.parent();
+fn compute_world_affine_ro(
+    entity: Entity,
+    parents_q: &Query<&ChildOf>,
+    tf_q: &Query<&Transform, (Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+) -> bevy::math::Affine3A {
+    let mut chain = Vec::with_capacity(16);
+    let mut cur = entity;
+    for _ in 0..48 {
+        chain.push(cur);
+        if let Ok(p) = parents_q.get(cur) {
+            cur = p.parent();
         } else {
             break;
         }
     }
+    let mut acc = bevy::math::Affine3A::IDENTITY;
+    for ent in chain.into_iter().rev() {
+        if let Ok(tf) = tf_q.get(ent) {
+            acc = acc * tf.compute_affine();
+        }
+    }
+    acc
+}
+
+fn align_weapon_horizontally_system(
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    hero_state: Res<LatestHeroSnapshot>,
+    status: Res<WeaponAttachmentStatus>,
+    tuner: Res<WeaponTuner>,
+    mut render_state: ResMut<ClientRenderState>,
+    soldier_query: Query<(Entity, &Transform, Option<&LeftArmIkChain>), (With<SoldierMarker>, Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+    parents_query: Query<&ChildOf>,
+    transforms_query: Query<&Transform, (Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+    mut weapon_query: Query<&mut Transform, (With<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+    mut primary_slot_query: Query<&mut Transform, (With<PrimaryWeaponVisualSlot>, Without<WeaponRoot>)>,
+) {
+    let Some(hand_entity) = status.hand_entity else { return };
+    let Ok((soldier_ent, soldier_tf, ik_chain_opt)) = soldier_query.single() else { return };
+    let Ok(mut weapon_tf) = weapon_query.single_mut() else { return };
+
+    let right_hand_aff = compute_world_affine_ro(hand_entity, &parents_query, &transforms_query);
+    let (_, hand_world_rot, right_hand_pos) = right_hand_aff.to_scale_rotation_translation();
 
     let hero_forward =
         Vec3::new(soldier_tf.back().x, 0.0, soldier_tf.back().z).normalize_or_zero();
@@ -4542,16 +4651,27 @@ fn align_weapon_horizontally_system(
         return;
     }
 
+    let hero_cfg = config.hero_by_id(&hero_state.0.hero_id);
+    let is_pistol = hero_state.0.weapon_kind == WeaponKind::Pistol;
+    let active_def = if is_pistol {
+        &hero_cfg.weapon_models.pistol
+    } else {
+        &hero_cfg.weapon_models.primary
+    };
+
+    let is_two_hand_natural_pose = active_def.two_handed
+        && render_state.upper_action == UpperBodyAction::None
+        && !render_state.is_dead
+        && !render_state.traversal_active
+        && !render_state.current_locomotion.starts_with("climbing_")
+        && render_state.current_locomotion != "swimming"
+        && render_state.current_locomotion != "treading_water";
+
     let is_sprint_pose = status.attached_right_hand
         && render_state.upper_action == UpperBodyAction::None
         && render_state.current_locomotion.starts_with("run_");
 
     let sprint_rot = if is_sprint_pose {
-        let hero_cfg = config
-            .heroes
-            .iter()
-            .find(|h| h.id == hero_state.0.hero_id)
-            .unwrap_or_else(|| config.active_hero(0));
         let sr = hero_cfg.weapon_models.sprint_rotation_deg;
         Quat::from_euler(
             EulerRot::YXZ,
@@ -4562,17 +4682,6 @@ fn align_weapon_horizontally_system(
     } else {
         Quat::IDENTITY
     };
-    let pitch_rot = if is_sprint_pose {
-        Quat::IDENTITY
-    } else {
-        Quat::from_rotation_x(render_state.smoothed_aim_pitch)
-    };
-
-    let desired_world_rot = Transform::IDENTITY
-        .looking_to(hero_forward, Vec3::Y)
-        .rotation
-        * pitch_rot
-        * sprint_rot;
 
     let user_rot_offset = Quat::from_euler(
         EulerRot::YXZ,
@@ -4582,30 +4691,94 @@ fn align_weapon_horizontally_system(
     );
 
     let so = if is_sprint_pose {
-        let hero_cfg = config
-            .heroes
-            .iter()
-            .find(|h| h.id == hero_state.0.hero_id)
-            .unwrap_or_else(|| config.active_hero(0));
         let s = hero_cfg.weapon_models.sprint_offset;
         Vec3::new(s.0, s.1, s.2)
     } else {
         Vec3::ZERO
     };
-    weapon_tf.translation = tuner.offset + so;
-    weapon_tf.rotation = hand_world_rot.inverse() * desired_world_rot * user_rot_offset;
+    let _ = soldier_ent;
+    let is_aiming_rifle = active_def.two_handed
+        && render_state.upper_action == UpperBodyAction::FiringRifle
+        && !render_state.is_dead
+        && !render_state.traversal_active;
+    let aim_target_w = if is_aiming_rifle { 1.0 } else { 0.0 };
+    let aim_alpha = (1.0
+        - (-config.animations.two_hand_ik.aiming_pose_blend_hz * time.delta_secs()).exp())
+        .clamp(0.0, 1.0);
+    render_state.aiming_pose_weight += (aim_target_w - render_state.aiming_pose_weight) * aim_alpha;
+    let aw = render_state.aiming_pose_weight.clamp(0.0, 1.0);
+
+    let base_tf = model_transform_to_bevy(&active_def.model_transform);
+    let aim_tf = model_transform_to_bevy(&active_def.aiming_transform);
+
+    // درون‌یابی مستقیم و دقیق بین model_transform (حالت عادی) و aiming_transform (حالت تیراندازی)
+    // دقیقاً هم‌ارز ۱:۱ با استودیوی Three.js بدون هیچ چرخش اضافه‌ای روی WeaponRoot
+    let blended_loc = base_tf.translation.lerp(aim_tf.translation, aw);
+    weapon_tf.translation = blended_loc + tuner.offset + so;
     weapon_tf.scale = Vec3::splat(tuner.scale);
+
+    if !is_pistol {
+        for mut slot_tf in &mut primary_slot_query {
+            slot_tf.translation = Vec3::ZERO;
+            slot_tf.rotation = base_tf.rotation.slerp(aim_tf.rotation, aw);
+            slot_tf.scale = base_tf.scale.lerp(aim_tf.scale, aw);
+        }
+    }
+
+    if config.animations.two_hand_ik.use_bone_local_transform && active_def.two_handed {
+        weapon_tf.rotation = (user_rot_offset * sprint_rot).normalize();
+        return;
+    }
+
+    // حالت جایگزین (وقتی use_bone_local_transform خاموش باشد یا سلاح پیستول باشد):
+    let mut desired_world_rot = None;
+    if is_two_hand_natural_pose {
+        if let Some(ik_chain) = ik_chain_opt {
+            let left_hand_aff =
+                compute_world_affine_ro(ik_chain.hand, &parents_query, &transforms_query);
+            let left_hand_pos: Vec3 = left_hand_aff.translation.into();
+            let raw_dir = left_hand_pos - right_hand_pos;
+            let flatten = config.animations.two_hand_ik.two_hand_barrel_pitch_flatten;
+            let barrel_dir =
+                Vec3::new(raw_dir.x, raw_dir.y * (1.0 - flatten), raw_dir.z).normalize_or_zero();
+            if barrel_dir.length_squared() > 0.25 {
+                desired_world_rot = Some(
+                    Transform::IDENTITY
+                        .looking_to(barrel_dir, Vec3::Y)
+                        .rotation
+                        * sprint_rot,
+                );
+            }
+        }
+    }
+
+    let desired_world_rot = desired_world_rot.unwrap_or_else(|| {
+        let pitch_rot = if is_sprint_pose {
+            Quat::IDENTITY
+        } else {
+            Quat::from_rotation_x(render_state.smoothed_aim_pitch)
+        };
+        Transform::IDENTITY
+            .looking_to(hero_forward, Vec3::Y)
+            .rotation
+            * pitch_rot
+            * sprint_rot
+    });
+
+    weapon_tf.rotation = (hand_world_rot.inverse() * desired_world_rot * user_rot_offset).normalize();
 }
 
 #[derive(Component)]
 struct HorizontalWeaponAlign {
     root_entity: Entity,
     hand_entity: Entity,
+    local_offset: Vec3,
 }
 
 fn align_other_weapons_horizontally_system(
+    config: Res<GameConfig>,
     tuner: Res<WeaponTuner>,
-    root_transforms: Query<&Transform, Without<HorizontalWeaponAlign>>,
+    root_transforms: Query<(&Transform, Option<&RemotePlayerVisual>, Option<&LeftArmIkChain>), Without<HorizontalWeaponAlign>>,
     global_transforms: Query<&GlobalTransform>,
     mut weapon_query: Query<(&HorizontalWeaponAlign, &mut Transform)>,
 ) {
@@ -4615,18 +4788,373 @@ fn align_other_weapons_horizontally_system(
         tuner.rotation.x.to_radians(),
         tuner.rotation.z.to_radians(),
     );
+    let flatten = config.animations.two_hand_ik.two_hand_barrel_pitch_flatten;
     for (align, mut weapon_tf) in &mut weapon_query {
-        let Ok(root_tf) = root_transforms.get(align.root_entity) else { continue };
+        let Ok((root_tf, rpv_opt, ik_opt)) = root_transforms.get(align.root_entity) else { continue };
         let Ok(hand_gtf) = global_transforms.get(align.hand_entity) else { continue };
         let hero_forward = Vec3::new(root_tf.back().x, 0.0, root_tf.back().z).normalize_or_zero();
         if hero_forward.length_squared() < 0.001 {
             continue;
         }
-        let desired_world_rot = Transform::IDENTITY.looking_to(hero_forward, Vec3::Y).rotation;
-        let (_, hand_world_rot, _) = hand_gtf.to_scale_rotation_translation();
-        weapon_tf.translation = tuner.offset;
-        weapon_tf.rotation = hand_world_rot.inverse() * desired_world_rot * user_rot_offset;
+        let (_, hand_world_rot, right_hand_pos) = hand_gtf.to_scale_rotation_translation();
+
+        let mut desired_world_rot = None;
+        if let (Some(rpv), Some(ik_chain)) = (rpv_opt, ik_opt) {
+            let is_natural_two_hand = rpv.two_handed_active
+                && rpv.last_upper == rpv.last_lower
+                && !rpv.last_lower.starts_with("die_")
+                && !rpv.last_lower.starts_with("climbing_")
+                && rpv.last_lower != "swimming";
+            if is_natural_two_hand {
+                if let Ok(left_gtf) = global_transforms.get(ik_chain.hand) {
+                    let left_pos = left_gtf.translation();
+                    let raw_dir = left_pos - right_hand_pos;
+                    let barrel_dir =
+                        Vec3::new(raw_dir.x, raw_dir.y * (1.0 - flatten), raw_dir.z).normalize_or_zero();
+                    if barrel_dir.length_squared() > 0.25 {
+                        desired_world_rot = Some(
+                            Transform::IDENTITY.looking_to(barrel_dir, Vec3::Y).rotation,
+                        );
+                    }
+                }
+            }
+        }
+
+        weapon_tf.translation = align.local_offset + tuner.offset;
         weapon_tf.scale = Vec3::splat(tuner.scale);
+        if config.animations.two_hand_ik.use_bone_local_transform
+            && rpv_opt.map_or(false, |rpv| rpv.two_handed_active)
+        {
+            weapon_tf.rotation = user_rot_offset.normalize();
+        } else {
+            let desired_world_rot = desired_world_rot
+                .unwrap_or_else(|| Transform::IDENTITY.looking_to(hero_forward, Vec3::Y).rotation);
+            weapon_tf.rotation =
+                (hand_world_rot.inverse() * desired_world_rot * user_rot_offset).normalize();
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// سیستم Analytical Two-Bone IK برای قفل کردن دست چپ روی قنداق/Foregrip اسلحه
+// (اجرا در PostUpdate بعد از انیمیشن و تراز اسلحه، و دقیقاً قبل از TransformSystems::Propagate)
+// -----------------------------------------------------------------------------
+
+fn compute_world_affine(
+    entity: Entity,
+    parents_q: &Query<&ChildOf>,
+    tf_q: &Query<&mut Transform>,
+) -> bevy::math::Affine3A {
+    let mut chain = Vec::with_capacity(16);
+    let mut cur = entity;
+    for _ in 0..48 {
+        chain.push(cur);
+        if let Ok(p) = parents_q.get(cur) {
+            cur = p.parent();
+        } else {
+            break;
+        }
+    }
+    let mut acc = bevy::math::Affine3A::IDENTITY;
+    for ent in chain.into_iter().rev() {
+        if let Ok(tf) = tf_q.get(ent) {
+            acc = acc * tf.compute_affine();
+        }
+    }
+    acc
+}
+
+fn find_left_arm_bones(
+    root_ent: Entity,
+    children_q: &Query<&Children>,
+    names_q: &Query<&Name>,
+) -> Option<(Entity, Entity, Entity)> {
+    let mut upper_arm: Option<Entity> = None;
+    let mut forearm: Option<Entity> = None;
+    let mut hand: Option<Entity> = None;
+
+    for desc in children_q.iter_descendants(root_ent) {
+        let Ok(name) = names_q.get(desc) else { continue };
+        let n = name.as_str().to_lowercase();
+        let is_left = n.contains("left") || n.contains("_l") || n.contains(".l") || n.contains("l_");
+        if !is_left {
+            continue;
+        }
+        let is_finger = n.contains("thumb")
+            || n.contains("index")
+            || n.contains("middle")
+            || n.contains("ring")
+            || n.contains("pinky")
+            || n.contains("finger")
+            || n.contains("twist")
+            || n.contains("shoulder")
+            || n.contains("clavicle");
+        if is_finger {
+            continue;
+        }
+        if n.contains("forearm") || n.contains("lowerarm") || n.contains("elbow") {
+            forearm = Some(desc);
+        } else if n.contains("hand") || n.contains("wrist") || n.contains("palm") {
+            hand = Some(desc);
+        } else if n.contains("arm") {
+            upper_arm = Some(desc);
+        }
+    }
+    Some((upper_arm?, forearm?, hand?))
+}
+
+fn solve_two_bone_ik_analytic(
+    root_ent: Entity,
+    upper_arm: Entity,
+    forearm: Entity,
+    hand: Entity,
+    target_ent: Entity,
+    ik_weight: f32,
+    ik_cfg: &moba_shared::TwoHandIkConfig,
+    parents_q: &Query<&ChildOf>,
+    tf_q: &mut Query<&mut Transform>,
+) {
+    if ik_weight <= 0.001 {
+        return;
+    }
+
+    let root_aff = compute_world_affine(root_ent, parents_q, tf_q);
+    let upper_aff = compute_world_affine(upper_arm, parents_q, tf_q);
+    let fore_aff = compute_world_affine(forearm, parents_q, tf_q);
+    let hand_aff = compute_world_affine(hand, parents_q, tf_q);
+    let target_aff = compute_world_affine(target_ent, parents_q, tf_q);
+
+    let p_shoulder: Vec3 = upper_aff.translation.into();
+    let p_elbow: Vec3 = fore_aff.translation.into();
+    let p_wrist: Vec3 = hand_aff.translation.into();
+    let p_target_raw: Vec3 = target_aff.translation.into();
+
+    let len_upper = (p_elbow - p_shoulder).length();
+    let len_lower = (p_wrist - p_elbow).length();
+    let max_total = len_upper + len_lower;
+    if len_upper < 1e-4 || len_lower < 1e-4 || max_total < 1e-4 {
+        return;
+    }
+
+    let to_target = p_target_raw - p_shoulder;
+    let raw_dist = to_target.length();
+    if raw_dist < 1e-4 {
+        return;
+    }
+    let dir_to_target = to_target / raw_dist;
+
+    let min_reach = ((len_upper - len_lower).abs() + 0.002).max(max_total * ik_cfg.min_reach_ratio);
+    let max_reach = (max_total * ik_cfg.max_reach_ratio).max(min_reach + 0.001);
+    let d = raw_dist.clamp(min_reach, max_reach);
+
+    // قانون کسینوس‌ها برای زاویه دقیق شانه
+    let cos_alpha = ((len_upper * len_upper + d * d - len_lower * len_lower)
+        / (2.0 * len_upper * d))
+        .clamp(-1.0, 1.0);
+    let sin_alpha = (1.0 - cos_alpha * cos_alpha).max(0.0).sqrt();
+
+    // حفظ خمیدگی طبیعی آرنج از خود انیمیشن Mixamo + راهنمای ملایم به سمت بیرون (+X) از config.ron
+    let pole_local = Vec3::new(
+        ik_cfg.elbow_pole_offset_local.0,
+        ik_cfg.elbow_pole_offset_local.1,
+        ik_cfg.elbow_pole_offset_local.2,
+    );
+    let p_pole = root_aff.transform_point3(pole_local);
+    let pole_vec = p_pole - p_shoulder;
+    let pole_proj = (pole_vec - dir_to_target * pole_vec.dot(dir_to_target)).normalize_or_zero();
+
+    let cur_elbow_vec = p_elbow - p_shoulder;
+    let anim_proj = (cur_elbow_vec - dir_to_target * cur_elbow_vec.dot(dir_to_target)).normalize_or_zero();
+
+    let mut bend_dir = if anim_proj.length_squared() > 0.25 && pole_proj.length_squared() > 0.25 {
+        // اگر آرنج انیمیشن به سمت بیرون باشد، خمیدگی طبیعی Mixamo حفظ می‌شود و از رفتن آرنج داخل قفسه سینه جلوگیری می‌گردد
+        (anim_proj * 0.8 + pole_proj * 0.2).normalize_or_zero()
+    } else if anim_proj.length_squared() > 0.25 {
+        anim_proj
+    } else {
+        pole_proj
+    };
+    if bend_dir.length_squared() < 1e-5 {
+        return;
+    }
+    bend_dir = bend_dir.normalize();
+
+    let desired_elbow =
+        p_shoulder + dir_to_target * (len_upper * cos_alpha) + bend_dir * (len_upper * sin_alpha);
+
+    // ۱. چرخش استخوان بازو (UpperArm)
+    let cur_upper_dir = (p_elbow - p_shoulder).normalize_or_zero();
+    let desired_upper_dir = (desired_elbow - p_shoulder).normalize_or_zero();
+    if cur_upper_dir.length_squared() > 0.5 && desired_upper_dir.length_squared() > 0.5 {
+        let delta_upper_world =
+            Quat::IDENTITY.slerp(Quat::from_rotation_arc(cur_upper_dir, desired_upper_dir), ik_weight);
+        let (_, upper_world_rot, _) = upper_aff.to_scale_rotation_translation();
+        let parent_world_rot = if let Ok(p) = parents_q.get(upper_arm) {
+            let (_, r, _) = compute_world_affine(p.parent(), parents_q, tf_q)
+                .to_scale_rotation_translation();
+            r
+        } else {
+            Quat::IDENTITY
+        };
+        let new_upper_world_rot = (delta_upper_world * upper_world_rot).normalize();
+        if let Ok(mut upper_tf) = tf_q.get_mut(upper_arm) {
+            upper_tf.rotation = (parent_world_rot.inverse() * new_upper_world_rot).normalize();
+        }
+    }
+
+    // ۲. محاسبه مجدد موقعیت ساعد بعد از چرخش بازو و قفل کردن مچ روی هدف
+    let fore_aff_after = compute_world_affine(forearm, parents_q, tf_q);
+    let hand_aff_after = compute_world_affine(hand, parents_q, tf_q);
+    let p_elbow_after: Vec3 = fore_aff_after.translation.into();
+    let p_wrist_after: Vec3 = hand_aff_after.translation.into();
+    let p_target_clamped = p_shoulder + dir_to_target * d;
+
+    let cur_lower_dir = (p_wrist_after - p_elbow_after).normalize_or_zero();
+    let desired_lower_dir = (p_target_clamped - p_elbow_after).normalize_or_zero();
+    if cur_lower_dir.length_squared() > 0.5 && desired_lower_dir.length_squared() > 0.5 {
+        let delta_lower_world =
+            Quat::IDENTITY.slerp(Quat::from_rotation_arc(cur_lower_dir, desired_lower_dir), ik_weight);
+        let (_, fore_world_rot, _) = fore_aff_after.to_scale_rotation_translation();
+        let (_, upper_world_rot_after, _) = compute_world_affine(upper_arm, parents_q, tf_q)
+            .to_scale_rotation_translation();
+        let new_fore_world_rot = (delta_lower_world * fore_world_rot).normalize();
+        if let Ok(mut fore_tf) = tf_q.get_mut(forearm) {
+            fore_tf.rotation = (upper_world_rot_after.inverse() * new_fore_world_rot).normalize();
+        }
+    }
+
+    // ۳. هم‌راستا کردن نرم کف دست چپ با سوکت قنداق (در صورت فعال بودن وزن چرخش دست)
+    let hand_rot_w = (ik_weight * ik_cfg.hand_rotation_weight).clamp(0.0, 1.0);
+    if hand_rot_w > 0.001 {
+        let (_, target_world_rot, _) = target_aff.to_scale_rotation_translation();
+        let (_, hand_world_rot_after, _) = compute_world_affine(hand, parents_q, tf_q)
+            .to_scale_rotation_translation();
+        let (_, fore_world_rot_final, _) = compute_world_affine(forearm, parents_q, tf_q)
+            .to_scale_rotation_translation();
+        let blended_hand_world = hand_world_rot_after.slerp(target_world_rot, hand_rot_w);
+        if let Ok(mut hand_tf) = tf_q.get_mut(hand) {
+            hand_tf.rotation = (fore_world_rot_final.inverse() * blended_hand_world).normalize();
+        }
+    }
+}
+
+fn solve_two_hand_weapon_ik_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    hero_state: Res<LatestHeroSnapshot>,
+    render_state: Res<ClientRenderState>,
+    mut soldier_q: Query<(Entity, Option<&mut LeftArmIkChain>), With<SoldierMarker>>,
+    mut remote_q: Query<(Entity, &RemotePlayerVisual, Option<&mut LeftArmIkChain>), Without<SoldierMarker>>,
+    grip_targets_q: Query<(Entity, &WeaponOffHandGripTarget)>,
+    children_q: Query<&Children>,
+    names_q: Query<&Name>,
+    parents_q: Query<&ChildOf>,
+    mut tf_q: Query<&mut Transform>,
+) {
+    let ik_cfg = &config.animations.two_hand_ik;
+    if !ik_cfg.enabled {
+        return;
+    }
+    let dt = time.delta_secs();
+    let blend_alpha = (1.0 - (-ik_cfg.blend_speed_hz * dt).exp()).clamp(0.0, 1.0);
+
+    // الف) حل IK دو دست برای بازیکن محلی (SoldierMarker)
+    if let Ok((soldier_ent, chain_opt)) = soldier_q.single_mut() {
+        let hero_cfg = config.hero_by_id(&hero_state.0.hero_id);
+        let active_def = if hero_state.0.weapon_kind == WeaponKind::Pistol {
+            &hero_cfg.weapon_models.pistol
+        } else {
+            &hero_cfg.weapon_models.primary
+        };
+        let wants_ik = active_def.two_handed
+            && !render_state.is_dead
+            && !render_state.traversal_active
+            && !render_state.current_locomotion.starts_with("climbing_")
+            && render_state.current_locomotion != "swimming"
+            && render_state.current_locomotion != "treading_water"
+            && !matches!(
+                render_state.upper_action,
+                UpperBodyAction::Reloading | UpperBodyAction::TossGrenade
+            );
+        let target_w = if wants_ik { 1.0 } else { 0.0 };
+
+        let target_ent_opt = grip_targets_q
+            .iter()
+            .find(|(_, t)| t.owner_root == soldier_ent)
+            .map(|(e, _)| e);
+
+        if let Some(mut chain) = chain_opt {
+            if chain.grip_target.is_none() {
+                chain.grip_target = target_ent_opt;
+            }
+            chain.current_weight += (target_w - chain.current_weight) * blend_alpha;
+            if let Some(target_ent) = chain.grip_target {
+                solve_two_bone_ik_analytic(
+                    soldier_ent,
+                    chain.upper_arm,
+                    chain.forearm,
+                    chain.hand,
+                    target_ent,
+                    chain.current_weight,
+                    ik_cfg,
+                    &parents_q,
+                    &mut tf_q,
+                );
+            }
+        } else if let Some((ua, fa, ha)) = find_left_arm_bones(soldier_ent, &children_q, &names_q) {
+            commands.entity(soldier_ent).insert(LeftArmIkChain {
+                upper_arm: ua,
+                forearm: fa,
+                hand: ha,
+                grip_target: target_ent_opt,
+                current_weight: target_w,
+            });
+        }
+    }
+
+    // ب) حل IK دو دست برای بازیکنان ریموت (RemotePlayerVisual)
+    for (remote_ent, rpv, chain_opt) in &mut remote_q {
+        let wants_ik = rpv.two_handed_active
+            && !rpv.last_lower.starts_with("die_")
+            && !rpv.last_lower.starts_with("climbing_")
+            && rpv.last_lower != "swimming"
+            && rpv.last_lower != "treading_water"
+            && rpv.last_upper != "reloading"
+            && rpv.last_upper != "toss_grenade";
+        let target_w = if wants_ik { 1.0 } else { 0.0 };
+        let target_ent_opt = grip_targets_q
+            .iter()
+            .find(|(_, t)| t.owner_root == remote_ent)
+            .map(|(e, _)| e);
+
+        if let Some(mut chain) = chain_opt {
+            if chain.grip_target.is_none() {
+                chain.grip_target = target_ent_opt;
+            }
+            chain.current_weight += (target_w - chain.current_weight) * blend_alpha;
+            if let Some(target_ent) = chain.grip_target {
+                solve_two_bone_ik_analytic(
+                    remote_ent,
+                    chain.upper_arm,
+                    chain.forearm,
+                    chain.hand,
+                    target_ent,
+                    chain.current_weight,
+                    ik_cfg,
+                    &parents_q,
+                    &mut tf_q,
+                );
+            }
+        } else if let Some((ua, fa, ha)) = find_left_arm_bones(remote_ent, &children_q, &names_q) {
+            commands.entity(remote_ent).insert(LeftArmIkChain {
+                upper_arm: ua,
+                forearm: fa,
+                hand: ha,
+                grip_target: target_ent_opt,
+                current_weight: target_w,
+            });
+        }
     }
 }
 
@@ -7434,7 +7962,22 @@ fn camera_follow_system(
     );
 }
 
+fn locomotion_family_key(clip: &str) -> u8 {
+    if (clip.starts_with("run_") && clip != "run_to_dive") || clip == "pistol_run" {
+        1
+    } else if clip.starts_with("walk_crouching_") {
+        2
+    } else if clip.starts_with("walk_") {
+        3
+    } else if clip == "swimming" {
+        4
+    } else {
+        0
+    }
+}
+
 fn soldier_animation_player_system(
+    time: Res<Time>,
     config: Res<GameConfig>,
     hero_hud: Res<LatestHeroSnapshot>,
     mut render_state: ResMut<ClientRenderState>,
@@ -7551,19 +8094,91 @@ fn soldier_animation_player_system(
     } else {
         "idle"
     };
-    let lower_node = anim_assets.get_or_fallback(&render_state.current_locomotion, fallback_anim);
+    // اندازه‌گیری سرعت افقی لحظه‌ای واقعی کاراکتر روی زمین (برای حذف Foot-Sliding در شتاب‌گیری، ترمز، اسلو و باف‌ها)
+    let dt = time.delta_secs();
+    if dt > 1e-4 {
+        let delta_xz = Vec2::new(
+            render_state.soldier_pos.x - render_state.prev_soldier_pos.x,
+            render_state.soldier_pos.z - render_state.prev_soldier_pos.z,
+        );
+        let dist_xz = delta_xz.length();
+        // نادیده گرفتن تلپورت‌های ناگهانی (فاصله بیش از 10 متر در یک فریم)
+        if dist_xz < 10.0 {
+            let inst_speed = dist_xz / dt;
+            let smooth_alpha =
+                (1.0 - (-config.animations.locomotion_speed_smoothing_hz * dt).exp()).clamp(0.0, 1.0);
+            render_state.smoothed_ground_speed_xz +=
+                (inst_speed - render_state.smoothed_ground_speed_xz) * smooth_alpha;
+        }
+    }
+    render_state.prev_soldier_pos = render_state.soldier_pos;
 
-    let loco_anim_speed =
-        config.compute_locomotion_anim_speed(&render_state.current_locomotion, hero_hud.0.move_speed);
+    // هنگام ایستادن و تیراندازی با سلاح اصلی، پایین‌تنه هم rifle_aiming_idle اجرا می‌کند تا
+    // چرخش لگن کلیپ idle باعث کج شدن بالاتنه و لوله تفنگ به سمت چپ نشود (دقیقاً مطابق Three.js)
+    let standing_aim_full_body = render_state.current_locomotion == "idle"
+        && render_state.upper_action == UpperBodyAction::FiringRifle
+        && hero_hud.0.active_weapon != ActiveWeaponSlot::Pistol;
+    let effective_lower_clip = if standing_aim_full_body {
+        "rifle_aiming_idle"
+    } else {
+        render_state.current_locomotion.as_str()
+    };
 
-    if render_state.current_locomotion != render_state.previous_lower_anim
+    let lower_node = anim_assets.get_or_fallback(effective_lower_clip, fallback_anim);
+
+    let loco_anim_speed = config.compute_locomotion_anim_speed(
+        effective_lower_clip,
+        render_state.smoothed_ground_speed_xz,
+        &hero_hud.0.hero_id,
+        hero_hud.0.hero_scale,
+    );
+
+    if effective_lower_clip != render_state.previous_lower_anim
         || !lower_player.is_playing_animation(lower_node)
     {
+        let prev_fam = locomotion_family_key(&render_state.previous_lower_anim);
+        let next_fam = locomotion_family_key(effective_lower_clip);
+        let dynamic_blend = if standing_aim_full_body {
+            Duration::from_millis(config.animations.firing_blend_ms)
+        } else if prev_fam != 0 && prev_fam == next_fam {
+            Duration::from_millis(config.animations.locomotion_dir_blend_ms)
+        } else {
+            Duration::from_millis(config.animations.locomotion_stance_blend_ms)
+        };
+
+        // همگام‌سازی فاز چرخه پا (Phase Sync) هنگام تغییر جهت ۸ طرفه یا تغییر حالت دویدن/راه‌رفتن
+        let synced_phase_opt = if prev_fam != 0 && next_fam != 0 {
+            anim_assets
+                .nodes
+                .get(&render_state.previous_lower_anim)
+                .and_then(|&prev_node| {
+                    let prev_seek = lower_player.animation(prev_node)?.seek_time();
+                    let prev_dur = anim_assets
+                        .clip_duration(&render_state.previous_lower_anim)
+                        .unwrap_or_else(|| config.exact_anim_duration(&render_state.previous_lower_anim));
+                    if prev_dur > 0.01 {
+                        Some((prev_seek / prev_dur).rem_euclid(1.0))
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
+
         let active = lower_trans
-            .play(&mut lower_player, lower_node, loco_blend)
+            .play(&mut lower_player, lower_node, dynamic_blend)
             .repeat();
         active.set_speed(loco_anim_speed);
-        render_state.previous_lower_anim = render_state.current_locomotion.clone();
+        if let Some(norm_phase) = synced_phase_opt {
+            let next_dur = anim_assets
+                .clip_duration(effective_lower_clip)
+                .unwrap_or_else(|| config.exact_anim_duration(effective_lower_clip));
+            if next_dur > 0.01 {
+                active.seek_to(norm_phase * next_dur);
+            }
+        }
+        render_state.previous_lower_anim = effective_lower_clip.to_string();
     } else if let Some(active) = lower_player.animation_mut(lower_node) {
         active.set_speed(loco_anim_speed);
     }
@@ -7613,12 +8228,21 @@ fn soldier_animation_player_system(
                 }
             } else {
                 let aim_node = anim_assets.get_or_fallback("rifle_aiming_idle", "idle");
+                let fire_blend = Duration::from_millis(config.animations.firing_blend_ms);
                 if render_state.previous_upper_anim != "rifle_aiming_idle"
                     || !upper_player.is_playing_animation(aim_node)
                 {
-                    upper_trans
-                        .play(&mut upper_player, aim_node, loco_blend)
+                    let lower_seek_opt = if standing_aim_full_body {
+                        lower_player.animation(aim_node).map(|a| a.seek_time())
+                    } else {
+                        None
+                    };
+                    let active = upper_trans
+                        .play(&mut upper_player, aim_node, fire_blend)
                         .repeat();
+                    if let Some(ls) = lower_seek_opt {
+                        active.seek_to(ls);
+                    }
                     render_state.previous_upper_anim = "rifle_aiming_idle".to_string();
                 }
             }
@@ -7635,6 +8259,7 @@ fn soldier_animation_player_system(
             let run_upper_cfg = hero_cfg.weapon_models.run_upper_anim.as_str();
 
             if hero_hud.0.active_weapon == ActiveWeaponSlot::Pistol && !in_deep_water_anim {
+                // قانون پیستول بدون تغییر: بالاتنه در حالت پیستول همیشه pistol_run را اجرا می‌کند
                 let node = anim_assets.get_or_fallback("pistol_run", "rifle_aiming_idle");
                 if render_state.previous_upper_anim != "pistol_run"
                     || !upper_player.is_playing_animation(node)
@@ -7654,22 +8279,21 @@ fn soldier_animation_player_system(
                         .repeat();
                     render_state.previous_upper_anim = run_upper_cfg.to_string();
                 }
-            } else if !in_deep_water_anim && !is_running_loco {
-                let aim_node = anim_assets.get_or_fallback("rifle_aiming_idle", "idle");
-                if render_state.previous_upper_anim != "rifle_aiming_idle"
-                    || !upper_player.is_playing_animation(aim_node)
-                {
-                    upper_trans
-                        .play(&mut upper_player, aim_node, loco_blend)
-                        .repeat();
-                    render_state.previous_upper_anim = "rifle_aiming_idle".to_string();
-                }
             } else if render_state.previous_upper_anim != render_state.current_locomotion
                 || !upper_player.is_playing_animation(lower_node)
             {
+                // اسلحه اصلی در حالت غیر تیراندازی (Idle / Walk / Run / Crouch):
+                // بالاتنه و پایین‌تنه دقیقاً یک انیمیشن کامل Mixamo را هم‌فاز اجرا می‌کنند (بدون تفکیک)
+                let prev_fam = locomotion_family_key(&render_state.previous_upper_anim);
+                let next_fam = locomotion_family_key(&render_state.current_locomotion);
+                let upper_blend = if prev_fam != 0 && prev_fam == next_fam {
+                    Duration::from_millis(config.animations.locomotion_dir_blend_ms)
+                } else {
+                    Duration::from_millis(config.animations.locomotion_stance_blend_ms)
+                };
                 let lower_seek_opt = lower_player.animation(lower_node).map(|a| a.seek_time());
                 let active = upper_trans
-                    .play(&mut upper_player, lower_node, loco_blend)
+                    .play(&mut upper_player, lower_node, upper_blend)
                     .repeat();
                 active.set_speed(loco_anim_speed);
                 if let Some(lower_seek) = lower_seek_opt {
@@ -7678,6 +8302,12 @@ fn soldier_animation_player_system(
                 render_state.previous_upper_anim = render_state.current_locomotion.clone();
             } else if let Some(active) = upper_player.animation_mut(lower_node) {
                 active.set_speed(loco_anim_speed);
+                if let Some(lower_act) = lower_player.animation(lower_node) {
+                    let diff = (active.seek_time() - lower_act.seek_time()).abs();
+                    if diff > 0.025 {
+                        active.seek_to(lower_act.seek_time());
+                    }
+                }
             }
         }
     }
@@ -10748,6 +11378,9 @@ struct RemotePlayerVisual {
     slot_index: usize,
     last_lower: String,
     last_upper: String,
+    prev_pos: Vec3,
+    smoothed_ground_speed_xz: f32,
+    two_handed_active: bool,
 }
 
 #[derive(Component)]
@@ -11628,6 +12261,7 @@ fn spawn_showcase_weapon_on_hand(
                         HorizontalWeaponAlign {
                             root_entity: root_ent,
                             hand_entity: hand_ent,
+                            local_offset: Vec3::ZERO,
                         },
                         Transform::from_scale(Vec3::splat(tuner.initial_scale)),
                         Visibility::Visible,
@@ -13757,11 +14391,32 @@ fn sync_remote_players_system(
                 root_opt = Some(root_ent);
                 if tf.translation.distance_squared(rp.pos) > 144.0 {
                     tf.translation = rp.pos;
+                    vis_comp.prev_pos = rp.pos;
+                    vis_comp.smoothed_ground_speed_xz = 0.0;
                 } else {
                     let pos_alpha = (1.0 - (-18.0 * dt).exp()).clamp(0.0, 1.0);
                     tf.translation = tf.translation.lerp(rp.pos, pos_alpha);
+                    if dt > 1e-4 {
+                        let d_xz = Vec2::new(
+                            tf.translation.x - vis_comp.prev_pos.x,
+                            tf.translation.z - vis_comp.prev_pos.z,
+                        );
+                        let inst_spd = d_xz.length() / dt;
+                        let spd_alpha = (1.0
+                            - (-res.config.animations.locomotion_speed_smoothing_hz * dt).exp())
+                            .clamp(0.0, 1.0);
+                        vis_comp.smoothed_ground_speed_xz +=
+                            (inst_spd - vis_comp.smoothed_ground_speed_xz) * spd_alpha;
+                    }
+                    vis_comp.prev_pos = tf.translation;
                 }
                 tf.scale = Vec3::splat(rp.hero_scale);
+                let rp_hero_cfg_for_ik = res.config.hero_by_id(&rp.hero_id);
+                vis_comp.two_handed_active = if rp.weapon_kind == WeaponKind::Pistol {
+                    rp_hero_cfg_for_ik.weapon_models.pistol.two_handed
+                } else {
+                    rp_hero_cfg_for_ik.weapon_models.primary.two_handed
+                };
 
                 let flat_dir = Vec3::new(rp.facing_dir.x, 0.0, rp.facing_dir.z);
                 if flat_dir.length_squared() > 0.0001 {
@@ -13818,13 +14473,13 @@ fn sync_remote_players_system(
                             }
                         }
 
-                        // اتصال سلاح بازیکن ریموت به دست چپش
+                        // اتصال سلاح بازیکن ریموت به دست راست (دست ماشه) + سوکت دست چپ برای Two-Bone IK
                         if let Ok((h_ent, h_name)) = hier.hand_query.get(desc) {
                             let n = h_name.as_str().to_lowercase();
-                            let is_left = n.contains("left")
-                                || n.contains("_l")
-                                || n.contains(".l")
-                                || n.contains("l_");
+                            let is_right = n.contains("right")
+                                || n.contains("_r")
+                                || n.contains(".r")
+                                || n.contains("r_");
                             let is_hand =
                                 n.contains("hand") || n.contains("wrist") || n.contains("palm");
                             let is_finger = n.contains("thumb")
@@ -13834,13 +14489,8 @@ fn sync_remote_players_system(
                                 || n.contains("pinky")
                                 || n.contains("finger")
                                 || n.contains("twist");
-                            if is_hand && is_left && !is_finger {
-                                let rp_hero_cfg = res
-                                    .config
-                                    .heroes
-                                    .iter()
-                                    .find(|h| h.id == rp.hero_id)
-                                    .unwrap_or_else(|| res.config.active_hero(0));
+                            if is_hand && is_right && !is_finger {
+                                let rp_hero_cfg = res.config.hero_by_id(&rp.hero_id);
                                 let rp_w_model = if rp.weapon_kind == WeaponKind::Pistol {
                                     &rp_hero_cfg.weapon_models.pistol
                                 } else {
@@ -13856,19 +14506,41 @@ fn sync_remote_players_system(
                                     &rp_w_model.model_path,
                                     &rp_w_model.model_transform,
                                 );
-                                glb.1 = model_transform_to_bevy(&rp_w_model.model_transform);
+                                let mut rp_tf = model_transform_to_bevy(&rp_w_model.model_transform);
+                                let rp_loc = rp_w_model.model_transform.location;
+                                rp_tf.translation = Vec3::ZERO;
+                                glb.1 = rp_tf;
+                                let go = rp_w_model.off_hand_grip_offset;
+                                let gr = rp_w_model.off_hand_grip_rotation_deg;
                                 commands.entity(h_ent).insert(RemoteWeaponAttached).with_children(|parent| {
                                     parent
                                         .spawn((
                                             HorizontalWeaponAlign {
                                                 root_entity: root_ent,
                                                 hand_entity: h_ent,
+                                                local_offset: Vec3::new(rp_loc.0, rp_loc.1, rp_loc.2),
                                             },
-                                            Transform::from_scale(Vec3::splat(res.config.weapon_tuner.initial_scale)),
+                                            Transform::from_xyz(rp_loc.0, rp_loc.1, rp_loc.2)
+                                                .with_scale(Vec3::splat(res.config.weapon_tuner.initial_scale)),
                                             Visibility::Visible,
                                         ))
                                         .with_children(|w| {
-                                            w.spawn(glb);
+                                            w.spawn(glb).with_children(|slot| {
+                                                slot.spawn((
+                                                    WeaponOffHandGripTarget {
+                                                        owner_root: root_ent,
+                                                    },
+                                                    Transform::from_xyz(go.0, go.1, go.2).with_rotation(
+                                                        Quat::from_euler(
+                                                            EulerRot::YXZ,
+                                                            gr.1.to_radians(),
+                                                            gr.0.to_radians(),
+                                                            gr.2.to_radians(),
+                                                        ),
+                                                    ),
+                                                    Visibility::Inherited,
+                                                ));
+                                            });
                                         });
                                 });
                             }
@@ -13927,24 +14599,51 @@ fn sync_remote_players_system(
                     let lower_is_paused = desired_lower.ends_with("_paused");
                     let lower_clip_name = desired_lower.strip_suffix("_paused").unwrap_or(&desired_lower);
                     let lower_node = assets.get_or_fallback(lower_clip_name, "idle");
+                    let remote_lower_blend = Duration::from_millis(res.config.animations.remote_lower_blend_ms);
+                    let remote_upper_blend = Duration::from_millis(res.config.animations.remote_upper_blend_ms);
                     for (lp, mut player, mut trans) in &mut lower_query {
                         if lp.slot_index == rp.slot_index {
                             if vis_comp.last_lower != desired_lower
                                 || (is_looping_lower && !player.is_playing_animation(lower_node))
                             {
-                                let active = trans.play(&mut player, lower_node, Duration::from_millis(120));
+                                let prev_fam = locomotion_family_key(&vis_comp.last_lower);
+                                let next_fam = locomotion_family_key(lower_clip_name);
+                                let synced_phase = if prev_fam != 0 && next_fam != 0 {
+                                    assets.nodes.get(&vis_comp.last_lower).and_then(|&prev_node| {
+                                        let prev_seek = player.animation(prev_node)?.seek_time();
+                                        let prev_dur = assets.durations.get(&vis_comp.last_lower).copied()?;
+                                        if prev_dur > 0.01 {
+                                            Some((prev_seek / prev_dur).rem_euclid(1.0))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                } else {
+                                    None
+                                };
+                                let active = trans.play(&mut player, lower_node, remote_lower_blend);
                                 if lower_is_paused {
                                     active.set_speed(0.0);
                                 } else if lower_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
                                 } else {
-                                    let spd = res
-                                        .config
-                                        .compute_locomotion_anim_speed(lower_clip_name, rp.move_speed);
+                                    let spd = res.config.compute_locomotion_anim_speed(
+                                        lower_clip_name,
+                                        vis_comp.smoothed_ground_speed_xz,
+                                        &rp.hero_id,
+                                        rp.hero_scale,
+                                    );
                                     active.set_speed(spd);
                                 }
                                 if is_looping_lower {
                                     active.repeat();
+                                }
+                                if let Some(phase) = synced_phase {
+                                    if let Some(&next_dur) = assets.durations.get(lower_clip_name) {
+                                        if next_dur > 0.01 {
+                                            active.seek_to(phase * next_dur);
+                                        }
+                                    }
                                 }
                                 vis_comp.last_lower = desired_lower.clone();
                             } else if !lower_is_paused
@@ -13952,9 +14651,12 @@ fn sync_remote_players_system(
                                 && is_looping_lower
                             {
                                 if let Some(active) = player.animation_mut(lower_node) {
-                                    let spd = res
-                                        .config
-                                        .compute_locomotion_anim_speed(lower_clip_name, rp.move_speed);
+                                    let spd = res.config.compute_locomotion_anim_speed(
+                                        lower_clip_name,
+                                        vis_comp.smoothed_ground_speed_xz,
+                                        &rp.hero_id,
+                                        rp.hero_scale,
+                                    );
                                     active.set_speed(spd);
                                 }
                             }
@@ -13974,7 +14676,7 @@ fn sync_remote_players_system(
                             if vis_comp.last_upper != desired_upper
                                 || (is_looping_upper && !player.is_playing_animation(upper_node))
                             {
-                                let active = trans.play(&mut player, upper_node, Duration::from_millis(90));
+                                let active = trans.play(&mut player, upper_node, remote_upper_blend);
                                 if desired_upper == "toss_grenade" {
                                     let throw_dur = rp.grenade_throw_duration_secs.max(0.05);
                                     let clip_dur = assets.durations.get("toss_grenade").copied().unwrap_or(throw_dur);
@@ -13985,9 +14687,12 @@ fn sync_remote_players_system(
                                 } else if upper_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
                                 } else if is_looping_upper {
-                                    let spd = res
-                                        .config
-                                        .compute_locomotion_anim_speed(upper_clip_name, rp.move_speed);
+                                    let spd = res.config.compute_locomotion_anim_speed(
+                                        upper_clip_name,
+                                        vis_comp.smoothed_ground_speed_xz,
+                                        &rp.hero_id,
+                                        rp.hero_scale,
+                                    );
                                     active.set_speed(spd);
                                 }
                                 if is_looping_upper {
@@ -13999,9 +14704,12 @@ fn sync_remote_players_system(
                                 && is_looping_upper
                             {
                                 if let Some(active) = player.animation_mut(upper_node) {
-                                    let spd = res
-                                        .config
-                                        .compute_locomotion_anim_speed(upper_clip_name, rp.move_speed);
+                                    let spd = res.config.compute_locomotion_anim_speed(
+                                        upper_clip_name,
+                                        vis_comp.smoothed_ground_speed_xz,
+                                        &rp.hero_id,
+                                        rp.hero_scale,
+                                    );
                                     active.set_speed(spd);
                                 }
                             }
@@ -14019,6 +14727,9 @@ fn sync_remote_players_system(
                     slot_index: rp.slot_index,
                     last_lower: String::new(),
                     last_upper: String::new(),
+                    prev_pos: rp.pos,
+                    smoothed_ground_speed_xz: 0.0,
+                    two_handed_active: rp.weapon_kind != WeaponKind::Pistol,
                 },
                 WorldAssetRoot(gltf_scene),
                 Transform::from_translation(rp.pos).with_scale(Vec3::splat(rp.hero_scale)),
@@ -14440,6 +15151,7 @@ fn spawn_creep_rifle_on_hand(
                 HorizontalWeaponAlign {
                     root_entity: root_ent,
                     hand_entity: hand_ent,
+                    local_offset: Vec3::ZERO,
                 },
                 root_tf,
                 Visibility::Visible,
@@ -18156,43 +18868,55 @@ fn compensate_upper_body_hips_twist_system(
         q_hips_model
     };
 
-    let cur_twist = twist_around_y(q_hips_model);
+    // جبران کامل سه‌محوره (Yaw + Pitch + Roll) چرخش لگن هنگام ترکیب انیمیشن بالاتنه و پایین‌تنه:
+    // با ذخیره چرخش کامل لگن مرجع (rifle_aiming_idle) و ضرب معکوس لگن فعلی، بالاتنه در حین
+    // راه‌رفتن/دویدن + تیراندازی ۱۰۰٪ مستقل از خمیدگی (Pitch) و پیچش (Yaw/Roll) پایین‌تنه می‌ماند!
     if !render_state.traversal_active
-        && (render_state.current_locomotion == "idle"
+        && (render_state.previous_lower_anim == "rifle_aiming_idle"
             || (render_state.neutral_hips_twist.is_none()
-                && render_state.current_locomotion.ends_with("_forward")))
+                && render_state.previous_lower_anim == "idle"))
     {
-        render_state.neutral_hips_twist = Some(cur_twist);
+        render_state.neutral_hips_twist = Some(q_hips_model);
     }
 
     if !render_state.traversal_active
-        && render_state.previous_upper_anim != render_state.current_locomotion
+        && render_state.previous_upper_anim != render_state.previous_lower_anim
     {
-        if let Some(neutral_twist) = render_state.neutral_hips_twist {
-            let mut delta_twist = neutral_twist * cur_twist.inverse();
-            if delta_twist.w < 0.0 {
-                delta_twist = -delta_twist;
+        if let Some(neutral_hips_rot) = render_state.neutral_hips_twist {
+            let mut delta_rot = neutral_hips_rot * q_hips_model.inverse();
+            if delta_rot.w < 0.0 {
+                delta_rot = -delta_rot;
             }
-            let local_yaw_comp =
-                q_spine_parent_model.inverse() * delta_twist * q_spine_parent_model;
-            spine_tf.rotation = local_yaw_comp * spine_tf.rotation;
+            let local_full_comp =
+                q_spine_parent_model.inverse() * delta_rot * q_spine_parent_model;
+            spine_tf.rotation = (local_full_comp * spine_tf.rotation).normalize();
         }
     }
 
-    // چرخش نرم بالاتنه در محور عمودی (Pitch) به سمت هدف سه‌بعدی (aim_hit_pos) در فضای ریشه هیرو
+    // چرخش نرم بالاتنه در محور عمودی (Pitch) فقط هنگام تیراندازی فعال می‌شود تا در Idle/Walk/Run اسکلت و دست‌ها دقیقاً مطابق Mixamo بمانند
     let can_pitch = !render_state.is_dead
         && !render_state.traversal_active
-        && !render_state.current_locomotion.starts_with("climbing_");
+        && !render_state.current_locomotion.starts_with("climbing_")
+        && render_state.upper_action == UpperBodyAction::FiringRifle;
     let target_pitch = if can_pitch {
         let chest_pos = render_state.soldier_pos
             + Vec3::new(0.0, config.soldier.aim_plane_height_offset, 0.0);
-        let dir = (render_state.aim_hit_pos - chest_pos).normalize_or_zero();
-        let horiz = (dir.x * dir.x + dir.z * dir.z).sqrt().max(0.001);
-        dir.y.atan2(horiz).clamp(-1.25, 1.25)
+        let dz = config.animations.two_hand_ik.aim_pitch_height_deadzone;
+        // اگر هدف در بازه ارتفاعی زمین تا سینه هیرو باشد (زمین صاف)، بالاتنه کاملاً افقی می‌ماند
+        if render_state.aim_hit_pos.y >= render_state.soldier_pos.y - dz
+            && render_state.aim_hit_pos.y <= chest_pos.y + dz
+        {
+            0.0
+        } else {
+            let dir = (render_state.aim_hit_pos - chest_pos).normalize_or_zero();
+            let horiz = (dir.x * dir.x + dir.z * dir.z).sqrt().max(0.001);
+            let max_p = config.animations.two_hand_ik.aim_pitch_max_rad;
+            dir.y.atan2(horiz).clamp(-max_p, max_p)
+        }
     } else {
         0.0
     };
-    let alpha = (1.0 - (-16.0 * time.delta_secs()).exp()).clamp(0.0, 1.0);
+    let alpha = (1.0 - (-config.animations.two_hand_ik.aim_pitch_smoothing_hz * time.delta_secs()).exp()).clamp(0.0, 1.0);
     render_state.smoothed_aim_pitch += (target_pitch - render_state.smoothed_aim_pitch) * alpha;
     if render_state.smoothed_aim_pitch.abs() > 0.001 {
         let model_pitch = Quat::from_rotation_x(-render_state.smoothed_aim_pitch);

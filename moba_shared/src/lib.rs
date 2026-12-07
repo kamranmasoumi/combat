@@ -19303,12 +19303,19 @@ fn step_shooting_and_grenade_spawn(
             let dur = config.exact_anim_duration("firing_rifle");
             world.firing_anim_remaining = Some(dur);
             let muzzle_pos = resolve_muzzle_pos(world, input, config, physics_world);
-            let to_aim = world.aim_hit_pos - muzzle_pos;
+            let horizontal_only = !world.aim_locked_on_enemy && !input.vertical_aim_held;
+            let mut to_aim = world.aim_hit_pos - muzzle_pos;
+            if horizontal_only {
+                to_aim.y = 0.0;
+            }
             let beam_dir = if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
                 let mut dir = to_aim.normalize();
-                let max_sin = config.combat.max_vertical_aim_pitch_sin;
-                dir.y = dir.y.clamp(-max_sin, max_sin);
-                dir.normalize()
+                if !horizontal_only {
+                    let max_sin = config.combat.max_vertical_aim_pitch_sin;
+                    dir.y = dir.y.clamp(-max_sin, max_sin);
+                    dir = dir.normalize();
+                }
+                dir
             } else {
                 world.aim_world_dir
             };
@@ -19367,14 +19374,23 @@ fn step_shooting_and_grenade_spawn(
         }
 
         let muzzle_pos = resolve_muzzle_pos(world, input, config, physics_world);
-        let to_aim = world.aim_hit_pos - muzzle_pos;
-        // حرکت مستقیم سه‌بعدی تیر از دقیقاً سر لوله (muzzle_pos) به سمت مرکز نشانه‌گر موس (aim_hit_pos)
-        // در هر ۳۶۰ درجه بدون حذف مؤلفه Y تا هم دقیق از سوراخ لوله خارج شود و هم دقیق به نشانه‌گر بخورد
+        let horizontal_only = !world.aim_locked_on_enemy && !input.vertical_aim_held;
+        let mut to_aim = world.aim_hit_pos - muzzle_pos;
+        if horizontal_only {
+            // وقتی نشانه‌گر روی هدفی نیست و کلید هدف‌گیری سه‌بعدی (X) نگه داشته نشده،
+            // تیر باید دقیقاً در همان ارتفاع سر لوله و کاملاً افقی بدون تغییر ارتفاع حرکت کند
+            to_aim.y = 0.0;
+        }
+        // حرکت مستقیم سه‌بعدی تیر از دقیقاً سر لوله (muzzle_pos) به سمت هدف (در حالت قفل روی هدف یا نگه داشتن X)
+        // و کاملاً افقی در ارتفاع سر لوله در حالت عادی
         let shot_dir = if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
             let mut dir = to_aim.normalize();
-            let max_sin = config.combat.max_vertical_aim_pitch_sin;
-            dir.y = dir.y.clamp(-max_sin, max_sin);
-            dir.normalize()
+            if !horizontal_only {
+                let max_sin = config.combat.max_vertical_aim_pitch_sin;
+                dir.y = dir.y.clamp(-max_sin, max_sin);
+                dir = dir.normalize();
+            }
+            dir
         } else {
             world.aim_world_dir
         };
@@ -24732,7 +24748,11 @@ fn shared_authoritative_react_system(
         }
         if let Some(input) = world.active_input.clone() {
             let muzzle_pos = resolve_muzzle_pos(&world, &input, &config, &physics_world);
-            let raw_target = world.aim_hit_pos;
+            let raw_target = if !world.aim_locked_on_enemy && !input.vertical_aim_held {
+                Vec3::new(world.aim_hit_pos.x, muzzle_pos.y, world.aim_hit_pos.z)
+            } else {
+                world.aim_hit_pos
+            };
             let world_laser_hit = compute_laser_hit(
                 &physics_world,
                 muzzle_pos,

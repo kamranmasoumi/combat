@@ -18844,6 +18844,7 @@ fn compensate_upper_body_hips_twist_system(
     time: Res<Time>,
     config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
+    prediction: Res<ClientPhysicsPredictionState>,
     mut render_state: ResMut<ClientRenderState>,
     soldier_marker_q: Query<(), With<SoldierMarker>>,
     parents_q: Query<&ChildOf>,
@@ -18895,11 +18896,17 @@ fn compensate_upper_body_hips_twist_system(
         }
     }
 
-    // چرخش نرم بالاتنه در محور عمودی (Pitch) فقط هنگام تیراندازی فعال می‌شود تا در Idle/Walk/Run اسکلت و دست‌ها دقیقاً مطابق Mixamo بمانند
+    let vertical_aim_held = prediction
+        .latest_input
+        .as_ref()
+        .is_some_and(|inp| inp.vertical_aim_held);
+    // چرخش نرم بالاتنه در محور عمودی (Pitch) هنگام تیراندازی یا هنگام نگه داشتن کلید هدف‌گیری سه‌بعدی (X) فعال می‌شود
     let can_pitch = !render_state.is_dead
         && !render_state.traversal_active
         && !render_state.current_locomotion.starts_with("climbing_")
-        && render_state.upper_action == UpperBodyAction::FiringRifle;
+        && render_state.current_locomotion != "swimming"
+        && (render_state.upper_action == UpperBodyAction::FiringRifle
+            || (vertical_aim_held && render_state.upper_action == UpperBodyAction::None));
     let target_pitch = if can_pitch {
         let chest_pos = render_state.soldier_pos
             + Vec3::new(0.0, config.soldier.aim_plane_height_offset, 0.0);

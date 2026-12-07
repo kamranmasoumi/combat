@@ -129,6 +129,12 @@ pub enum ClientAudioEvent {
     },
     LastHitGold,
     CreepDenied,
+    SoulOrbClaimed {
+        pos: Vec3,
+    },
+    SoulOrbDenied {
+        pos: Vec3,
+    },
     HeroLeveledUp,
     WeaponSwitch,
     EmptyGunClick,
@@ -811,6 +817,38 @@ fn process_audio_events_system(
             }
             ClientAudioEvent::CreepDenied => {
                 play_2d_sound(&mut commands, &asset_server, &mut cache, &settings, duck, AudioCategory::Ui, &a.deny_sound, a.deny_volume);
+            }
+            ClientAudioEvent::SoulOrbClaimed { pos } => {
+                let so = &config.creeps.soul_orb;
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    1.0,
+                    AudioCategory::Ui,
+                    &so.claim_sound,
+                    so.claim_volume,
+                );
+            }
+            ClientAudioEvent::SoulOrbDenied { pos } => {
+                let so = &config.creeps.soul_orb;
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    1.0,
+                    AudioCategory::Ui,
+                    &so.deny_sound,
+                    so.deny_volume,
+                );
             }
             ClientAudioEvent::HeroLeveledUp => {
                 play_2d_sound(&mut commands, &asset_server, &mut cache, &settings, duck, AudioCategory::Alerts, &a.level_up_sound, a.level_up_volume);

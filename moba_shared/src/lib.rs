@@ -1755,6 +1755,25 @@ impl GameConfig {
     }
 
     pub fn validate_creeps(&self) {
+        let so = &self.creeps.soul_orb;
+        assert!(so.bonus_gold > 0, "creeps.soul_orb.bonus_gold در config.ron باید مثبت باشد");
+        assert!(so.lifetime_secs > 0.1 && so.lifetime_secs.is_finite(), "creeps.soul_orb.lifetime_secs نامعتبر است");
+        assert!(so.hover_height > so.rise_start_height && so.hover_height.is_finite(), "creeps.soul_orb.hover_height باید بزرگ‌تر از rise_start_height باشد");
+        assert!(so.rise_duration_secs > 0.01 && so.rise_duration_secs.is_finite(), "creeps.soul_orb.rise_duration_secs نامعتبر است");
+        assert!(so.bob_amplitude >= 0.0 && so.bob_speed >= 0.0 && so.bob_amplitude.is_finite() && so.bob_speed.is_finite(), "creeps.soul_orb bob نامعتبر است");
+        assert!(so.visual_radius > 0.02 && so.hit_radius > 0.02 && so.visual_radius.is_finite() && so.hit_radius.is_finite(), "creeps.soul_orb radius نامعتبر است");
+        assert!(so.aim_assist_radius_multiplier >= 1.0 && so.aim_assist_radius_multiplier.is_finite(), "creeps.soul_orb.aim_assist_radius_multiplier نامعتبر است");
+        assert!(so.halo_radius_multiplier > 1.0 && so.halo_radius_multiplier.is_finite(), "creeps.soul_orb.halo_radius_multiplier نامعتبر است");
+        assert!(so.urgent_flicker_secs >= 0.0 && so.urgent_flicker_secs <= so.lifetime_secs, "creeps.soul_orb.urgent_flicker_secs نامعتبر است");
+        assert!(so.glow_intensity > 0.0 && so.glow_intensity.is_finite(), "creeps.soul_orb.glow_intensity نامعتبر است");
+        assert!(so.burst_duration_secs > 0.05 && so.burst_duration_secs.is_finite(), "creeps.soul_orb.burst_duration_secs نامعتبر است");
+        assert!(so.burst_particle_count > 0, "creeps.soul_orb.burst_particle_count باید بزرگ‌تر از صفر باشد");
+        assert!(so.burst_particle_speed_min > 0.0 && so.burst_particle_speed_max >= so.burst_particle_speed_min, "creeps.soul_orb burst_particle_speed نامعتبر است");
+        assert!(so.burst_particle_gravity >= 0.0 && so.burst_particle_gravity.is_finite(), "creeps.soul_orb.burst_particle_gravity نامعتبر است");
+        assert!(!so.claim_sound.trim().is_empty(), "creeps.soul_orb.claim_sound نباید خالی باشد");
+        assert!(!so.deny_sound.trim().is_empty(), "creeps.soul_orb.deny_sound نباید خالی باشد");
+        assert!(so.claim_volume >= 0.0 && so.claim_volume <= 3.0 && so.claim_volume.is_finite(), "creeps.soul_orb.claim_volume نامعتبر است");
+        assert!(so.deny_volume >= 0.0 && so.deny_volume <= 3.0 && so.deny_volume.is_finite(), "creeps.soul_orb.deny_volume نامعتبر است");
         let c = &self.creeps;
         assert!(!c.dawn_model_path.trim().is_empty(), "dawn_model_path سربازان لاین نمی‌تواند خالی باشد");
         assert!(!c.dusk_model_path.trim().is_empty(), "dusk_model_path سربازان لاین نمی‌تواند خالی باشد");
@@ -3937,6 +3956,37 @@ pub struct LaserConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct LaneSoulOrbConfig {
+    pub pistol_only: bool,
+    pub bonus_gold: u32,
+    pub lifetime_secs: f32,
+    pub rise_start_height: f32,
+    pub hover_height: f32,
+    pub rise_duration_secs: f32,
+    pub bob_amplitude: f32,
+    pub bob_speed: f32,
+    pub visual_radius: f32,
+    pub hit_radius: f32,
+    pub aim_assist_radius_multiplier: f32,
+    pub halo_radius_multiplier: f32,
+    pub urgent_flicker_secs: f32,
+    pub core_color_rgb: (f32, f32, f32),
+    pub rim_color_rgb: (f32, f32, f32),
+    pub glow_intensity: f32,
+    pub claim_burst_color_rgb: (f32, f32, f32),
+    pub deny_burst_color_rgb: (f32, f32, f32),
+    pub burst_duration_secs: f32,
+    pub burst_particle_count: usize,
+    pub burst_particle_speed_min: f32,
+    pub burst_particle_speed_max: f32,
+    pub burst_particle_gravity: f32,
+    pub claim_sound: String,
+    pub claim_volume: f32,
+    pub deny_sound: String,
+    pub deny_volume: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CreepConfig {
     pub dawn_model_path: String,
     pub dusk_model_path: String,
@@ -3972,6 +4022,7 @@ pub struct CreepConfig {
     pub gold_bounty: u32,
     pub xp_bounty: u32,
     pub deny_hp_threshold_ratio: f32,
+    pub soul_orb: LaneSoulOrbConfig,
     pub deny_enemy_xp_multiplier: f32,
     pub anim_run: String,
     pub anim_idle: String,
@@ -5396,6 +5447,11 @@ pub enum GameplayFxEvent {
     CreepDenied {
         pos: Vec3,
     },
+    SoulOrbBurst {
+        pos: Vec3,
+        denied: bool,
+        bonus_gold: u32,
+    },
     TurretShotFired {
         turret_index: usize,
         barrel_left: bool,
@@ -5483,6 +5539,26 @@ pub struct ElectricBeamSnapshot {
     pub hit_target: bool,
     pub hit_any: bool,
     pub is_flame: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SoulOrbSnapshot {
+    pub id: u64,
+    pub pos: Vec3,
+    pub creep_team: TeamId,
+    pub remaining_secs: f32,
+    pub total_secs: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct LaneSoulOrbState {
+    pub id: u64,
+    pub creep_team: TeamId,
+    pub base_pos: Vec3,
+    pub pos: Vec3,
+    pub elapsed_secs: f32,
+    pub remaining_secs: f32,
+    pub total_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6411,6 +6487,7 @@ pub struct ServerWorldSnapshot {
     pub bullets: Vec<BulletSnapshot>,
     pub grenades: Vec<GrenadeSnapshot>,
     pub toxic_pools: Vec<ToxicPoolSnapshot>,
+    pub soul_orbs: Vec<SoulOrbSnapshot>,
     pub grenade_zones: Vec<GrenadeZoneSnapshot>,
     pub electric_beams: Vec<ElectricBeamSnapshot>,
     pub active_teleports: Vec<ActiveTeleportSnapshot>,
@@ -8923,6 +9000,7 @@ pub struct PhysicsBullet {
     pub magnetic_charge_stacks: u32,
     pub magnetic_charge_ratio: f32,
     pub hit_entity_keys: Vec<u64>,
+    pub fired_with_vertical_aim: bool,
 }
 
 #[derive(Component)]
@@ -10935,7 +11013,7 @@ pub struct PlayerSlotState {
     pub stone_plating_remaining: f32,
     pub stone_plating_total: f32,
     pub stone_plating_armor_bonus: f32,
-    pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
+    pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
     pub hero_deep_water_speed_multiplier: f32,
     pub hero_vision_range: f32,
@@ -11180,7 +11258,7 @@ pub struct AuthoritativeWorldState {
     pub stone_plating_remaining: f32,
     pub stone_plating_total: f32,
     pub stone_plating_armor_bonus: f32,
-    pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool)>,
+    pub active_beam_request: Option<(Vec3, Vec3, f32, f32, f32, f32, f32, bool, bool)>,
     pub hero_shallow_water_speed_multiplier: f32,
     pub hero_deep_water_speed_multiplier: f32,
     pub hero_vision_range: f32,
@@ -11300,6 +11378,7 @@ pub struct AuthoritativeWorldState {
     pub bullets_snapshot: Vec<BulletSnapshot>,
     pub grenades_snapshot: Vec<GrenadeSnapshot>,
     pub toxic_pools: Vec<ActiveToxicPool>,
+    pub soul_orbs: Vec<LaneSoulOrbState>,
     pub toxic_pools_snapshot: Vec<ToxicPoolSnapshot>,
     pub grenade_zones: Vec<ActiveGrenadeZone>,
     pub grenade_zones_snapshot: Vec<GrenadeZoneSnapshot>,
@@ -12034,6 +12113,7 @@ impl AuthoritativeWorldState {
             bullets_snapshot: Vec::new(),
             grenades_snapshot: Vec::new(),
             toxic_pools: Vec::new(),
+            soul_orbs: Vec::new(),
             toxic_pools_snapshot: Vec::new(),
             grenade_zones: Vec::new(),
             grenade_zones_snapshot: Vec::new(),
@@ -12875,6 +12955,7 @@ impl AuthoritativeWorldState {
         self.players.clear();
         self.env_stats_initialized = false;
         self.first_blood_claimed = false;
+        self.soul_orbs.clear();
 
         let mut dawn_count = 0_usize;
         let mut dusk_count = 0_usize;
@@ -13789,6 +13870,7 @@ impl AuthoritativeWorldState {
         snap.bullets.retain(|b| is_pos_vis(b.translation));
         snap.grenades.retain(|g| is_pos_vis(g.translation));
         snap.toxic_pools.retain(|tp| is_pos_vis(tp.pos));
+        snap.soul_orbs.retain(|orb| is_pos_vis(orb.pos));
         snap.grenade_zones.retain(|gz| match gz.kind {
             GrenadeZoneKind::Vision => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
             GrenadeZoneKind::Smoke => {
@@ -13936,6 +14018,8 @@ impl AuthoritativeWorldState {
             .retain(|g| reveal_all || self.fog_of_war.is_world_pos_visible(config, g.translation));
         snap.toxic_pools
             .retain(|tp| reveal_all || self.fog_of_war.is_world_pos_visible(config, tp.pos));
+        snap.soul_orbs
+            .retain(|orb| reveal_all || self.fog_of_war.is_world_pos_visible(config, orb.pos));
         snap.grenade_zones.retain(|gz| {
             reveal_all
                 || match gz.kind {
@@ -14357,7 +14441,8 @@ impl AuthoritativeWorldState {
                 | GameplayFxEvent::SimorghReincarnationRevive { .. }
                 | GameplayFxEvent::HeroKillFeed { .. }
                 | GameplayFxEvent::HeroKillAnnouncement { .. } => true,
-                GameplayFxEvent::CreepDenied { pos } => {
+                GameplayFxEvent::CreepDenied { pos }
+                | GameplayFxEvent::SoulOrbBurst { pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
                 GameplayFxEvent::ShotFired { muzzle_pos, .. } => {
@@ -15401,6 +15486,17 @@ impl AuthoritativeWorldState {
             bullets: self.bullets_snapshot.clone(),
             grenades: self.grenades_snapshot.clone(),
             toxic_pools: self.toxic_pools_snapshot.clone(),
+            soul_orbs: self
+                .soul_orbs
+                .iter()
+                .map(|orb| SoulOrbSnapshot {
+                    id: orb.id,
+                    pos: orb.pos,
+                    creep_team: orb.creep_team,
+                    remaining_secs: orb.remaining_secs,
+                    total_secs: orb.total_secs,
+                })
+                .collect(),
             grenade_zones: self.grenade_zones_snapshot.clone(),
             electric_beams: self.electric_beams_snapshot.clone(),
             active_teleports: Vec::new(),
@@ -16070,12 +16166,87 @@ fn award_hero_kill_rewards(
 }
 
 /// بررسی مرگ باس روشان و اسپاون کردن آیتم پر سیمرغ روی زمین + زمان‌بندی ریسپاون ۸ تا ۱۱ دقیقه‌ای روشان
+#[inline]
+fn ray_hits_sphere(origin: Vec3, dir: Vec3, max_dist: f32, center: Vec3, radius: f32) -> Option<f32> {
+    let oc = origin - center;
+    let b = oc.dot(dir);
+    let c = oc.length_squared() - radius * radius;
+    let disc = b * b - c;
+    if disc < 0.0 {
+        return None;
+    }
+    let sqrt_d = disc.sqrt();
+    let t0 = -b - sqrt_d;
+    if t0 >= 0.0 && t0 <= max_dist {
+        return Some(t0);
+    }
+    let t1 = -b + sqrt_d;
+    if t1 >= 0.0 && t1 <= max_dist {
+        return Some(t1);
+    }
+    None
+}
+
+fn resolve_soul_orb_shot(
+    world: &mut AuthoritativeWorldState,
+    config: &GameConfig,
+    orb: LaneSoulOrbState,
+    shooter_slot: usize,
+    shooter_team: TeamId,
+) {
+    let is_deny = shooter_team == orb.creep_team;
+    if is_deny {
+        world.pending_fx.push(GameplayFxEvent::SoulOrbBurst {
+            pos: orb.pos,
+            denied: true,
+            bonus_gold: 0,
+        });
+    } else {
+        let bonus_gold = config.creeps.soul_orb.bonus_gold;
+        if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == shooter_slot) {
+            p.hero_gold = p.hero_gold.saturating_add(bonus_gold);
+        }
+        world.pending_private_fx.push((
+            shooter_slot,
+            GameplayFxEvent::LastHitGold {
+                pos: orb.pos,
+                gold: bonus_gold,
+            },
+        ));
+        world.pending_fx.push(GameplayFxEvent::SoulOrbBurst {
+            pos: orb.pos,
+            denied: false,
+            bonus_gold,
+        });
+    }
+}
+
 fn on_creep_killed_check_roshan(
     world: &mut AuthoritativeWorldState,
     creep_idx: usize,
     config: &GameConfig,
     items_cfg: &ItemsConfig,
 ) {
+    // اسپاون گوی طلایی درخشان پس از مرگ هر سرباز لاین (غیر از کریپ‌های جنگل/روشان)
+    if let Some(c) = world.creeps.get(creep_idx) {
+        if c.camp_index.is_none() && c.team != TeamId::Neutral {
+            let so = &config.creeps.soul_orb;
+            let orb_id = world.next_entity_id;
+            world.next_entity_id += 1;
+            let start_pos = Vec3::new(c.pos.x, c.pos.y + so.rise_start_height, c.pos.z);
+            let target_base = Vec3::new(c.pos.x, c.pos.y + so.hover_height, c.pos.z);
+            let creep_team = c.team;
+            world.soul_orbs.push(LaneSoulOrbState {
+                id: orb_id,
+                creep_team,
+                base_pos: target_base,
+                pos: start_pos,
+                elapsed_secs: 0.0,
+                remaining_secs: so.lifetime_secs,
+                total_secs: so.lifetime_secs,
+            });
+        }
+    }
     let sf = &items_cfg.simorgh_feather;
     let is_roshan = world
         .creeps
@@ -17658,8 +17829,38 @@ fn shared_drive_single_player(
                 }
             }
 
+            let can_aim_soul_orb = input.vertical_aim_held
+                && (!config.creeps.soul_orb.pistol_only
+                    || world.active_weapon == ActiveWeaponSlot::Pistol);
+            if resolved_hit.is_none() && can_aim_soul_orb && !world.soul_orbs.is_empty() {
+                let so = &config.creeps.soul_orb;
+                let orb_aim_rad = so.hit_radius * so.aim_assist_radius_multiplier;
+                let mut best_orb: Option<(f32, Vec3)> = None;
+                for orb in &world.soul_orbs {
+                    if !world.demo_reveal_full_map
+                        && !world.fog_of_war.is_world_pos_visible(config, orb.pos)
+                    {
+                        continue;
+                    }
+                    if let Some(toi) = ray_hits_sphere(
+                        input.aim_ray_origin,
+                        ray_dir,
+                        max_aim_dist,
+                        orb.pos,
+                        orb_aim_rad,
+                    ) {
+                        if best_orb.map_or(true, |(bt, _)| toi < bt) {
+                            best_orb = Some((toi, orb.pos));
+                        }
+                    }
+                }
+                if let Some((_orb_toi, orb_pos)) = best_orb {
+                    resolved_hit = Some(orb_pos);
+                }
+            }
+
             if resolved_hit.is_some() {
-                // Locked onto an enemy in-flight grenade
+                // Locked onto an enemy in-flight grenade or X-targeted lane soul orb
             } else if hero_wins_aim {
                 let (h_slot, _, h_chest_pos) = best_enemy_hit.unwrap();
                 resolved_hit = Some(h_chest_pos);
@@ -19499,6 +19700,7 @@ fn step_shooting_and_grenade_spawn(
                 active_w.beam_armor_reduction,
                 active_w.beam_slow_duration_secs,
                 is_flame_beam,
+                input.vertical_aim_held,
             ));
             if world.beam_charge <= 0.0 {
                 world.ammo_in_mag = 0;
@@ -19736,6 +19938,7 @@ fn step_shooting_and_grenade_spawn(
                         0.0
                     },
                     hit_entity_keys: Vec::new(),
+                    fired_with_vertical_aim: input.vertical_aim_held,
                 },
                 Transform::from_translation(muzzle_pos),
             ));
@@ -21194,6 +21397,25 @@ fn shared_authoritative_react_system(
         .map(|(ent, w)| (ent, w.zone_id))
         .collect();
 
+    // به‌روزرسانی عمر، صعود نرم و شناوری گوی‌های طلایی سربازان لاین (۳ ثانیه ماندگاری)
+    {
+        let so = &config.creeps.soul_orb;
+        for orb in &mut world.soul_orbs {
+            orb.elapsed_secs += dt;
+            orb.remaining_secs -= dt;
+            let rise_t = (orb.elapsed_secs / so.rise_duration_secs.max(0.01)).clamp(0.0, 1.0);
+            let ease_out = 1.0 - (1.0 - rise_t).powi(3);
+            let start_y = orb.base_pos.y - (so.hover_height - so.rise_start_height);
+            let bob = (orb.elapsed_secs * so.bob_speed).sin() * so.bob_amplitude * rise_t;
+            orb.pos = Vec3::new(
+                orb.base_pos.x,
+                start_y + (orb.base_pos.y - start_y) * ease_out + bob,
+                orb.base_pos.z,
+            );
+        }
+        world.soul_orbs.retain(|orb| orb.remaining_secs > 0.0);
+    }
+
     let mut exploded_grenades = Vec::new();
     world.grenades_snapshot.clear();
 
@@ -21624,6 +21846,40 @@ fn shared_authoritative_react_system(
                     commands.entity(entity).despawn();
                     continue;
                 }
+            }
+        }
+
+        let weapon_allowed_for_orb = !config.creeps.soul_orb.pistol_only
+            || matches!(
+                bullet.vfx_source,
+                BulletVfxSource::Hero {
+                    weapon_kind: WeaponKind::Pistol,
+                    ..
+                }
+            );
+        if step_dist > f32::EPSILON
+            && bullet.fired_with_vertical_aim
+            && weapon_allowed_for_orb
+            && bullet.owner_slot.is_some()
+            && !world.soul_orbs.is_empty()
+        {
+            let orb_rad =
+                config.creeps.soul_orb.hit_radius + config.combat.bullet_hit_forgiveness_radius;
+            let mut hit_orb: Option<(usize, f32)> = None;
+            for (o_idx, orb) in world.soul_orbs.iter().enumerate() {
+                if let Some(toi) = ray_hits_sphere(old_pos, step_dir, step_dist, orb.pos, orb_rad) {
+                    if hit_orb.map_or(true, |(_, prev_t)| toi < prev_t) {
+                        hit_orb = Some((o_idx, toi));
+                    }
+                }
+            }
+            if let Some((o_idx, _toi)) = hit_orb {
+                let orb = world.soul_orbs.swap_remove(o_idx);
+                if let Some(o_slot) = bullet.owner_slot {
+                    resolve_soul_orb_shot(&mut world, &config, orb, o_slot, bullet.owner_team);
+                }
+                commands.entity(entity).despawn();
+                continue;
             }
         }
 
@@ -22661,6 +22917,7 @@ fn shared_authoritative_react_system(
                             magnetic_charge_stacks: 0,
                             magnetic_charge_ratio: 0.0,
                             hit_entity_keys: vec![hero_key],
+                            fired_with_vertical_aim: false,
                         },
                         Transform::from_translation(impact_pos + s_dir * 0.45),
                     ));
@@ -23216,6 +23473,7 @@ fn shared_authoritative_react_system(
                             magnetic_charge_stacks: 0,
                             magnetic_charge_ratio: 0.0,
                             hit_entity_keys: vec![creep_key],
+                            fired_with_vertical_aim: false,
                         },
                         Transform::from_translation(impact_pos + s_dir * 0.45),
                     ));
@@ -23567,6 +23825,7 @@ fn shared_authoritative_react_system(
                                 magnetic_charge_stacks: 0,
                                 magnetic_charge_ratio: 0.0,
                                 hit_entity_keys: Vec::new(),
+                        fired_with_vertical_aim: false,
                             },
                             Transform::from_translation(spawn_base + s_dir * 0.25),
                         ));
@@ -23841,12 +24100,12 @@ fn shared_authoritative_react_system(
 
 
     world.electric_beams_snapshot.clear();
-    let beam_requests: Vec<(usize, String, TeamId, Vec3, Vec3, f32, f32, f32, f32, f32, bool)> = if !world.players.is_empty() {
+    let beam_requests: Vec<(usize, String, TeamId, Vec3, Vec3, f32, f32, f32, f32, f32, bool, bool)> = if !world.players.is_empty() {
         world
             .players
             .iter()
             .filter_map(|p| {
-                p.active_beam_request.map(|(mpos, bdir, mrange, bdps, bslow, barm, bdur, bflame)| {
+                p.active_beam_request.map(|(mpos, bdir, mrange, bdps, bslow, barm, bdur, bflame, bvert)| {
                     (
                         p.slot_index,
                         config.active_hero(p.hero_index).id.clone(),
@@ -23859,11 +24118,12 @@ fn shared_authoritative_react_system(
                         barm,
                         bdur,
                         bflame,
+                        bvert,
                     )
                 })
             })
             .collect()
-    } else if let Some((mpos, bdir, mrange, bdps, bslow, barm, bdur, bflame)) = world.active_beam_request {
+    } else if let Some((mpos, bdir, mrange, bdps, bslow, barm, bdur, bflame, bvert)) = world.active_beam_request {
         vec![(
             world.active_slot,
             config.active_hero(world.hero_index).id.clone(),
@@ -23876,12 +24136,13 @@ fn shared_authoritative_react_system(
             barm,
             bdur,
             bflame,
+            bvert,
         )]
     } else {
         Vec::new()
     };
 
-    for (owner_slot, hero_id, owner_team, muzzle_pos, beam_dir, max_range, beam_dps, slow_ratio, armor_red, debuff_dur, is_flame) in beam_requests {
+    for (owner_slot, hero_id, owner_team, muzzle_pos, beam_dir, max_range, beam_dps, slow_ratio, armor_red, debuff_dur, is_flame, beam_vertical_aim) in beam_requests {
         let mut best_toi = max_range;
         let mut hit_hero: Option<usize> = None;
         let mut hit_creep: Option<usize> = None;
@@ -24009,9 +24270,34 @@ fn shared_authoritative_react_system(
             }
         }
 
+        let mut hit_soul_orb: Option<usize> = None;
+        if beam_vertical_aim && !config.creeps.soul_orb.pistol_only && !world.soul_orbs.is_empty() {
+            let orb_rad =
+                config.creeps.soul_orb.hit_radius + config.combat.bullet_hit_forgiveness_radius;
+            for (o_idx, orb) in world.soul_orbs.iter().enumerate() {
+                if let Some(toi) = ray_hits_sphere(muzzle_pos, beam_dir, best_toi, orb.pos, orb_rad)
+                {
+                    if toi < best_toi {
+                        best_toi = toi;
+                        hit_soul_orb = Some(o_idx);
+                        hit_hero = None;
+                        hit_creep = None;
+                        hit_courier = None;
+                        hit_world_ent = None;
+                    }
+                }
+            }
+        }
+
         let end_pos = muzzle_pos + beam_dir * best_toi;
         let tick_dmg = beam_dps * dt;
         let mut hit_any_target = false;
+
+        if let Some(o_idx) = hit_soul_orb {
+            hit_any_target = true;
+            let orb = world.soul_orbs.swap_remove(o_idx);
+            resolve_soul_orb_shot(&mut world, &config, orb, owner_slot, owner_team);
+        }
 
         if let Some(enemy_idx) = hit_hero {
             hit_any_target = true;
@@ -27085,6 +27371,7 @@ fn step_lane_creeps_system(
                             magnetic_charge_stacks: 0,
                             magnetic_charge_ratio: 0.0,
                             hit_entity_keys: Vec::new(),
+                        fired_with_vertical_aim: false,
                         },
                         Transform::from_translation(mouth_pos),
                     ));
@@ -27218,6 +27505,7 @@ fn step_lane_creeps_system(
                             magnetic_charge_stacks: 0,
                             magnetic_charge_ratio: 0.0,
                             hit_entity_keys: Vec::new(),
+                        fired_with_vertical_aim: false,
                         },
                         Transform::from_translation(muzzle_pos),
                     ));
@@ -28283,6 +28571,7 @@ fn step_turrets_system(
                         magnetic_charge_stacks: 0,
                         magnetic_charge_ratio: 0.0,
                         hit_entity_keys: Vec::new(),
+                        fired_with_vertical_aim: false,
                     },
                     Transform::from_translation(muzzle_origin + shot_dir * (t_world_radius + 0.55)),
                 ));
@@ -28413,6 +28702,7 @@ fn step_turrets_system(
                             magnetic_charge_stacks: 0,
                             magnetic_charge_ratio: 0.0,
                             hit_entity_keys: Vec::new(),
+                        fired_with_vertical_aim: false,
                         },
                         Transform::from_translation(muzzle_origin + shot_dir * 0.6),
                     ));

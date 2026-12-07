@@ -1156,9 +1156,13 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<GrenadeAuraMaterial>::default())
             .add_plugins(MaterialPlugin::<GrenadeInterceptMaterial>::default())
             .add_plugins(MaterialPlugin::<GrenadeInterceptAddMaterial>::default())
+            .add_plugins(MaterialPlugin::<SoulOrbMaterial>::default())
+            .add_plugins(MaterialPlugin::<SoulOrbBurstMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
             .init_resource::<VfxEventQueue>()
             .init_resource::<GrenadeInterceptVfxQueue>()
+            .init_resource::<LatestSoulOrbs>()
+            .init_resource::<SoulOrbBurstVfxQueue>()
             .init_resource::<GrenadeFlightTrailQueue>()
             .init_resource::<TacticalAuraSyncState>()
             .init_resource::<TargetTrackerSmokeTrailState>()
@@ -1183,7 +1187,7 @@ impl Plugin for MobaVfxPlugin {
             )
             .add_systems(
                 OnExit(crate::pregame_ui::AppScreenState::InGame),
-                cleanup_ingame_vfx_on_exit_system,
+                (cleanup_ingame_vfx_on_exit_system, cleanup_soul_orb_vfx_on_exit_system),
             )
             .add_systems(
                 Update,
@@ -1207,6 +1211,15 @@ impl Plugin for MobaVfxPlugin {
                     update_tremor_vfx_system,
                     update_autumn_leaves_scatter_system,
                     update_grenade_intercept_vfx_system,
+                )
+                    .chain()
+                    .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (
+                    sync_soul_orbs_vfx_system,
+                    update_soul_orb_burst_vfx_system,
                 )
                     .chain()
                     .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
@@ -9673,6 +9686,391 @@ fn update_grenade_intercept_vfx_system(
             if let Some(mut mat) = add_mats.get_mut(h) {
                 mat.uniforms.params.x = age;
             }
+        }
+    }
+}
+
+// =============================================================================
+// سیستم رندر و انفجار WESL گوی طلایی سربازان لاین (vfx_soul_orb.wesl و vfx_soul_orb_burst.wesl)
+// =============================================================================
+
+#[derive(ShaderType, Debug, Clone)]
+struct SoulOrbUniforms {
+    core_color: Vec4,
+    rim_color: Vec4,
+    params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+struct SoulOrbMaterial {
+    #[uniform(0)]
+    uniforms: SoulOrbUniforms,
+}
+
+impl Material for SoulOrbMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_soul_orb.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+struct SoulOrbBurstUniforms {
+    color_primary: Vec4,
+    color_core: Vec4,
+    params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+struct SoulOrbBurstMaterial {
+    #[uniform(0)]
+    uniforms: SoulOrbBurstUniforms,
+}
+
+impl Material for SoulOrbBurstMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_soul_orb_burst.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct LatestSoulOrbs(pub Vec<moba_shared::SoulOrbSnapshot>);
+
+#[derive(Resource, Default)]
+pub struct SoulOrbBurstVfxQueue(pub Vec<(Vec3, bool)>);
+
+#[derive(Component)]
+struct SoulOrbVisual {
+    orb_id: u64,
+    is_halo: bool,
+    mat_handle: Handle<SoulOrbMaterial>,
+}
+
+#[derive(Component)]
+struct SoulOrbBurstParticle {
+    timer: Timer,
+    vel: Vec3,
+    gravity: f32,
+    drag: f32,
+    start_scale: Vec3,
+    end_scale: Vec3,
+    mode: f32,
+    glow: f32,
+    seed: f32,
+    stretch_along_vel: bool,
+    mat_handle: Handle<SoulOrbBurstMaterial>,
+}
+
+fn cleanup_soul_orb_vfx_on_exit_system(
+    mut commands: Commands,
+    mut orbs: ResMut<LatestSoulOrbs>,
+    mut bursts: ResMut<SoulOrbBurstVfxQueue>,
+    orb_q: Query<Entity, With<SoulOrbVisual>>,
+    burst_q: Query<Entity, With<SoulOrbBurstParticle>>,
+) {
+    orbs.0.clear();
+    bursts.0.clear();
+    for ent in &orb_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &burst_q {
+        safe_despawn(&mut commands, ent);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_soul_orbs_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    orbs_res: Res<LatestSoulOrbs>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut orb_mats: ResMut<Assets<SoulOrbMaterial>>,
+    mut existing_q: Query<(Entity, &SoulOrbVisual, &mut Transform)>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>)>>,
+) {
+    let so = &config.creeps.soul_orb;
+    let t = time.elapsed_secs();
+
+    let (sphere_mesh, halo_mesh) = cached_meshes
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Sphere::new(1.0).mesh().uv(24, 16)),
+                meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
+            )
+        })
+        .clone();
+
+    let mut present_ids = std::collections::HashSet::new();
+    for (ent, vis, mut tf) in &mut existing_q {
+        if let Some(orb) = orbs_res.0.iter().find(|o| o.id == vis.orb_id) {
+            present_ids.insert(vis.orb_id);
+            let rem_ratio = (orb.remaining_secs / orb.total_secs.max(0.01)).clamp(0.0, 1.0);
+            tf.translation = orb.pos;
+            if vis.is_halo {
+                tf.rotation = Quat::from_rotation_y(t * 2.8)
+                    * Quat::from_rotation_x(0.45 + (t * 2.0).sin() * 0.15);
+                let halo_r = so.visual_radius
+                    * so.halo_radius_multiplier
+                    * (0.94 + 0.08 * (t * 6.0).sin());
+                tf.scale = Vec3::splat(halo_r);
+            } else {
+                tf.rotation = Quat::from_rotation_y(t * 1.9);
+                let pulse_s = so.visual_radius * (0.95 + 0.08 * (t * 7.5).sin());
+                tf.scale = Vec3::splat(pulse_s);
+            }
+            if let Some(mut mat) = orb_mats.get_mut(&vis.mat_handle) {
+                mat.uniforms.params.x = t;
+                mat.uniforms.params.y = rem_ratio;
+            }
+        } else {
+            commands.entity(ent).despawn();
+        }
+    }
+
+    let core_col = Vec4::new(so.core_color_rgb.0, so.core_color_rgb.1, so.core_color_rgb.2, 1.0);
+    let rim_col = Vec4::new(so.rim_color_rgb.0, so.rim_color_rgb.1, so.rim_color_rgb.2, 1.0);
+
+    for orb in &orbs_res.0 {
+        if present_ids.contains(&orb.id) {
+            continue;
+        }
+        let rem_ratio = (orb.remaining_secs / orb.total_secs.max(0.01)).clamp(0.0, 1.0);
+
+        let core_mat = orb_mats.add(SoulOrbMaterial {
+            uniforms: SoulOrbUniforms {
+                core_color: core_col,
+                rim_color: rim_col,
+                params: Vec4::new(t, rem_ratio, 0.0, so.glow_intensity),
+            },
+        });
+        commands.spawn((
+            SoulOrbVisual {
+                orb_id: orb.id,
+                is_halo: false,
+                mat_handle: core_mat.clone(),
+            },
+            Mesh3d(sphere_mesh.clone()),
+            MeshMaterial3d(core_mat),
+            Transform::from_translation(orb.pos).with_scale(Vec3::splat(so.visual_radius)),
+        ));
+
+        let halo_mat = orb_mats.add(SoulOrbMaterial {
+            uniforms: SoulOrbUniforms {
+                core_color: core_col,
+                rim_color: rim_col,
+                params: Vec4::new(t, rem_ratio, 1.0, so.glow_intensity),
+            },
+        });
+        commands.spawn((
+            SoulOrbVisual {
+                orb_id: orb.id,
+                is_halo: true,
+                mat_handle: halo_mat.clone(),
+            },
+            Mesh3d(halo_mesh.clone()),
+            MeshMaterial3d(halo_mat),
+            Transform::from_translation(orb.pos)
+                .with_scale(Vec3::splat(so.visual_radius * so.halo_radius_multiplier)),
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_soul_orb_burst_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<GameConfig>,
+    mut queue: ResMut<SoulOrbBurstVfxQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut burst_mats: ResMut<Assets<SoulOrbBurstMaterial>>,
+    mut particles_q: Query<(Entity, &mut Transform, &mut SoulOrbBurstParticle)>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>>,
+    mut rng_seed: Local<u32>,
+) {
+    let dt = time.delta_secs();
+    let so = &config.creeps.soul_orb;
+
+    let (sphere_mesh, ring_mesh, shard_mesh) = cached_meshes
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Sphere::new(1.0).mesh().uv(20, 14)),
+                meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
+                meshes.add(Cuboid::new(0.08, 0.08, 0.34)),
+            )
+        })
+        .clone();
+
+    if *rng_seed == 0 {
+        *rng_seed = 0x5A17_9C3B;
+    }
+    let mut next_f = || -> f32 {
+        let mut x = *rng_seed;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *rng_seed = x;
+        (x as f32) / (u32::MAX as f32)
+    };
+
+    for (pos, denied) in queue.0.drain(..) {
+        let primary_rgb = if denied {
+            so.deny_burst_color_rgb
+        } else {
+            so.claim_burst_color_rgb
+        };
+        let core_rgb = if denied {
+            (1.0, 0.78, 0.85)
+        } else {
+            so.core_color_rgb
+        };
+        let p_vec = Vec4::new(primary_rgb.0, primary_rgb.1, primary_rgb.2, 1.0);
+        let c_vec = Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0);
+        let dur = so.burst_duration_secs;
+        let glow = so.glow_intensity * 1.25;
+
+        let core_seed = next_f();
+        let core_mat = burst_mats.add(SoulOrbBurstMaterial {
+            uniforms: SoulOrbBurstUniforms {
+                color_primary: p_vec,
+                color_core: c_vec,
+                params: Vec4::new(0.0, 0.0, glow, core_seed),
+            },
+        });
+        commands.spawn((
+            Mesh3d(sphere_mesh.clone()),
+            MeshMaterial3d(core_mat.clone()),
+            Transform::from_translation(pos).with_scale(Vec3::splat(so.visual_radius * 0.9)),
+            SoulOrbBurstParticle {
+                timer: Timer::from_seconds(dur * 0.72, TimerMode::Once),
+                vel: Vec3::ZERO,
+                gravity: 0.0,
+                drag: 0.0,
+                start_scale: Vec3::splat(so.visual_radius * 0.9),
+                end_scale: Vec3::splat(so.visual_radius * 3.8),
+                mode: 0.0,
+                glow,
+                seed: core_seed,
+                stretch_along_vel: false,
+                mat_handle: core_mat,
+            },
+        ));
+
+        for ring_rot in [
+            Quat::from_rotation_x(0.25),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_y(0.6),
+        ] {
+            let r_seed = next_f();
+            let ring_mat = burst_mats.add(SoulOrbBurstMaterial {
+                uniforms: SoulOrbBurstUniforms {
+                    color_primary: p_vec,
+                    color_core: c_vec,
+                    params: Vec4::new(0.0, 1.0, glow, r_seed),
+                },
+            });
+            commands.spawn((
+                Mesh3d(ring_mesh.clone()),
+                MeshMaterial3d(ring_mat.clone()),
+                Transform::from_translation(pos)
+                    .with_rotation(ring_rot)
+                    .with_scale(Vec3::splat(so.visual_radius * 1.2)),
+                SoulOrbBurstParticle {
+                    timer: Timer::from_seconds(dur * 0.85, TimerMode::Once),
+                    vel: Vec3::ZERO,
+                    gravity: 0.0,
+                    drag: 0.0,
+                    start_scale: Vec3::splat(so.visual_radius * 1.1),
+                    end_scale: Vec3::splat(so.visual_radius * 5.2),
+                    mode: 1.0,
+                    glow,
+                    seed: r_seed,
+                    stretch_along_vel: false,
+                    mat_handle: ring_mat,
+                },
+            ));
+        }
+
+        let speed_span = (so.burst_particle_speed_max - so.burst_particle_speed_min).max(0.1);
+        for _ in 0..so.burst_particle_count {
+            let theta = next_f() * std::f32::consts::TAU;
+            let z = next_f() * 2.0 - 1.0;
+            let r_xy = (1.0 - z * z).max(0.0).sqrt();
+            let dir = Vec3::new(r_xy * theta.cos(), z * 0.85 + 0.35, r_xy * theta.sin())
+                .normalize_or_zero();
+            let spd = so.burst_particle_speed_min + next_f() * speed_span;
+            let p_dur = dur * (0.65 + next_f() * 0.55);
+            let p_scale = 0.75 + next_f() * 0.95;
+            let p_seed = next_f();
+            let shard_mat = burst_mats.add(SoulOrbBurstMaterial {
+                uniforms: SoulOrbBurstUniforms {
+                    color_primary: p_vec,
+                    color_core: c_vec,
+                    params: Vec4::new(0.0, 2.0, glow, p_seed),
+                },
+            });
+            let mut tf = Transform::from_translation(pos + dir * (so.visual_radius * 0.45));
+            if dir.length_squared() > 0.001 {
+                tf.look_to(dir, Vec3::Y);
+            }
+            tf.scale = Vec3::splat(p_scale);
+            commands.spawn((
+                Mesh3d(shard_mesh.clone()),
+                MeshMaterial3d(shard_mat.clone()),
+                tf,
+                SoulOrbBurstParticle {
+                    timer: Timer::from_seconds(p_dur, TimerMode::Once),
+                    vel: dir * spd,
+                    gravity: so.burst_particle_gravity,
+                    drag: 2.2,
+                    start_scale: Vec3::splat(p_scale),
+                    end_scale: Vec3::splat(0.05),
+                    mode: 2.0,
+                    glow,
+                    seed: p_seed,
+                    stretch_along_vel: true,
+                    mat_handle: shard_mat,
+                },
+            ));
+        }
+    }
+
+    for (ent, mut tf, mut p) in &mut particles_q {
+        p.timer.tick(time.delta());
+        if p.timer.is_finished() {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        let frac = p.timer.fraction();
+        let ease = 1.0 - (1.0 - frac).powi(2);
+        p.vel.y -= p.gravity * dt;
+        if p.drag > 0.0 {
+            let damp = (-p.drag * dt).exp();
+            p.vel *= damp;
+        }
+        tf.translation += p.vel * dt;
+        tf.scale = p.start_scale.lerp(p.end_scale, ease);
+        if p.stretch_along_vel && p.vel.length_squared() > 0.04 {
+            tf.look_to(p.vel.normalize(), Vec3::Y);
+        }
+        if let Some(mut mat) = burst_mats.get_mut(&p.mat_handle) {
+            mat.uniforms.params = Vec4::new(frac, p.mode, p.glow, p.seed);
         }
     }
 }

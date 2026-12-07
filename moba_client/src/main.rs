@@ -5670,6 +5670,7 @@ fn client_receive_snapshot_and_sync_system(
         hud_sync.hero_hud.0 = snap.hero.clone();
         hud_sync.remote_players.0 = snap.other_players.clone();
         hud_sync.creeps.0 = snap.creeps.clone();
+        hud_sync.soul_orbs.0 = snap.soul_orbs.clone();
         hud_sync.couriers.0 = snap.couriers.clone();
         hud_sync.top_bar.match_elapsed_secs = snap.match_elapsed_secs;
         hud_sync.top_bar.current_weather = Some(snap.current_weather);
@@ -6049,6 +6050,59 @@ fn client_receive_snapshot_and_sync_system(
             });
             continue;
         }
+        if let GameplayFxEvent::SoulOrbBurst {
+            pos,
+            denied,
+            bonus_gold: _,
+        } = fx
+        {
+            hud_sync.soul_orb_bursts.0.push((pos, denied));
+            if denied {
+                fx_res
+                    .audio_q
+                    .0
+                    .push(audio_client::ClientAudioEvent::SoulOrbDenied { pos });
+            } else {
+                fx_res
+                    .audio_q
+                    .0
+                    .push(audio_client::ClientAudioEvent::SoulOrbClaimed { pos });
+            }
+            if denied {
+                let cam_view_opt = fx_res
+                    .camera_q
+                    .single()
+                    .ok()
+                    .zip(fx_res.windows.single().ok())
+                    .map(|((cam, cam_gt), win)| (cam, cam_gt, Vec2::new(win.width(), win.height())));
+                if let Some((cam, cam_gt, _)) = cam_view_opt {
+                    if let Ok(screen_pos) = cam.world_to_viewport(cam_gt, pos + Vec3::Y * 0.45) {
+                        let d_rgb = config.creeps.soul_orb.deny_burst_color_rgb;
+                        commands.spawn((
+                            FloatingWorldPopup {
+                                world_pos: pos + Vec3::Y * 0.45,
+                                timer: Timer::from_seconds(0.95, TimerMode::Once),
+                            },
+                            Pickable::IGNORE,
+                            GlobalZIndex(175),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(screen_pos.x - 36.0),
+                                top: px(screen_pos.y - 14.0),
+                                ..default()
+                            },
+                            Text::new("DENIED!"),
+                            TextFont {
+                                font_size: FontSize::Px(16.0),
+                                ..default()
+                            },
+                            TextColor(Color::srgb(d_rgb.0, d_rgb.1, d_rgb.2)),
+                        ));
+                    }
+                }
+            }
+            continue;
+        }
         let cam_focus_pos = fx_res
             .camera_ctrl
             .free_look_target
@@ -6374,6 +6428,7 @@ fn spawn_fx_from_server_event(
         }
         GameplayFxEvent::HeroKillFeed { .. } => {}
         GameplayFxEvent::HeroKillAnnouncement { .. } => {}
+        GameplayFxEvent::SoulOrbBurst { .. } => {}
         GameplayFxEvent::LastHitGold { pos, gold } => {
             audio_q.0.push(ClientAudioEvent::LastHitGold);
             let coin_mat = shared_fx.coin_mat.clone();
@@ -11690,6 +11745,8 @@ struct SnapshotHudSyncParams<'w, 's> {
     match_result: ResMut<'w, LatestMatchResult>,
     kill_feed: ResMut<'w, LatestHeroKillFeed>,
     kill_announcer: ResMut<'w, KillAnnouncementBannerQueue>,
+    soul_orbs: ResMut<'w, vfx_client::LatestSoulOrbs>,
+    soul_orb_bursts: ResMut<'w, vfx_client::SoulOrbBurstVfxQueue>,
     chat_state: ResMut<'w, ChatUiState>,
     ping_state: ResMut<'w, ClientPingState>,
     minimap_root_q: Query<'w, 's, Entity, With<MinimapRoot>>,
@@ -16830,7 +16887,7 @@ fn update_kill_announcement_banner_system(
 
     // ترکیب رنگ دینامیک منحصر‌به‌فرد برای هر سطح
     let color_mix = match active.kind {
-        KillAnnouncementKind::Rampage => ((t * 16.0).sin() * 0.5 + 0.5),
+        KillAnnouncementKind::Rampage => (t * 16.0).sin() * 0.5 + 0.5,
         KillAnnouncementKind::UltraKill => ((t * 11.0).sin() * 0.5 + 0.5) * 0.75,
         KillAnnouncementKind::FirstBlood => ((t * 8.0).sin() * 0.5 + 0.5) * 0.55,
         KillAnnouncementKind::TripleKill => ((t * 9.0).sin() * 0.5 + 0.5) * 0.50,

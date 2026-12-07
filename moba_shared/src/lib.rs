@@ -19570,6 +19570,12 @@ fn step_shooting_and_grenade_spawn(
             trauma_add: config.combat.shot_fire_trauma_add,
             trauma_max: config.combat.shot_fire_trauma_max,
         });
+    } else if input.fire_held
+        && world.active_weapon == ActiveWeaponSlot::Primary
+        && world.wall_climb_mountain_index.is_none()
+    {
+        let dur = config.exact_anim_duration("firing_rifle");
+        world.firing_anim_remaining = Some(dur);
     }
 }
 

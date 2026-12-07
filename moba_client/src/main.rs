@@ -4710,22 +4710,23 @@ fn align_weapon_horizontally_system(
 
     let base_tf = model_transform_to_bevy(&active_def.model_transform);
     let aim_tf = model_transform_to_bevy(&active_def.aiming_transform);
+    let effective_aw = if is_pistol { 0.0 } else { aw };
 
-    // درون‌یابی مستقیم و دقیق بین model_transform (حالت عادی) و aiming_transform (حالت تیراندازی)
-    // دقیقاً هم‌ارز ۱:۱ با استودیوی Three.js بدون هیچ چرخش اضافه‌ای روی WeaponRoot
-    let blended_loc = base_tf.translation.lerp(aim_tf.translation, aw);
+    // درون‌یابی مستقیم و دقیق بین model_transform و aiming_transform برای سلاح اصلی،
+    // و اعمال ۱:۱ model_transform برای پیستول (دقیقاً مطابق استودیوی Three.js)
+    let blended_loc = base_tf.translation.lerp(aim_tf.translation, effective_aw);
     weapon_tf.translation = blended_loc + tuner.offset + so;
     weapon_tf.scale = Vec3::splat(tuner.scale);
 
     if !is_pistol {
         for mut slot_tf in &mut primary_slot_query {
             slot_tf.translation = Vec3::ZERO;
-            slot_tf.rotation = base_tf.rotation.slerp(aim_tf.rotation, aw);
-            slot_tf.scale = base_tf.scale.lerp(aim_tf.scale, aw);
+            slot_tf.rotation = base_tf.rotation.slerp(aim_tf.rotation, effective_aw);
+            slot_tf.scale = base_tf.scale.lerp(aim_tf.scale, effective_aw);
         }
     }
 
-    if config.animations.two_hand_ik.use_bone_local_transform && active_def.two_handed {
+    if config.animations.two_hand_ik.use_bone_local_transform {
         weapon_tf.rotation = (user_rot_offset * sprint_rot).normalize();
         return;
     }
@@ -4822,9 +4823,7 @@ fn align_other_weapons_horizontally_system(
 
         weapon_tf.translation = align.local_offset + tuner.offset;
         weapon_tf.scale = Vec3::splat(tuner.scale);
-        if config.animations.two_hand_ik.use_bone_local_transform
-            && rpv_opt.map_or(false, |rpv| rpv.two_handed_active)
-        {
+        if config.animations.two_hand_ik.use_bone_local_transform && rpv_opt.is_some() {
             weapon_tf.rotation = user_rot_offset.normalize();
         } else {
             let desired_world_rot = desired_world_rot
@@ -5225,6 +5224,7 @@ fn weapon_live_calibration_system(
 
 #[derive(SystemParam)]
 struct SampleInputExtraParams<'w, 's> {
+    config: Res<'w, GameConfig>,
     render_state: Res<'w, ClientRenderState>,
     courier_ctrl: ResMut<'w, CourierControlState>,
     inspected: ResMut<'w, InspectedUnit>,
@@ -18871,10 +18871,12 @@ fn compensate_upper_body_hips_twist_system(
     // جبران کامل سه‌محوره (Yaw + Pitch + Roll) چرخش لگن هنگام ترکیب انیمیشن بالاتنه و پایین‌تنه:
     // با ذخیره چرخش کامل لگن مرجع (rifle_aiming_idle) و ضرب معکوس لگن فعلی، بالاتنه در حین
     // راه‌رفتن/دویدن + تیراندازی ۱۰۰٪ مستقل از خمیدگی (Pitch) و پیچش (Yaw/Roll) پایین‌تنه می‌ماند!
+    // ذخیره مرجع لگن فقط از کلیپ‌های واقعی هم‌راستا با جلو روی همین اسکلت (تا چرخش Bind-Pose آرمچر Mixamo دقیق حفظ شود)
     if !render_state.traversal_active
         && (render_state.previous_lower_anim == "rifle_aiming_idle"
+            || render_state.previous_lower_anim == "pistol_run"
             || (render_state.neutral_hips_twist.is_none()
-                && render_state.previous_lower_anim == "idle"))
+                && render_state.previous_lower_anim.ends_with("_forward")))
     {
         render_state.neutral_hips_twist = Some(q_hips_model);
     }

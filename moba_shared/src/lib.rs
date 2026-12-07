@@ -19304,14 +19304,7 @@ fn step_shooting_and_grenade_spawn(
             world.firing_anim_remaining = Some(dur);
             let muzzle_pos = resolve_muzzle_pos(world, input, config, physics_world);
             let to_aim = world.aim_hit_pos - muzzle_pos;
-            let beam_dir = if !world.aim_locked_on_enemy && !input.vertical_aim_held {
-                let flat = Vec3::new(to_aim.x, 0.0, to_aim.z);
-                if flat.length_squared() > config.physics.muzzle_aim_min_dist_sq {
-                    flat.normalize()
-                } else {
-                    world.aim_world_dir
-                }
-            } else if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
+            let beam_dir = if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
                 let mut dir = to_aim.normalize();
                 let max_sin = config.combat.max_vertical_aim_pitch_sin;
                 dir.y = dir.y.clamp(-max_sin, max_sin);
@@ -19375,16 +19368,10 @@ fn step_shooting_and_grenade_spawn(
 
         let muzzle_pos = resolve_muzzle_pos(world, input, config, physics_world);
         let to_aim = world.aim_hit_pos - muzzle_pos;
-        let shot_dir = if !world.aim_locked_on_enemy && !input.vertical_aim_held {
-            let flat = Vec3::new(to_aim.x, 0.0, to_aim.z);
-            if flat.length_squared() > config.physics.muzzle_aim_min_dist_sq {
-                flat.normalize()
-            } else {
-                world.aim_world_dir
-            }
-        } else if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
+        // حرکت مستقیم سه‌بعدی تیر از دقیقاً سر لوله (muzzle_pos) به سمت مرکز نشانه‌گر موس (aim_hit_pos)
+        // در هر ۳۶۰ درجه بدون حذف مؤلفه Y تا هم دقیق از سوراخ لوله خارج شود و هم دقیق به نشانه‌گر بخورد
+        let shot_dir = if to_aim.length_squared() > config.physics.muzzle_aim_min_dist_sq {
             let mut dir = to_aim.normalize();
-            // محدود کردن زاویه عمودی از روی کانفیگ تا تیر بین سطوح بالا و پایین روان حرکت کند
             let max_sin = config.combat.max_vertical_aim_pitch_sin;
             dir.y = dir.y.clamp(-max_sin, max_sin);
             dir.normalize()

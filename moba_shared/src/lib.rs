@@ -10892,6 +10892,7 @@ pub struct PlayerSlotState {
     pub move_input: Vec3,
     pub move_vel_xz: Vec2,
     pub fire_cooldown_remaining: f32,
+    pub other_weapon_fire_cooldown_remaining: f32,
     pub firing_anim_remaining: Option<f32>,
     pub reload_remaining: Option<f32>,
     pub grenade_elapsed_and_duration: Option<(f32, f32)>,
@@ -11138,6 +11139,7 @@ pub struct AuthoritativeWorldState {
     pub move_input: Vec3,
     pub move_vel_xz: Vec2,
     pub fire_cooldown_remaining: f32,
+    pub other_weapon_fire_cooldown_remaining: f32,
     pub firing_anim_remaining: Option<f32>,
     pub reload_remaining: Option<f32>,
     pub grenade_elapsed_and_duration: Option<(f32, f32)>,
@@ -11795,6 +11797,7 @@ impl AuthoritativeWorldState {
             move_input: Vec3::ZERO,
             move_vel_xz: Vec2::ZERO,
             fire_cooldown_remaining: 0.0,
+            other_weapon_fire_cooldown_remaining: 0.0,
             firing_anim_remaining: None,
             reload_remaining: None,
             grenade_elapsed_and_duration: None,
@@ -12433,6 +12436,7 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.move_input, &mut p.move_input);
         std::mem::swap(&mut self.move_vel_xz, &mut p.move_vel_xz);
         std::mem::swap(&mut self.fire_cooldown_remaining, &mut p.fire_cooldown_remaining);
+        std::mem::swap(&mut self.other_weapon_fire_cooldown_remaining, &mut p.other_weapon_fire_cooldown_remaining);
         std::mem::swap(&mut self.firing_anim_remaining, &mut p.firing_anim_remaining);
         std::mem::swap(&mut self.reload_remaining, &mut p.reload_remaining);
         std::mem::swap(&mut self.grenade_elapsed_and_duration, &mut p.grenade_elapsed_and_duration);
@@ -13025,6 +13029,7 @@ impl AuthoritativeWorldState {
                 move_input: Vec3::ZERO,
                 move_vel_xz: Vec2::ZERO,
                 fire_cooldown_remaining: 0.0,
+                other_weapon_fire_cooldown_remaining: 0.0,
                 firing_anim_remaining: None,
                 reload_remaining: None,
                 grenade_elapsed_and_duration: None,
@@ -13318,6 +13323,7 @@ impl AuthoritativeWorldState {
                 move_input: Vec3::ZERO,
                 move_vel_xz: Vec2::ZERO,
                 fire_cooldown_remaining: 0.0,
+                other_weapon_fire_cooldown_remaining: 0.0,
                 firing_anim_remaining: None,
                 reload_remaining: None,
                 grenade_elapsed_and_duration: None,
@@ -14687,6 +14693,8 @@ impl AuthoritativeWorldState {
         self.grenade_charges = hero.grenade.max_charges;
         self.grenade_recharge_remaining = 0.0;
         self.active_weapon = ActiveWeaponSlot::Primary;
+        self.fire_cooldown_remaining = 0.0;
+        self.other_weapon_fire_cooldown_remaining = 0.0;
         self.other_weapon_ammo_in_mag = hero.pistol.magazine_size;
         self.current_move_speed = config.soldier.run_speed * hero.move_speed_multiplier;
         self.fog_of_war = SharedFogOfWar::from_config(config, hero.team);
@@ -17326,6 +17334,8 @@ fn shared_drive_single_player(
             world.target_tracked_total_secs = 0.0;
             world.kinetic_dash_remaining = 0.0;
             world.active_weapon = ActiveWeaponSlot::Primary;
+            world.fire_cooldown_remaining = 0.0;
+            world.other_weapon_fire_cooldown_remaining = 0.0;
             world.beam_charge = world.hero_weapon.beam_max_charge;
             world.ammo_in_mag = if world.hero_weapon.weapon_kind == WeaponKind::ElectricBeam
                 || world.hero_weapon.weapon_kind == WeaponKind::FlameBeam
@@ -17398,9 +17408,14 @@ fn shared_drive_single_player(
             && !world.traversal.is_active
             && world.grenade_elapsed_and_duration.is_none()
         {
-            // ضد تقلب ریلود و ضد اکسپلویت شلیک سریع با تعویض اسلحه: کولدان شلیک هرگز کوتاه‌تر نمی‌شود
+            // هر اسلحه (اصلی و پیستول) کولدان شلیک مستقل دارد؛ با تعویض اسلحه، تایمر دو اسلحه جابه‌جا می‌شود
+            // تا سرعت شلیک یک اسلحه روی دیگری اثر نگذارد و در عین حال با برگشت سریع به اسلحه قبلی نتوان کولدان آن را دور زد
             world.reload_remaining = None;
             world.firing_anim_remaining = None;
+            std::mem::swap(
+                &mut world.fire_cooldown_remaining,
+                &mut world.other_weapon_fire_cooldown_remaining,
+            );
             world.fire_cooldown_remaining = world
                 .fire_cooldown_remaining
                 .max(config.combat.weapon_swap_min_cooldown_secs);
@@ -19435,6 +19450,8 @@ fn step_shooting_and_grenade_spawn(
     dt: f32,
 ) {
     world.fire_cooldown_remaining = (world.fire_cooldown_remaining - dt).max(0.0);
+    world.other_weapon_fire_cooldown_remaining =
+        (world.other_weapon_fire_cooldown_remaining - dt).max(0.0);
     if world.electric_fire_rate_slow_remaining > 0.0 {
         world.electric_fire_rate_slow_remaining = (world.electric_fire_rate_slow_remaining - dt).max(0.0);
         if world.electric_fire_rate_slow_remaining <= 0.0 {

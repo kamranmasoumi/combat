@@ -9947,7 +9947,7 @@ pub fn can_observer_see_point(
     )
 }
 
-pub const FOW_GRID_W: usize = 170;
+pub const FOW_GRID_W: usize = 255;
 pub const FOW_GRID_H: usize = 120;
 
 /// سیستم Fog of War مشترک (Server-Authoritative در moba_shared)

@@ -4232,16 +4232,19 @@ fn update_vfx_lifetimes_system(
 pub fn build_canyon_terrain_and_river_meshes(
     canyon: &moba_shared::CanyonConfig,
     biome: &moba_shared::MapBiomeConfig,
+    terrain_size: (f32, f32),
 ) -> (Mesh, Mesh) {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
 
     let nx: usize = canyon.grid_resolution.0.max(32) as usize;
     let nz: usize = canyon.grid_resolution.1.max(32) as usize;
-    let min_x = -180.0_f32;
-    let max_x = 180.0_f32;
-    let min_z = -120.0_f32;
-    let max_z = 120.0_f32;
+    let half_x = terrain_size.0 * 0.5;
+    let half_z = terrain_size.1 * 0.5;
+    let min_x = -half_x;
+    let max_x = half_x;
+    let min_z = -half_z;
+    let max_z = half_z;
     let dx = (max_x - min_x) / (nx as f32);
     let dz = (max_z - min_z) / (nz as f32);
 

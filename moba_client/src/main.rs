@@ -919,10 +919,10 @@ struct CameraShake {
 }
 
 const MINIMAP_MARGIN_PX: f32 = 16.0;
-const MINIMAP_WIDTH_PX: f32 = 272.0;
-const MINIMAP_HEIGHT_PX: f32 = 192.0;
-const MINIMAP_TEX_W: u32 = 544;
-const MINIMAP_TEX_H: u32 = 384;
+const MINIMAP_WIDTH_PX: f32 = 340.0;
+const MINIMAP_HEIGHT_PX: f32 = 160.0;
+const MINIMAP_TEX_W: u32 = 680;
+const MINIMAP_TEX_H: u32 = 320;
 
 #[derive(Resource)]
 struct CameraControlState {
@@ -1836,7 +1836,7 @@ fn setup_scene(
             });
         } else if plat.id == "terrain_center_mid_strip" {
             let canyon = &config.map.canyon;
-            let (canyon_terrain_mesh, canyon_river_mesh) = build_canyon_terrain_and_river_meshes(canyon, &config.map.biome);
+            let (canyon_terrain_mesh, canyon_river_mesh) = build_canyon_terrain_and_river_meshes(canyon, &config.map.biome, (plat.size.0, plat.size.2));
             let offset_y = -plat.model_transform.location.1;
             let wc = canyon.water_color_rgb;
             let fc = canyon.foam_color_rgb;

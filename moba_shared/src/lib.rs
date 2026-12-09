@@ -17895,9 +17895,8 @@ fn shared_drive_single_player(
                 }
             }
 
-            let can_aim_soul_orb = input.vertical_aim_held
-                && (!config.creeps.soul_orb.pistol_only
-                    || world.active_weapon == ActiveWeaponSlot::Pistol);
+            let can_aim_soul_orb = !config.creeps.soul_orb.pistol_only
+                || world.active_weapon == ActiveWeaponSlot::Pistol;
             if resolved_hit.is_none() && can_aim_soul_orb && !world.soul_orbs.is_empty() {
                 let so = &config.creeps.soul_orb;
                 let orb_aim_rad = so.hit_radius * so.aim_assist_radius_multiplier;
@@ -17922,6 +17921,7 @@ fn shared_drive_single_player(
                 }
                 if let Some((_orb_toi, orb_pos)) = best_orb {
                     resolved_hit = Some(orb_pos);
+                    locked_enemy = true;
                 }
             }
 
@@ -17996,8 +17996,9 @@ fn shared_drive_single_player(
                             resolved_hit = Some(hit.point);
                         }
                     } else {
-                        // حالت پیش‌فرض بدون نگه داشتن X و بدون هدف: شلیک و خط لیزر کاملاً افقی در ارتفاع هیرو
-                        let aim_plane_y = world.soldier_pos.y + config.soldier.aim_plane_height_offset;
+                        // حالت پیش‌فرض بدون نگه داشتن X و بدون هدف: تقاطع اشعه موس با صفحه افقی دقیقاً در ارتفاع سر لوله (muzzle_pos.y)
+                        // تا نقطه لیزر و جهت هیرو (هم برای سلاح اصلی و هم پیستول) دقیقاً روی مرکز نشانه‌گر موس منطبق باشند
+                        let aim_plane_y = resolve_muzzle_pos(world, input, config, physics_world).y;
                         let t = (aim_plane_y - input.aim_ray_origin.y) / ray_dir.y;
                         if t > 0.0 {
                             resolved_hit = Some(input.aim_ray_origin + ray_dir * t);
@@ -18013,15 +18014,15 @@ fn shared_drive_single_player(
                 ) {
                     resolved_hit = Some(water_pt);
                 } else {
-                    let aim_plane_y = world.soldier_pos.y + config.soldier.aim_plane_height_offset;
+                    let aim_plane_y = resolve_muzzle_pos(world, input, config, physics_world).y;
                     let t = (aim_plane_y - input.aim_ray_origin.y) / ray_dir.y;
                     if t > 0.0 {
                         resolved_hit = Some(input.aim_ray_origin + ray_dir * t);
                     }
                 }
             } else {
-                // ج) Fallback به صفحه افقی در صورت عدم برخورد با هندسه نقشه
-                let aim_plane_y = world.soldier_pos.y + config.soldier.aim_plane_height_offset;
+                // ج) Fallback به صفحه افقی در ارتفاع دقیق سر لوله
+                let aim_plane_y = resolve_muzzle_pos(world, input, config, physics_world).y;
                 let t = (aim_plane_y - input.aim_ray_origin.y) / ray_dir.y;
                 if t > 0.0 {
                     resolved_hit = Some(input.aim_ray_origin + ray_dir * t);
@@ -21926,7 +21927,6 @@ fn shared_authoritative_react_system(
                 }
             );
         if step_dist > f32::EPSILON
-            && bullet.fired_with_vertical_aim
             && weapon_allowed_for_orb
             && bullet.owner_slot.is_some()
             && !world.soul_orbs.is_empty()
@@ -24339,7 +24339,8 @@ fn shared_authoritative_react_system(
         }
 
         let mut hit_soul_orb: Option<usize> = None;
-        if beam_vertical_aim && !config.creeps.soul_orb.pistol_only && !world.soul_orbs.is_empty() {
+        let _ = beam_vertical_aim;
+        if !config.creeps.soul_orb.pistol_only && !world.soul_orbs.is_empty() {
             let orb_rad =
                 config.creeps.soul_orb.hit_radius + config.combat.bullet_hit_forgiveness_radius;
             for (o_idx, orb) in world.soul_orbs.iter().enumerate() {

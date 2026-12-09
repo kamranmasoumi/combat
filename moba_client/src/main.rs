@@ -7367,12 +7367,15 @@ fn laser_sight_gizmo_system(
         ),
     >,
 ) {
+    let is_running = render_state.current_locomotion.starts_with("run_")
+        && render_state.current_locomotion != "run_to_dive";
     let hide_laser = !match_flow.is_in_game()
         || spectator.is_spectator
         || grenade_preview.active
         || render_state.is_dead
         || render_state.traversal_active
-        || render_state.current_locomotion == "swimming";
+        || render_state.current_locomotion == "swimming"
+        || is_running;
 
     if hide_laser {
         for (_, mut vis) in &mut core_query {

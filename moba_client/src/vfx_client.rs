@@ -51,6 +51,82 @@ impl Material for WaterSurfaceMaterial {
 }
 
 #[derive(ShaderType, Debug, Clone)]
+pub struct PondWaterUniforms {
+    pub deep_color: Vec4,
+    pub shallow_color: Vec4,
+    pub rim_color: Vec4,
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct PondWaterMaterial {
+    #[uniform(0)]
+    pub uniforms: PondWaterUniforms,
+}
+
+impl Material for PondWaterMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_pond_water.wesl".into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+/// مش دیسک واحد با UV مرکزی (0.5, 0.5) برای رندر شیدر برکه واقع‌گرایانه
+pub fn build_pond_disc_mesh() -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let segs: usize = 64;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segs + 1);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(segs + 1);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(segs + 1);
+    let mut indices: Vec<u32> = Vec::with_capacity(segs * 3);
+
+    positions.push([0.0, 0.0, 0.0]);
+    normals.push([0.0, 1.0, 0.0]);
+    uvs.push([0.5, 0.5]);
+
+    for i in 0..segs {
+        let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        let c = ang.cos();
+        let s = ang.sin();
+        positions.push([c, 0.0, s]);
+        normals.push([0.0, 1.0, 0.0]);
+        uvs.push([0.5 + c * 0.5, 0.5 + s * 0.5]);
+    }
+    for i in 0..segs {
+        let next = if i + 1 == segs { 1 } else { (i + 2) as u32 };
+        indices.push(0);
+        indices.push(next);
+        indices.push((i + 1) as u32);
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+fn update_pond_water_materials_time(
+    time: Res<Time>,
+    mut pond_mats: ResMut<Assets<PondWaterMaterial>>,
+) {
+    let t = time.elapsed_secs();
+    for (_, mat) in pond_mats.iter_mut() {
+        mat.uniforms.params.x = t;
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
 pub struct BulletShaderUniforms {
     pub core_color: Vec4,
     pub edge_color: Vec4,
@@ -1102,6 +1178,8 @@ impl Plugin for MobaVfxPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(HanabiPlugin)
             .add_plugins(MaterialPlugin::<WaterSurfaceMaterial>::default())
+            .add_plugins(MaterialPlugin::<PondWaterMaterial>::default())
+            .add_systems(Update, update_pond_water_materials_time)
             .add_plugins(MaterialPlugin::<VanguardBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<FrostBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<IronBulletMaterial>::default())

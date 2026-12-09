@@ -2853,6 +2853,9 @@ impl GameConfig {
         for item in &self.map.waterfalls {
             check_id(&item.id, "map.waterfalls");
         }
+        for item in &self.map.ponds {
+            check_id(&item.id, "map.ponds");
+        }
         check_id(&self.map.roshan_pit.id, "map.roshan_pit");
         for item in &self.map.swing_points {
             check_id(&item.id, "map.swing_points");
@@ -4951,6 +4954,7 @@ pub struct MapConfig {
     pub ramps: Vec<RampDef>,
     pub river_segments: Vec<RiverSegmentDef>,
     pub waterfalls: Vec<WaterfallDef>,
+    pub ponds: Vec<PondDef>,
     pub roshan_pit: RoshanPitConfig,
     pub swing_points: Vec<SwingPointDef>,
     pub center_bridge: CenterBridgeDef,
@@ -5011,6 +5015,22 @@ pub struct WaterfallDef {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PondDef {
+    pub id: String,
+    pub model_transform: ModelTransformConfig,
+    pub radius_x: f32,
+    pub radius_z: f32,
+    pub depth: f32,
+    pub deep_color_rgb: (f32, f32, f32),
+    pub shallow_color_rgb: (f32, f32, f32),
+    pub rim_color_rgb: (f32, f32, f32),
+    pub lily_density: f32,
+    pub koi_count: u32,
+    pub ripple_speed: f32,
+    pub occlusion_fade_enabled: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CenterBridgeDef {
     pub id: String,
     pub model_path: String,
@@ -5048,6 +5068,8 @@ pub struct AncientDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub team: TeamId,
     pub base_size: (f32, f32, f32),
     pub core_radius: f32,
@@ -5081,6 +5103,8 @@ pub struct BarracksDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub team: TeamId,
     pub lane: LaneId,
     pub kind: BarracksKind,
@@ -5100,6 +5124,8 @@ pub struct TurretDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub team: TeamId,
     pub lane: LaneId,
     pub tier: u8,
@@ -5127,6 +5153,8 @@ pub struct MountainDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub size: (f32, f32, f32),
     pub color_rgb: (f32, f32, f32),
     pub roughness: f32,
@@ -5139,6 +5167,8 @@ pub struct TreeDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub tree_size: TreeSize,
     pub trunk_radius: f32,
     pub trunk_height: f32,
@@ -5184,6 +5214,8 @@ pub struct ObstacleDef {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    #[serde(default)]
+    pub collider_offset: (f32, f32, f32),
     pub kind: CoverKind,
     pub size: (f32, f32, f32),
     pub can_vault: bool,
@@ -6928,6 +6960,23 @@ pub fn sample_water_surface_at(config: &GameConfig, world_pos: Vec3) -> Option<(
         config.map.roshan_pit.outer_radius,
     ) {
         return None;
+    }
+    for pond in &config.map.ponds {
+        let pond_tf = pond.model_transform.to_transform();
+        let pond_pos = pond_tf.translation;
+        let rx = (pond.radius_x * pond_tf.scale.x.abs()).max(0.5);
+        let rz = (pond.radius_z * pond_tf.scale.z.abs()).max(0.5);
+        if world_pos.y < pond_pos.y - pond.depth - 1.5 || world_pos.y > pond_pos.y + 1.2 {
+            continue;
+        }
+        let inv_rot = pond_tf.rotation.inverse();
+        let local = inv_rot * (world_pos - pond_pos);
+        let nx = local.x / rx;
+        let nz = local.z / rz;
+        if nx * nx + nz * nz <= 1.0 {
+            let swim_water_y = pond_pos.y + pond.depth.max(config.physics.deep_water_swim_depth + 0.15);
+            return Some((swim_water_y, Vec2::ZERO));
+        }
     }
     for seg in &config.map.river_segments {
         let seg_tf = seg.model_transform.to_transform();
@@ -9313,6 +9362,12 @@ pub fn entrance_stair_physics_bundle(
     )
 }
 
+#[inline]
+pub fn apply_collider_offset(mut tf: Transform, offset: (f32, f32, f32)) -> Transform {
+    tf.translation += tf.rotation * Vec3::new(offset.0, offset.1, offset.2);
+    tf
+}
+
 pub fn mountain_physics_bundle(
     config: &GameConfig,
     mtn: &MountainDef,
@@ -9325,7 +9380,7 @@ pub fn mountain_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let tf = mtn.model_transform.to_transform();
+    let tf = apply_collider_offset(mtn.model_transform.to_transform(), mtn.collider_offset);
     let s = tf.scale;
     let half = Vec3::new(
         mtn.size.0 * 0.5 * s.x,
@@ -9360,10 +9415,9 @@ pub fn tree_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let mut tf = tree.model_transform.to_transform();
+    let tf = apply_collider_offset(tree.model_transform.to_transform(), tree.collider_offset);
     let s = tf.scale;
     let half_h = tree.trunk_height * 0.5 * s.y;
-    tf.translation.y += half_h;
     let rad = tree.trunk_radius * s.x.max(s.z);
     (
         MapObjectId(tree.id.clone()),
@@ -9394,10 +9448,9 @@ pub fn turret_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let mut tf = turret.model_transform.to_transform();
+    let tf = apply_collider_offset(turret.model_transform.to_transform(), turret.collider_offset);
     let s = tf.scale;
     let half_h = turret.height * 0.5 * s.y;
-    tf.translation.y += half_h;
     let rad = turret.base_radius * s.x.max(s.z);
     (
         MapObjectId(turret.id.clone()),
@@ -9432,14 +9485,13 @@ pub fn barracks_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let mut tf = barrack.model_transform.to_transform();
+    let tf = apply_collider_offset(barrack.model_transform.to_transform(), barrack.collider_offset);
     let s = tf.scale;
     let half = Vec3::new(
         barrack.size.0 * 0.5 * s.x,
         barrack.size.1 * 0.5 * s.y,
         barrack.size.2 * 0.5 * s.z,
     );
-    tf.translation.y += half.y;
     (
         MapObjectId(barrack.id.clone()),
         PhysicsBarracks {
@@ -9473,14 +9525,13 @@ pub fn ancient_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let mut tf = ancient.model_transform.to_transform();
+    let tf = apply_collider_offset(ancient.model_transform.to_transform(), ancient.collider_offset);
     let s = tf.scale;
     let half = Vec3::new(
         ancient.base_size.0 * 0.5 * s.x,
-        (ancient.base_size.1 + ancient.core_height) * 0.5 * s.y,
+        ancient.base_size.1 * 0.5 * s.y,
         ancient.base_size.2 * 0.5 * s.z,
     );
-    tf.translation.y += half.y;
     (
         MapObjectId(ancient.id.clone()),
         PhysicsAncient {
@@ -9511,7 +9562,7 @@ pub fn obstacle_physics_bundle(
     CollisionGroups,
     Transform,
 ) {
-    let tf = obs.model_transform.to_transform();
+    let tf = apply_collider_offset(obs.model_transform.to_transform(), obs.collider_offset);
     let s = tf.scale;
     let half = Vec3::new(
         obs.size.0 * 0.5 * s.x,
@@ -12037,7 +12088,7 @@ impl AuthoritativeWorldState {
                     team: t.team,
                     lane: t.lane,
                     tier: t.tier,
-                    pos: t.model_transform.location_vec(),
+                    pos: apply_collider_offset(t.model_transform.to_transform(), t.collider_offset).translation,
                     height: t.height * t.model_transform.scale_vec().y,
                     hp: t.max_hp,
                     max_hp: t.max_hp,
@@ -12060,7 +12111,7 @@ impl AuthoritativeWorldState {
                     team: b.team,
                     lane: b.lane,
                     kind: b.kind,
-                    pos: b.model_transform.location_vec(),
+                    pos: apply_collider_offset(b.model_transform.to_transform(), b.collider_offset).translation,
                     height: b.size.1 * b.model_transform.scale_vec().y,
                     hp: b.max_hp,
                     max_hp: b.max_hp,
@@ -12078,8 +12129,8 @@ impl AuthoritativeWorldState {
                     index,
                     id: a.id.clone(),
                     team: a.team,
-                    pos: a.model_transform.location_vec(),
-                    height: (a.base_size.1 + a.core_height) * a.model_transform.scale_vec().y,
+                    pos: apply_collider_offset(a.model_transform.to_transform(), a.collider_offset).translation,
+                    height: a.base_size.1 * a.model_transform.scale_vec().y,
                     hp: a.max_hp,
                     max_hp: a.max_hp,
                     armor: a.armor,
@@ -21756,17 +21807,17 @@ fn shared_authoritative_react_system(
                     .turrets
                     .get(idx)
                     .filter(|t| !t.is_dead)
-                    .map(|t| t.pos + Vec3::Y * (t.height * 0.5)),
+                    .map(|t| t.pos),
                 BulletHomingTarget::Barracks(idx) => world
                     .barracks
                     .get(idx)
                     .filter(|b| !b.is_dead)
-                    .map(|b| b.pos + Vec3::Y * (b.height * 0.5)),
+                    .map(|b| b.pos),
                 BulletHomingTarget::Ancient(idx) => world
                     .ancients
                     .get(idx)
                     .filter(|a| !a.is_dead)
-                    .map(|a| a.pos + Vec3::Y * (a.height * 0.5)),
+                    .map(|a| a.pos),
             };
             if let Some(t_pos) = live_target_pos {
                 let to_t = t_pos - old_pos;
@@ -25646,7 +25697,7 @@ fn recompute_team_3d_los_visibility(
         };
         let s = td.model_transform.scale_vec();
         let rad = td.base_radius * s.x.max(s.z) + 0.45;
-        let ground_y = sample_terrain_top_y(config, t.pos.x, t.pos.z).max(t.pos.y);
+        let ground_y = sample_terrain_top_y(config, t.pos.x, t.pos.z);
         let item = (
             Vec3::new(t.pos.x, ground_y, t.pos.z),
             struct_eye,
@@ -25667,8 +25718,9 @@ fn recompute_team_3d_los_visibility(
         let bd = &config.map.barracks[i];
         let s = bd.model_transform.scale_vec();
         let rad = (bd.size.0 * s.x).max(bd.size.2 * s.z) * 0.5 + 0.6;
+        let b_ground_y = sample_terrain_top_y(config, b.pos.x, b.pos.z);
         let item = (
-            b.pos,
+            Vec3::new(b.pos.x, b_ground_y, b.pos.z),
             struct_eye,
             config.map.fow_barracks_vision_range * struct_mult,
             0.0,
@@ -27138,12 +27190,14 @@ fn step_lane_creeps_system(
                     if t_team == my_team || t_dead {
                         continue;
                     }
-                    let edge_dist = (my_pos.distance(t_pos) - t_rad).max(0.0);
+                    let horiz_dist = Vec2::new(my_pos.x - t_pos.x, my_pos.z - t_pos.z).length();
+                    let edge_dist = (horiz_dist - t_rad).max(0.0);
                     if edge_dist <= eff_creep_vision
                         && best_target.map_or(true, |(_, _, bd, _)| edge_dist < bd)
                     {
                         let to_tur = Vec3::new(my_pos.x - t_pos.x, 0.0, my_pos.z - t_pos.z).normalize_or_zero();
-                        let tur_ground_y = sample_terrain_top_y(config, t_pos.x, t_pos.z).max(t_pos.y);
+                        // ارتفاع کف واقعی زمین زیر تاور (بدون .max(t_pos.y) تا بالا بردن ColOff Y باعث خطای دید ارتفاعی نشود)
+                        let tur_ground_y = sample_terrain_top_y(config, t_pos.x, t_pos.z);
                         let tur_edge_pos = Vec3::new(t_pos.x, tur_ground_y, t_pos.z) + to_tur * (t_rad + 0.45);
                         if can_observer_see_point_with_range(
                             physics_world,
@@ -27154,8 +27208,9 @@ fn step_lane_creeps_system(
                             eff_creep_vision,
                             0.0,
                         ) {
-                            let p = Vec3::new(t_pos.x, t_pos.y + t_height * 0.5, t_pos.z);
-                            best_target = Some((p, p, edge_dist, true));
+                            let _ = t_height;
+                            // هدف‌گیری دقیق مرکز کلیدر تاور (نه لبه بالایی آن)
+                            best_target = Some((t_pos, t_pos, edge_dist, true));
                         }
                     }
                 }
@@ -27166,12 +27221,13 @@ fn step_lane_creeps_system(
                     if b_team == my_team || b_dead || b_invuln {
                         continue;
                     }
-                    let edge_dist = (my_pos.distance(b_pos) - b_rad).max(0.0);
+                    let horiz_dist = Vec2::new(my_pos.x - b_pos.x, my_pos.z - b_pos.z).length();
+                    let edge_dist = (horiz_dist - b_rad).max(0.0);
                     if edge_dist <= eff_creep_vision
                         && best_target.map_or(true, |(_, _, bd, _)| edge_dist < bd)
                     {
                         let to_bar = Vec3::new(my_pos.x - b_pos.x, 0.0, my_pos.z - b_pos.z).normalize_or_zero();
-                        let bar_ground_y = sample_terrain_top_y(config, b_pos.x, b_pos.z).max(b_pos.y);
+                        let bar_ground_y = sample_terrain_top_y(config, b_pos.x, b_pos.z);
                         let bar_edge_pos = Vec3::new(b_pos.x, bar_ground_y, b_pos.z) + to_bar * (b_rad * 1.45 + 0.6);
                         if can_observer_see_point_with_range(
                             physics_world,
@@ -27182,8 +27238,8 @@ fn step_lane_creeps_system(
                             eff_creep_vision,
                             0.0,
                         ) {
-                            let p = Vec3::new(b_pos.x, b_pos.y + b_height * 0.5, b_pos.z);
-                            best_target = Some((p, p, edge_dist, true));
+                            let _ = b_height;
+                            best_target = Some((b_pos, b_pos, edge_dist, true));
                         }
                     }
                 }
@@ -27215,12 +27271,13 @@ fn step_lane_creeps_system(
                     if a_team == my_team || a_dead || a_invuln {
                         continue;
                     }
-                    let edge_dist = (my_pos.distance(a_pos) - a_rad).max(0.0);
+                    let horiz_dist = Vec2::new(my_pos.x - a_pos.x, my_pos.z - a_pos.z).length();
+                    let edge_dist = (horiz_dist - a_rad).max(0.0);
                     if edge_dist <= eff_creep_vision
                         && best_target.map_or(true, |(_, _, bd, _)| edge_dist < bd)
                     {
                         let to_anc = Vec3::new(my_pos.x - a_pos.x, 0.0, my_pos.z - a_pos.z).normalize_or_zero();
-                        let anc_ground_y = sample_terrain_top_y(config, a_pos.x, a_pos.z).max(a_pos.y);
+                        let anc_ground_y = sample_terrain_top_y(config, a_pos.x, a_pos.z);
                         let anc_edge_pos = Vec3::new(a_pos.x, anc_ground_y, a_pos.z) + to_anc * (a_rad * 1.45 + 0.6);
                         if can_observer_see_point_with_range(
                             physics_world,
@@ -27231,8 +27288,7 @@ fn step_lane_creeps_system(
                             eff_creep_vision,
                             0.0,
                         ) {
-                            let p = Vec3::new(a_pos.x, a_pos.y + 1.5, a_pos.z);
-                            best_target = Some((p, p, edge_dist, true));
+                            best_target = Some((a_pos, a_pos, edge_dist, true));
                         }
                     }
                 }
@@ -28336,7 +28392,11 @@ fn step_turrets_system(
         // ۲. محافظت Backdoor: دشمن برای ضربه زدن به تاور حتماً باید سرباز لاین زنده در محدوده تاور داشته باشد
         let has_enemy_lane_creeps = if t_def.backdoor_protection_requires_creeps {
             creep_snap.iter().any(|&(c_team, c_pos, c_dead, is_lane_creep)| {
-                !c_dead && is_lane_creep && c_team != my_team && c_team != TeamId::Neutral && c_pos.distance(my_pos) <= backdoor_r
+                !c_dead
+                    && is_lane_creep
+                    && c_team != my_team
+                    && c_team != TeamId::Neutral
+                    && Vec2::new(c_pos.x - my_pos.x, c_pos.z - my_pos.z).length() <= backdoor_r
             })
         } else {
             true
@@ -28775,7 +28835,7 @@ fn step_barracks_system(
                     && is_lane_creep
                     && c_team != my_team
                     && c_team != TeamId::Neutral
-                    && c_pos.distance(my_pos) <= backdoor_r
+                    && Vec2::new(c_pos.x - my_pos.x, c_pos.z - my_pos.z).length() <= backdoor_r
             })
         } else {
             true
@@ -28835,7 +28895,7 @@ fn step_ancients_system(
                     && is_lane_creep
                     && c_team != my_team
                     && c_team != TeamId::Neutral
-                    && c_pos.distance(my_pos) <= backdoor_r
+                    && Vec2::new(c_pos.x - my_pos.x, c_pos.z - my_pos.z).length() <= backdoor_r
             })
         } else {
             true

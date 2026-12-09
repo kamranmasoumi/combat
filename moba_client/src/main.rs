@@ -59,10 +59,11 @@ mod bot_match_client;
 mod demo_client;
 mod pregame_ui;
 mod updater_client;
+mod map_editor;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -135,6 +136,10 @@ fn set_text_if_changed(text: &mut Text, next: &str) {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--map-editor") {
+        map_editor::run_map_editor();
+        return;
+    }
     let (mut config, has_local_config) = load_client_config();
     let (items_config, has_local_items) = load_client_items_config();
     if let Some(build_addr) = option_env!("MOBA_SERVER_ADDR") {
@@ -1386,6 +1391,26 @@ fn glb_model_bundle(
     )
 }
 
+fn glb_model_bundle_with_collider_offset(
+    asset_server: &AssetServer,
+    model_path: &str,
+    model_transform: &ModelTransformConfig,
+    collider_offset: (f32, f32, f32),
+) -> (WorldAssetRoot, Transform, Visibility) {
+    let scene_handle = asset_server.load(format!("{}#Scene0", model_path));
+    let s = model_transform.scale_vec();
+    let local_comp = Vec3::new(
+        -collider_offset.0 / s.x,
+        -collider_offset.1 / s.y,
+        -collider_offset.2 / s.z,
+    );
+    (
+        WorldAssetRoot(scene_handle),
+        Transform::from_translation(local_comp),
+        Visibility::Visible,
+    )
+}
+
 fn spawn_map_object_label(
     commands: &mut Commands,
     show_labels: bool,
@@ -1712,6 +1737,7 @@ fn setup_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
+    mut pond_materials: ResMut<Assets<PondWaterMaterial>>,
     mut vfx_queue: ResMut<VfxEventQueue>,
 ) {
     if initialized.is_some() {
@@ -2057,6 +2083,35 @@ fn setup_scene(
         unlit: true,
         ..default()
     });
+
+    if !config.map.ponds.is_empty() {
+        let pond_mesh = meshes.add(build_pond_disc_mesh());
+        for pond in &config.map.ponds {
+            let mut tf = pond.model_transform.to_transform();
+            tf.translation.y += 0.08;
+            tf.scale = Vec3::new(
+                pond.radius_x * tf.scale.x.abs(),
+                1.0,
+                pond.radius_z * tf.scale.z.abs(),
+            );
+            let mat = pond_materials.add(PondWaterMaterial {
+                uniforms: PondWaterUniforms {
+                    deep_color: Vec4::new(pond.deep_color_rgb.0, pond.deep_color_rgb.1, pond.deep_color_rgb.2, 0.94),
+                    shallow_color: Vec4::new(pond.shallow_color_rgb.0, pond.shallow_color_rgb.1, pond.shallow_color_rgb.2, pond.lily_density),
+                    rim_color: Vec4::new(pond.rim_color_rgb.0, pond.rim_color_rgb.1, pond.rim_color_rgb.2, pond.koi_count as f32),
+                    params: Vec4::new(0.0, pond.ripple_speed, pond.radius_x, pond.radius_z),
+                },
+            });
+            commands.spawn((
+                MapObjectId(pond.id.clone()),
+                Mesh3d(pond_mesh.clone()),
+                MeshMaterial3d(mat),
+                tf,
+                Visibility::Visible,
+                NotShadowCaster,
+            ));
+        }
+    }
 
     for wf in &config.map.waterfalls {
         let tf = wf.model_transform.to_transform();
@@ -2582,8 +2637,7 @@ fn setup_scene(
 
     // ۸. چشمه‌های مقدس پایگاه‌ها (Fountains)
     for ftn in &config.map.fountains {
-        let mut tf = ftn.model_transform.to_transform();
-        tf.translation.y += ftn.rim_height * 0.5 * tf.scale.y;
+        let tf = ftn.model_transform.to_transform();
         let mut ftn_cmds = commands.spawn((
             MapObjectId(ftn.id.clone()),
             tf,
@@ -2624,13 +2678,12 @@ fn setup_scene(
         let anc_ent = anc_cmds.id();
         if check_glb_exists("Ancient", &anc.model_path) {
             anc_cmds.with_children(|parent| {
-                let mut glb = glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &anc.model_path,
                     &anc.model_transform,
-                );
-                glb.1.translation.y = -anc.core_height * 0.5;
-                parent.spawn(glb);
+                    anc.collider_offset,
+                ));
             });
         }
         spawn_map_object_label(&mut commands, config.map.show_object_labels, anc_ent, &anc.id, anc.base_size.1 * 0.5 + anc.core_height + 1.0);
@@ -2655,10 +2708,11 @@ fn setup_scene(
         let tur_ent = tur_cmds.id();
         if check_glb_exists("Turret", &tur.model_path) {
             tur_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &tur.model_path,
                     &tur.model_transform,
+                    tur.collider_offset,
                 ));
             });
         }
@@ -2687,10 +2741,11 @@ fn setup_scene(
         let bar_ent = bar_cmds.id();
         if check_glb_exists("Barracks", &bar.model_path) {
             bar_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &bar.model_path,
                     &bar.model_transform,
+                    bar.collider_offset,
                 ));
             });
         }
@@ -2715,10 +2770,11 @@ fn setup_scene(
         let mtn_ent = mtn_cmds.id();
         if check_glb_exists("Mountain", &mtn.model_path) {
             mtn_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &mtn.model_path,
                     &mtn.model_transform,
+                    mtn.collider_offset,
                 ));
             });
         }
@@ -2740,10 +2796,11 @@ fn setup_scene(
         let tree_ent = tree_cmds.id();
         if check_glb_exists("Tree", &tree.model_path) {
             tree_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &tree.model_path,
                     &tree.model_transform,
+                    tree.collider_offset,
                 ));
             });
         }
@@ -2765,10 +2822,11 @@ fn setup_scene(
         let obs_ent = obs_cmds.id();
         if check_glb_exists("Obstacle", &obs.model_path) {
             obs_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
+                parent.spawn(glb_model_bundle_with_collider_offset(
                     &asset_server,
                     &obs.model_path,
                     &obs.model_transform,
+                    obs.collider_offset,
                 ));
             });
         }
@@ -17881,7 +17939,8 @@ fn update_overhead_turret_bars_system(
         }
         let t_def = &config.map.turrets[ts.index];
         let scaled_h = t_def.height * t_def.model_transform.scale_vec().y;
-        let world_head = t_def.model_transform.location_vec() + Vec3::Y * (scaled_h.max(3.5) + 1.2);
+        let col_center = moba_shared::apply_collider_offset(t_def.model_transform.to_transform(), t_def.collider_offset).translation;
+        let world_head = col_center + Vec3::Y * (scaled_h * 0.5 + 1.4);
         if let Ok(sp) = camera.world_to_viewport(cam_gtf, world_head) {
             node.display = Display::Flex;
             node.left = px(sp.x - 48.0);
@@ -18071,7 +18130,8 @@ fn update_overhead_barracks_bars_system(
         }
         let b_def = &config.map.barracks[bs.index];
         let scaled_h = b_def.size.1 * b_def.model_transform.scale_vec().y;
-        let world_head = b_def.model_transform.location_vec() + Vec3::Y * (scaled_h + 1.4);
+        let col_center = moba_shared::apply_collider_offset(b_def.model_transform.to_transform(), b_def.collider_offset).translation;
+        let world_head = col_center + Vec3::Y * (scaled_h * 0.5 + 1.4);
         if let Ok(sp) = camera.world_to_viewport(cam_gtf, world_head) {
             node.display = Display::Flex;
             node.left = px(sp.x - 46.0);
@@ -18344,7 +18404,9 @@ fn update_overhead_ancients_bars_system(
             continue;
         }
         let a_def = &config.map.ancients[asnap.index];
-        let world_head = a_def.model_transform.location_vec() + Vec3::Y * a_def.hp_bar_height_offset;
+        let col_center = moba_shared::apply_collider_offset(a_def.model_transform.to_transform(), a_def.collider_offset).translation;
+        let ground_y = moba_shared::sample_terrain_top_y(&config, col_center.x, col_center.z);
+        let world_head = Vec3::new(col_center.x, ground_y + a_def.hp_bar_height_offset, col_center.z);
         if let Ok(sp) = camera.world_to_viewport(cam_gtf, world_head) {
             node.display = Display::Flex;
             node.left = px(sp.x - 68.0);
@@ -20456,18 +20518,24 @@ fn hover_ally_highlight_system(
             }
         }
         for td in &config.map.turrets {
-            if td.team == my_team && ray_point_distance(ray.origin, rd, td.model_transform.location_vec() + Vec3::Y * 2.5).0 <= 3.2 {
-                return Some((td.model_transform.location_vec() + Vec3::Y * 0.15, 2.8));
+            let c = moba_shared::apply_collider_offset(td.model_transform.to_transform(), td.collider_offset).translation;
+            if td.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 3.4 {
+                let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
+                return Some((Vec3::new(c.x, gy + 0.15, c.z), 2.8));
             }
         }
         for bd in &config.map.barracks {
-            if bd.team == my_team && ray_point_distance(ray.origin, rd, bd.model_transform.location_vec() + Vec3::Y * 1.8).0 <= 3.5 {
-                return Some((bd.model_transform.location_vec() + Vec3::Y * 0.15, 3.2));
+            let c = moba_shared::apply_collider_offset(bd.model_transform.to_transform(), bd.collider_offset).translation;
+            if bd.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 3.8 {
+                let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
+                return Some((Vec3::new(c.x, gy + 0.15, c.z), 3.2));
             }
         }
         for ad in &config.map.ancients {
-            if ad.team == my_team && ray_point_distance(ray.origin, rd, ad.model_transform.location_vec() + Vec3::Y * 2.5).0 <= 4.5 {
-                return Some((ad.model_transform.location_vec() + Vec3::Y * 0.15, 4.2));
+            let c = moba_shared::apply_collider_offset(ad.model_transform.to_transform(), ad.collider_offset).translation;
+            if ad.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 5.5 {
+                let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
+                return Some((Vec3::new(c.x, gy + 0.15, c.z), 4.6));
             }
         }
         None

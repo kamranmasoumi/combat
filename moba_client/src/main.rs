@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use bevy::animation::AnimatedBy;
+use bevy::animation::{AnimatedBy, AnimationTargetId};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::input::ButtonState;
@@ -607,6 +607,9 @@ struct UpperBodyAnimationPlayer;
 struct SoldierHipsBone;
 
 #[derive(Component)]
+struct SoldierUpperHipsRef;
+
+#[derive(Component)]
 struct SoldierSpineRootBone;
 
 #[derive(Component)]
@@ -632,7 +635,7 @@ struct LeftArmIkChain {
 #[derive(Component)]
 struct AttachedWeaponKind {
     hero_id: String,
-    active_kind: WeaponKind,
+    active_slot: ActiveWeaponSlot,
 }
 
 #[derive(Component)]
@@ -1232,7 +1235,6 @@ struct ClientRenderState {
     current_locomotion: String,
     previous_lower_anim: String,
     previous_upper_anim: String,
-    neutral_hips_twist: Option<Quat>,
     smoothed_aim_pitch: f32,
     prev_soldier_pos: Vec3,
     smoothed_ground_speed_xz: f32,
@@ -1288,7 +1290,6 @@ impl ClientRenderState {
             current_locomotion: "idle".to_string(),
             previous_lower_anim: String::new(),
             previous_upper_anim: String::new(),
-            neutral_hips_twist: None,
             smoothed_aim_pitch: 0.0,
             prev_soldier_pos: spawn_pos,
             smoothed_ground_speed_xz: 0.0,
@@ -4178,6 +4179,7 @@ fn load_gltf_and_build_graph(
     assets_ready: Option<Res<SoldierAnimationAssets>>,
     old_soldier_q: Query<Entity, With<SoldierMarker>>,
     old_upper_q: Query<Entity, With<UpperBodyAnimationPlayer>>,
+    old_upper_hips_ref_q: Query<Entity, With<SoldierUpperHipsRef>>,
 ) {
     let selected_hero_opt = resolve_local_selected_hero(&config, &match_flow, &hero_hud);
     let desired_hero_id = selected_hero_opt
@@ -4241,11 +4243,13 @@ fn load_gltf_and_build_graph(
     for ent in &old_upper_q {
         safe_despawn(&mut commands, ent);
     }
+    for ent in &old_upper_hips_ref_q {
+        safe_despawn(&mut commands, ent);
+    }
     weapon_status.attached = false;
     weapon_status.hand_entity = None;
     render_state.previous_lower_anim.clear();
     render_state.previous_upper_anim.clear();
-    render_state.neutral_hips_twist = None;
 
     let graph_handle = animation_graphs.add(graph);
     commands.insert_resource(SoldierAnimationAssets {
@@ -4325,7 +4329,8 @@ fn attach_split_body_animation_graphs(
     all_players_query: Query<(Entity, Option<&AnimationGraphHandle>, Option<&LowerBodyAnimationPlayer>), With<AnimationPlayer>>,
     soldier_marker_query: Query<Entity, With<SoldierMarker>>,
     upper_player_query: Query<Entity, With<UpperBodyAnimationPlayer>>,
-    mut target_query: Query<(Entity, &mut AnimatedBy)>,
+    upper_hips_ref_query: Query<(Entity, &AnimationTargetId, &AnimatedBy), With<SoldierUpperHipsRef>>,
+    mut target_query: Query<(Entity, &mut AnimatedBy, Option<&AnimationTargetId>, &Transform), Without<SoldierUpperHipsRef>>,
     names_query: Query<&Name>,
     parents_query: Query<&ChildOf>,
     anim_assets: Option<Res<SoldierAnimationAssets>>,
@@ -4377,12 +4382,28 @@ fn attach_split_body_animation_graphs(
     };
 
     // اصلاح خودکار استخوان‌های بالاتنه حتی اگر با تأخیر لود شده باشند
-    for (bone_entity, mut animated_by) in &mut target_query {
+    for (bone_entity, mut animated_by, target_id_opt, bone_tf) in &mut target_query {
         if animated_by.0 == lower_player_entity {
             if let Ok(bname) = names_query.get(bone_entity) {
                 let ln = bname.as_str().to_lowercase();
                 if ln.contains("hips") || ln.contains("pelvis") {
                     commands.entity(bone_entity).insert(SoldierHipsBone);
+                    if let Some(&hips_target_id) = target_id_opt {
+                        let has_matching_ref = upper_hips_ref_query.iter().any(|(_, tid, ab)| {
+                            *tid == hips_target_id && ab.0 == upper_player_entity
+                        });
+                        if !has_matching_ref {
+                            for (old_ref, _, _) in &upper_hips_ref_query {
+                                safe_despawn(&mut commands, old_ref);
+                            }
+                            commands.spawn((
+                                SoldierUpperHipsRef,
+                                hips_target_id,
+                                AnimatedBy(upper_player_entity),
+                                *bone_tf,
+                            ));
+                        }
+                    }
                 }
             }
             if is_upper_body_in_hierarchy(bone_entity, &names_query, &parents_query) {
@@ -4486,7 +4507,8 @@ fn attach_weapon_to_left_hand(
         None
     };
 
-    let is_pistol = hero_state.0.weapon_kind == WeaponKind::Pistol;
+    let active_slot = hero_state.0.active_weapon;
+    let is_pistol = active_slot == ActiveWeaponSlot::Pistol;
     let mut existing_valid_root: Option<Entity> = None;
     for (w_ent, mut attached_info) in &mut wq.existing_weapon_q {
         if attached_info.hero_id != hero_state.0.hero_id {
@@ -4496,8 +4518,8 @@ fn attach_weapon_to_left_hand(
             status.hand_entity = None;
         } else {
             existing_valid_root = Some(w_ent);
-            if attached_info.active_kind != hero_state.0.weapon_kind {
-                attached_info.active_kind = hero_state.0.weapon_kind;
+            if attached_info.active_slot != active_slot {
+                attached_info.active_slot = active_slot;
                 let mut primary_slot_ent_opt = None;
                 for (e, mut v) in &mut wq.primary_vis_q {
                     *v = if is_pistol { Visibility::Hidden } else { Visibility::Inherited };
@@ -4557,7 +4579,6 @@ fn attach_weapon_to_left_hand(
         return;
     };
 
-    let weapon_kind = hero_state.0.weapon_kind;
     let m_off = config.weapon_tuner.muzzle_local_offset;
     let primary_def = &hero_cfg.weapon_models.primary;
     let pistol_def = &hero_cfg.weapon_models.pistol;
@@ -4579,7 +4600,7 @@ fn attach_weapon_to_left_hand(
                 WeaponRoot,
                 AttachedWeaponKind {
                     hero_id: hero_state.0.hero_id.clone(),
-                    active_kind: weapon_kind,
+                    active_slot,
                 },
                 Transform {
                     translation: tuner.offset,
@@ -4665,7 +4686,14 @@ fn attach_weapon_to_left_hand(
 fn compute_world_affine_ro(
     entity: Entity,
     parents_q: &Query<&ChildOf>,
-    tf_q: &Query<&Transform, (Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+    tf_q: &Query<
+        &Transform,
+        (
+            Without<WeaponRoot>,
+            Without<PrimaryWeaponVisualSlot>,
+            Without<PistolWeaponVisualSlot>,
+        ),
+    >,
 ) -> bevy::math::Affine3A {
     let mut chain = Vec::with_capacity(16);
     let mut cur = entity;
@@ -4693,11 +4721,49 @@ fn align_weapon_horizontally_system(
     status: Res<WeaponAttachmentStatus>,
     tuner: Res<WeaponTuner>,
     mut render_state: ResMut<ClientRenderState>,
-    soldier_query: Query<(Entity, &Transform, Option<&LeftArmIkChain>), (With<SoldierMarker>, Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
+    mut last_weapon_slot: Local<Option<ActiveWeaponSlot>>,
+    soldier_query: Query<
+        (Entity, &Transform, Option<&LeftArmIkChain>),
+        (
+            With<SoldierMarker>,
+            Without<WeaponRoot>,
+            Without<PrimaryWeaponVisualSlot>,
+            Without<PistolWeaponVisualSlot>,
+        ),
+    >,
     parents_query: Query<&ChildOf>,
-    transforms_query: Query<&Transform, (Without<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
-    mut weapon_query: Query<&mut Transform, (With<WeaponRoot>, Without<PrimaryWeaponVisualSlot>)>,
-    mut primary_slot_query: Query<&mut Transform, (With<PrimaryWeaponVisualSlot>, Without<WeaponRoot>)>,
+    transforms_query: Query<
+        &Transform,
+        (
+            Without<WeaponRoot>,
+            Without<PrimaryWeaponVisualSlot>,
+            Without<PistolWeaponVisualSlot>,
+        ),
+    >,
+    mut weapon_query: Query<
+        &mut Transform,
+        (
+            With<WeaponRoot>,
+            Without<PrimaryWeaponVisualSlot>,
+            Without<PistolWeaponVisualSlot>,
+        ),
+    >,
+    mut primary_slot_query: Query<
+        &mut Transform,
+        (
+            With<PrimaryWeaponVisualSlot>,
+            Without<WeaponRoot>,
+            Without<PistolWeaponVisualSlot>,
+        ),
+    >,
+    mut pistol_slot_query: Query<
+        &mut Transform,
+        (
+            With<PistolWeaponVisualSlot>,
+            Without<WeaponRoot>,
+            Without<PrimaryWeaponVisualSlot>,
+        ),
+    >,
 ) {
     let Some(hand_entity) = status.hand_entity else { return };
     let Ok((soldier_ent, soldier_tf, ik_chain_opt)) = soldier_query.single() else { return };
@@ -4713,7 +4779,8 @@ fn align_weapon_horizontally_system(
     }
 
     let hero_cfg = config.hero_by_id(&hero_state.0.hero_id);
-    let is_pistol = hero_state.0.weapon_kind == WeaponKind::Pistol;
+    let active_slot = hero_state.0.active_weapon;
+    let is_pistol = active_slot == ActiveWeaponSlot::Pistol;
     let active_def = if is_pistol {
         &hero_cfg.weapon_models.pistol
     } else {
@@ -4729,6 +4796,7 @@ fn align_weapon_horizontally_system(
         && render_state.current_locomotion != "treading_water";
 
     let is_sprint_pose = status.attached_right_hand
+        && !is_pistol
         && render_state.upper_action == UpperBodyAction::None
         && render_state.current_locomotion.starts_with("run_");
 
@@ -4758,32 +4826,46 @@ fn align_weapon_horizontally_system(
         Vec3::ZERO
     };
     let _ = soldier_ent;
-    let is_aiming_rifle = active_def.two_handed
-        && render_state.upper_action == UpperBodyAction::FiringRifle
+
+    // اعمال دقیق حالت عادی (model_transform) و تیراندازی (aiming_transform) برای هر دو سلاح اصلی و پیستول
+    let is_firing_pose = render_state.upper_action == UpperBodyAction::FiringRifle
         && !render_state.is_dead
         && !render_state.traversal_active;
-    let aim_target_w = if is_aiming_rifle { 1.0 } else { 0.0 };
-    let aim_alpha = (1.0
-        - (-config.animations.two_hand_ik.aiming_pose_blend_hz * time.delta_secs()).exp())
-        .clamp(0.0, 1.0);
-    render_state.aiming_pose_weight += (aim_target_w - render_state.aiming_pose_weight) * aim_alpha;
+    let aim_target_w = if is_firing_pose { 1.0 } else { 0.0 };
+
+    // هنگام تعویض سلاح، وزن ترکیب بلافاصله به حالت سلاح جدید Snap می‌شود تا زاویه سلاح قبلی نشت نکند
+    if *last_weapon_slot != Some(active_slot) {
+        *last_weapon_slot = Some(active_slot);
+        render_state.aiming_pose_weight = aim_target_w;
+    } else {
+        let aim_alpha = (1.0
+            - (-config.animations.two_hand_ik.aiming_pose_blend_hz * time.delta_secs()).exp())
+            .clamp(0.0, 1.0);
+        render_state.aiming_pose_weight += (aim_target_w - render_state.aiming_pose_weight) * aim_alpha;
+    }
     let aw = render_state.aiming_pose_weight.clamp(0.0, 1.0);
 
     let base_tf = model_transform_to_bevy(&active_def.model_transform);
     let aim_tf = model_transform_to_bevy(&active_def.aiming_transform);
-    let effective_aw = if is_pistol { 0.0 } else { aw };
 
-    // درون‌یابی مستقیم و دقیق بین model_transform و aiming_transform برای سلاح اصلی،
-    // و اعمال ۱:۱ model_transform برای پیستول (دقیقاً مطابق استودیوی Three.js)
-    let blended_loc = base_tf.translation.lerp(aim_tf.translation, effective_aw);
+    // درون‌یابی دقیق بین model_transform و aiming_transform برای هر دو سلاح اصلی و پیستول
+    let blended_loc = base_tf.translation.lerp(aim_tf.translation, aw);
     weapon_tf.translation = blended_loc + tuner.offset + so;
     weapon_tf.scale = Vec3::splat(tuner.scale);
 
-    if !is_pistol {
+    let target_rot = base_tf.rotation.slerp(aim_tf.rotation, aw);
+    let target_scale = base_tf.scale.lerp(aim_tf.scale, aw);
+    if is_pistol {
+        for mut slot_tf in &mut pistol_slot_query {
+            slot_tf.translation = Vec3::ZERO;
+            slot_tf.rotation = target_rot;
+            slot_tf.scale = target_scale;
+        }
+    } else {
         for mut slot_tf in &mut primary_slot_query {
             slot_tf.translation = Vec3::ZERO;
-            slot_tf.rotation = base_tf.rotation.slerp(aim_tf.rotation, effective_aw);
-            slot_tf.scale = base_tf.scale.lerp(aim_tf.scale, effective_aw);
+            slot_tf.rotation = target_rot;
+            slot_tf.scale = target_scale;
         }
     }
 
@@ -4835,6 +4917,7 @@ struct HorizontalWeaponAlign {
     root_entity: Entity,
     hand_entity: Entity,
     local_offset: Vec3,
+    use_bone_local: bool,
 }
 
 fn align_other_weapons_horizontally_system(
@@ -4884,7 +4967,7 @@ fn align_other_weapons_horizontally_system(
 
         weapon_tf.translation = align.local_offset + tuner.offset;
         weapon_tf.scale = Vec3::splat(tuner.scale);
-        if config.animations.two_hand_ik.use_bone_local_transform && rpv_opt.is_some() {
+        if config.animations.two_hand_ik.use_bone_local_transform && align.use_bone_local {
             weapon_tf.rotation = user_rot_offset.normalize();
         } else {
             let desired_world_rot = desired_world_rot
@@ -5122,7 +5205,7 @@ fn solve_two_hand_weapon_ik_system(
     // الف) حل IK دو دست برای بازیکن محلی (SoldierMarker)
     if let Ok((soldier_ent, chain_opt)) = soldier_q.single_mut() {
         let hero_cfg = config.hero_by_id(&hero_state.0.hero_id);
-        let active_def = if hero_state.0.weapon_kind == WeaponKind::Pistol {
+        let active_def = if hero_state.0.active_weapon == ActiveWeaponSlot::Pistol {
             &hero_cfg.weapon_models.pistol
         } else {
             &hero_cfg.weapon_models.primary
@@ -12403,7 +12486,10 @@ fn spawn_showcase_weapon_on_hand(
             wm.model_path
         );
         let mut glb = glb_model_bundle(asset_server, &wm.model_path, &wm.model_transform);
-        glb.1 = model_transform_to_bevy(&wm.model_transform);
+        let mut glb_tf = model_transform_to_bevy(&wm.model_transform);
+        let loc = wm.model_transform.location;
+        glb_tf.translation = Vec3::ZERO;
+        glb.1 = glb_tf;
         commands
             .entity(hand_ent)
             .insert(ShowcaseWeaponAttached)
@@ -12413,9 +12499,11 @@ fn spawn_showcase_weapon_on_hand(
                         HorizontalWeaponAlign {
                             root_entity: root_ent,
                             hand_entity: hand_ent,
-                            local_offset: Vec3::ZERO,
+                            local_offset: Vec3::new(loc.0, loc.1, loc.2),
+                            use_bone_local: true,
                         },
-                        Transform::from_scale(Vec3::splat(tuner.initial_scale)),
+                        Transform::from_xyz(loc.0, loc.1, loc.2)
+                            .with_scale(Vec3::splat(tuner.initial_scale)),
                         Visibility::Visible,
                     ))
                     .with_children(|w| {
@@ -12628,16 +12716,13 @@ fn hero_preview_system(
                 }
                 if let Ok((h_ent, name)) = sc.hand_query.get(desc) {
                     let n = name.as_str().to_lowercase();
-                    let is_left = n.contains("left") || n.contains("_l") || n.contains(".l") || n.contains("l_");
+                    let is_right = n.contains("right") || n.contains("_r") || n.contains(".r") || n.contains("r_");
                     let is_hand = n.contains("hand") || n.contains("wrist") || n.contains("palm");
                     let is_finger = n.contains("thumb") || n.contains("index") || n.contains("middle")
                         || n.contains("ring") || n.contains("pinky") || n.contains("finger") || n.contains("twist");
-                    if is_hand && is_left && !is_finger {
-                        let wm = config
-                            .heroes
-                            .iter()
-                            .find(|h| h.weapon.weapon_kind == prev_root.weapon_kind)
-                            .map(|h| &h.weapon_models.primary);
+                    if is_hand && is_right && !is_finger {
+                        let _ = prev_root;
+                        let wm = Some(&hero.weapon_models.primary);
                         spawn_showcase_weapon_on_hand(
                             &mut commands,
                             root_ent,
@@ -12736,11 +12821,11 @@ fn hero_preview_system(
                 }
                 if let Ok((h_ent, name)) = sc.hand_query.get(desc) {
                     let n = name.as_str().to_lowercase();
-                    let is_left = n.contains("left") || n.contains("_l") || n.contains(".l") || n.contains("l_");
+                    let is_right = n.contains("right") || n.contains("_r") || n.contains(".r") || n.contains("r_");
                     let is_hand = n.contains("hand") || n.contains("wrist") || n.contains("palm");
                     let is_finger = n.contains("thumb") || n.contains("index") || n.contains("middle")
                         || n.contains("ring") || n.contains("pinky") || n.contains("finger") || n.contains("twist");
-                    if is_hand && is_left && !is_finger {
+                    if is_hand && is_right && !is_finger {
                         let wm = config
                             .heroes
                             .iter()
@@ -14671,6 +14756,7 @@ fn sync_remote_players_system(
                                                 root_entity: root_ent,
                                                 hand_entity: h_ent,
                                                 local_offset: Vec3::new(rp_loc.0, rp_loc.1, rp_loc.2),
+                                                use_bone_local: true,
                                             },
                                             Transform::from_xyz(rp_loc.0, rp_loc.1, rp_loc.2)
                                                 .with_scale(Vec3::splat(res.config.weapon_tuner.initial_scale)),
@@ -15304,6 +15390,7 @@ fn spawn_creep_rifle_on_hand(
                     root_entity: root_ent,
                     hand_entity: hand_ent,
                     local_offset: Vec3::ZERO,
+                    use_bone_local: false,
                 },
                 root_tf,
                 Visibility::Visible,
@@ -19523,15 +19610,6 @@ fn update_hero_stamina_hud_system(
 }
 
 
-fn twist_around_y(q: Quat) -> Quat {
-    let t = Quat::from_xyzw(0.0, q.y, 0.0, q.w);
-    if t.length_squared() > 1e-8 {
-        t.normalize()
-    } else {
-        Quat::IDENTITY
-    }
-}
-
 fn model_space_rot_to_soldier_root(
     start_entity: Entity,
     soldier_marker_q: &Query<(), With<SoldierMarker>>,
@@ -19565,8 +19643,12 @@ fn compensate_upper_body_hips_twist_system(
     soldier_marker_q: Query<(), With<SoldierMarker>>,
     parents_q: Query<&ChildOf>,
     hips_q: Query<Entity, (With<SoldierHipsBone>, Without<SoldierSpineRootBone>)>,
+    upper_hips_ref_q: Query<&Transform, (With<SoldierUpperHipsRef>, Without<SoldierSpineRootBone>)>,
     tf_q: Query<&Transform, Without<SoldierSpineRootBone>>,
-    mut spine_q: Query<(Entity, &mut Transform), (With<SoldierSpineRootBone>, Without<SoldierHipsBone>)>,
+    mut spine_q: Query<
+        (Entity, &mut Transform),
+        (With<SoldierSpineRootBone>, Without<SoldierHipsBone>, Without<SoldierUpperHipsRef>),
+    >,
 ) {
     if !match_flow.is_in_game() {
         return;
@@ -19585,24 +19667,22 @@ fn compensate_upper_body_hips_twist_system(
         q_hips_model
     };
 
-    // جبران کامل سه‌محوره (Yaw + Pitch + Roll) چرخش لگن هنگام ترکیب انیمیشن بالاتنه و پایین‌تنه:
-    // با ذخیره چرخش کامل لگن مرجع (rifle_aiming_idle) و ضرب معکوس لگن فعلی، بالاتنه در حین
-    // راه‌رفتن/دویدن + تیراندازی ۱۰۰٪ مستقل از خمیدگی (Pitch) و پیچش (Yaw/Roll) پایین‌تنه می‌ماند!
-    // ذخیره مرجع لگن فقط از کلیپ‌های واقعی هم‌راستا با جلو روی همین اسکلت (تا چرخش Bind-Pose آرمچر Mixamo دقیق حفظ شود)
+    // جبران ۱۰۰٪ دقیق چرخش لگن هنگام ترکیب انیمیشن بالاتنه و پایین‌تنه (مثلاً pistol_run روی بالاتنه + idle/walk/run روی پایین‌تنه):
+    // موجودیت SoldierUpperHipsRef دقیقاً همان چرخش لگنِ کلیپِ بالاتنه (شامل Blend لحظه‌ای) را از UpperBodyAnimationPlayer دریافت می‌کند.
+    // بنابراین اختلاف (q_hips_upper_model * q_hips_lower_model.inverse()) روی Spine اعمال شده و زاویه بالاتنه، دست راست و اسلحه
+    // در تمام حالات (ایستاده، حرکت به هر جهت، تیراندازی و تعویض سلاح) دقیقاً ۱ به ۱ مطابق Three.js خواهد بود.
     if !render_state.traversal_active
-        && (render_state.previous_lower_anim == "rifle_aiming_idle"
-            || render_state.previous_lower_anim == "pistol_run"
-            || (render_state.neutral_hips_twist.is_none()
-                && render_state.previous_lower_anim.ends_with("_forward")))
-    {
-        render_state.neutral_hips_twist = Some(q_hips_model);
-    }
-
-    if !render_state.traversal_active
+        && !render_state.previous_upper_anim.is_empty()
         && render_state.previous_upper_anim != render_state.previous_lower_anim
     {
-        if let Some(neutral_hips_rot) = render_state.neutral_hips_twist {
-            let mut delta_rot = neutral_hips_rot * q_hips_model.inverse();
+        if let Ok(upper_hips_ref_tf) = upper_hips_ref_q.single() {
+            let q_hips_parent_model = if let Ok(parent) = parents_q.get(hips_ent) {
+                model_space_rot_to_soldier_root(parent.parent(), &soldier_marker_q, &parents_q, &tf_q)
+            } else {
+                Quat::IDENTITY
+            };
+            let q_hips_upper_model = (q_hips_parent_model * upper_hips_ref_tf.rotation).normalize();
+            let mut delta_rot = q_hips_upper_model * q_hips_model.inverse();
             if delta_rot.w < 0.0 {
                 delta_rot = -delta_rot;
             }

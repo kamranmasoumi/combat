@@ -19,6 +19,39 @@ use std::collections::HashMap;
 // -----------------------------------------------------------------------------
 
 #[derive(ShaderType, Debug, Clone)]
+pub struct FogOfWarVolumeUniforms {
+    /// x: map_width, y: map_height, z: unused, w: unused
+    pub map_size: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct FogOfWarVolumeMaterial {
+    #[uniform(0)]
+    pub uniforms: FogOfWarVolumeUniforms,
+    #[texture(1)]
+    #[sampler(2)]
+    pub fog_tex: Handle<Image>,
+}
+
+impl Material for FogOfWarVolumeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/fog_of_war.wesl".into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
 pub struct WaterUniforms {
     pub base_color: Vec4,
     pub foam_color: Vec4,
@@ -1177,6 +1210,7 @@ pub struct MobaVfxPlugin;
 impl Plugin for MobaVfxPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(HanabiPlugin)
+            .add_plugins(MaterialPlugin::<FogOfWarVolumeMaterial>::default())
             .add_plugins(MaterialPlugin::<WaterSurfaceMaterial>::default())
             .add_plugins(MaterialPlugin::<PondWaterMaterial>::default())
             .add_systems(Update, update_pond_water_materials_time)
@@ -4311,6 +4345,7 @@ pub fn build_canyon_terrain_and_river_meshes(
     canyon: &moba_shared::CanyonConfig,
     biome: &moba_shared::MapBiomeConfig,
     terrain_size: (f32, f32),
+    elevation_zones: &[moba_shared::ElevationZoneDef],
 ) -> (Mesh, Mesh) {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
@@ -4331,13 +4366,20 @@ pub fn build_canyon_terrain_and_river_meshes(
     let v_count = cols * rows;
 
     // پیش‌محاسبه فاصله دقیق لبه دره (canyon_edge_distance > 0 یعنی داخل دره) در تمام گره‌های شبکه
+    let has_depressed_zones = elevation_zones
+        .iter()
+        .any(|z| z.vertices.len() >= 3 && z.elevation < -0.05);
     let mut edge_dists: Vec<f32> = Vec::with_capacity(v_count);
+    let mut dep_dists: Vec<f32> = Vec::with_capacity(if has_depressed_zones { v_count } else { 0 });
     let mut grid_heights: Vec<f32> = Vec::with_capacity(v_count);
     for iz in 0..rows {
         let z = min_z + (iz as f32) * dz;
         for ix in 0..cols {
             let x = min_x + (ix as f32) * dx;
             edge_dists.push(moba_shared::canyon_edge_distance(canyon, x, z));
+            if has_depressed_zones {
+                dep_dists.push(moba_shared::sample_depressed_zones_edge_distance(elevation_zones, x, z));
+            }
             grid_heights.push(moba_shared::canyon_sample_height(canyon, x, z));
         }
     }
@@ -4608,7 +4650,81 @@ pub fn build_canyon_terrain_and_river_meshes(
         }
     };
 
-    // اشتراک‌گذاری رئوس برای سلول‌های کاملاً غیرمرزی جهت سبکی حافظه + برش دقیق منحنی برای سلول‌های مرزی دره
+    // برش دقیق سلول‌های مرزی مناطق گود سفارشی (elevation < -0.05) از سطح زمین y=0
+    let emit_depressed_cutout_cell = |positions: &mut Vec<[f32; 3]>,
+                                      normals: &mut Vec<[f32; 3]>,
+                                      uvs: &mut Vec<[f32; 2]>,
+                                      colors: &mut Vec<[f32; 4]>,
+                                      indices: &mut Vec<u32>,
+                                      x0: f32,
+                                      z0: f32,
+                                      x1: f32,
+                                      z1: f32| {
+        let c = [
+            Vec2::new(x0, z0),
+            Vec2::new(x0, z1),
+            Vec2::new(x1, z1),
+            Vec2::new(x1, z0),
+        ];
+        let d = [
+            moba_shared::sample_depressed_zones_edge_distance(elevation_zones, c[0].x, c[0].y),
+            moba_shared::sample_depressed_zones_edge_distance(elevation_zones, c[1].x, c[1].y),
+            moba_shared::sample_depressed_zones_edge_distance(elevation_zones, c[2].x, c[2].y),
+            moba_shared::sample_depressed_zones_edge_distance(elevation_zones, c[3].x, c[3].y),
+        ];
+        let inside = [d[0] > 0.0, d[1] > 0.0, d[2] > 0.0, d[3] > 0.0];
+        let in_count = inside.iter().filter(|&&b| b).count();
+        if in_count == 4 {
+            return;
+        }
+        if in_count == 0 {
+            let v0 = push_vert(positions, normals, uvs, colors, [c[0].x, 0.0, c[0].y], [0.0, 1.0, 0.0], sample_ground_color(c[0].x, c[0].y));
+            let v1 = push_vert(positions, normals, uvs, colors, [c[1].x, 0.0, c[1].y], [0.0, 1.0, 0.0], sample_ground_color(c[1].x, c[1].y));
+            let v2 = push_vert(positions, normals, uvs, colors, [c[2].x, 0.0, c[2].y], [0.0, 1.0, 0.0], sample_ground_color(c[2].x, c[2].y));
+            let v3 = push_vert(positions, normals, uvs, colors, [c[3].x, 0.0, c[3].y], [0.0, 1.0, 0.0], sample_ground_color(c[3].x, c[3].y));
+            indices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
+            return;
+        }
+        let mut out_poly: Vec<Vec2> = Vec::with_capacity(6);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            if !inside[i] {
+                out_poly.push(c[i]);
+            }
+            if inside[i] != inside[j] {
+                let mut lo_p = c[i];
+                let mut hi_p = c[j];
+                let mut lo_d = d[i];
+                let mut hi_d = d[j];
+                let denom = hi_d - lo_d;
+                let t0 = if denom.abs() > 1e-6 { (-lo_d / denom).clamp(0.0, 1.0) } else { 0.5 };
+                let mut mid_p = lo_p.lerp(hi_p, t0);
+                for _ in 0..4 {
+                    let md = moba_shared::sample_depressed_zones_edge_distance(elevation_zones, mid_p.x, mid_p.y);
+                    if (lo_d <= 0.0) == (md <= 0.0) {
+                        lo_p = mid_p;
+                        lo_d = md;
+                    } else {
+                        hi_p = mid_p;
+                        hi_d = md;
+                    }
+                    mid_p = (lo_p + hi_p) * 0.5;
+                }
+                out_poly.push(mid_p);
+            }
+        }
+        if out_poly.len() >= 3 {
+            let mut ov: Vec<u32> = Vec::with_capacity(out_poly.len());
+            for p in &out_poly {
+                ov.push(push_vert(positions, normals, uvs, colors, [p.x, 0.0, p.y], [0.0, 1.0, 0.0], sample_ground_color(p.x, p.y)));
+            }
+            for k in 1..(ov.len() - 1) {
+                indices.extend_from_slice(&[ov[0], ov[k], ov[k + 1]]);
+            }
+        }
+    };
+
+    // اشتراک‌گذاری رئوس برای سلول‌های کاملاً غیرمرزی جهت سبکی حافظه + برش دقیق منحنی برای سلول‌های مرزی دره و گودی‌ها
     let mut flat_vert_map = vec![u32::MAX; v_count];
     for iz in 0..nz {
         let z0 = min_z + (iz as f32) * dz;
@@ -4625,6 +4741,25 @@ pub fn build_canyon_terrain_and_river_meshes(
             let in10 = edge_dists[idx10] > 0.0;
             let in01 = edge_dists[idx01] > 0.0;
             let in11 = edge_dists[idx11] > 0.0;
+
+            if has_depressed_zones && !in00 && !in10 && !in01 && !in11 {
+                let d00 = dep_dists[idx00] > 0.0;
+                let d10 = dep_dists[idx10] > 0.0;
+                let d01 = dep_dists[idx01] > 0.0;
+                let d11 = dep_dists[idx11] > 0.0;
+                if d00 && d10 && d01 && d11 {
+                    continue;
+                }
+                if d00 || d10 || d01 || d11 {
+                    let xm = (x0 + x1) * 0.5;
+                    let zm = (z0 + z1) * 0.5;
+                    emit_depressed_cutout_cell(&mut positions, &mut normals, &mut uvs, &mut colors, &mut indices, x0, z0, xm, zm);
+                    emit_depressed_cutout_cell(&mut positions, &mut normals, &mut uvs, &mut colors, &mut indices, xm, z0, x1, zm);
+                    emit_depressed_cutout_cell(&mut positions, &mut normals, &mut uvs, &mut colors, &mut indices, x0, zm, xm, z1);
+                    emit_depressed_cutout_cell(&mut positions, &mut normals, &mut uvs, &mut colors, &mut indices, xm, zm, x1, z1);
+                    continue;
+                }
+            }
 
             if in00 == in10 && in10 == in01 && in01 == in11 {
                 // سلول همگن (کاملاً فلات یا کاملاً کف رودخانه) -> اشتراک رئوس سریع
@@ -10154,4 +10289,304 @@ fn update_soul_orb_burst_vfx_system(
             mat.uniforms.params = Vec4::new(frac, p.mode, p.glow, p.seed);
         }
     }
+}
+
+/// ساخت مش سه‌بعدی کامل برای یک منطقه پستی یا بلندی چندضلعی (ElevationZoneDef):
+/// شامل سطح بالایی/کف با مثلث‌بندی Ear-Clipping و دیواره‌های عمودی صخره‌ای در اطراف تمام اضلاع
+pub fn build_elevation_zone_mesh(
+    zone: &moba_shared::ElevationZoneDef,
+    canyon: &moba_shared::CanyonConfig,
+    biome: &moba_shared::MapBiomeConfig,
+) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let n = zone.vertices.len();
+    if n < 3 {
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        m.insert_indices(Indices::U32(indices));
+        return m;
+    }
+
+    let elev = zone.elevation;
+    let tc = zone.top_color_rgb;
+    let wc = zone.wall_color_rgb;
+
+    // هم‌رنگ‌سازی خودکار سطح زمین بلندی با بایوم هر دو طرف رودخانه (سمت چپ سبز، سمت راست قرمز/پاییزی)
+    let sample_biome_ground_rgb = |x: f32, z: f32| -> (f32, f32, f32, f32) {
+        let signed_side = moba_shared::canyon_river_side_signed(canyon, x, z);
+        let autumn_t = ((-signed_side / biome.river_transition_width.max(0.1)) * 0.5 + 0.5).clamp(0.0, 1.0);
+        let n_scale = biome.ground_noise_scale;
+        let patch_n = biome_fbm_2d(x * n_scale, z * n_scale);
+        let detail_n = biome_fbm_2d(x * n_scale * 2.7 + 19.3, z * n_scale * 2.7 - 11.7);
+        let hl_w = (detail_n - 0.52).max(0.0) * 1.45;
+
+        let lp = biome.left_ground_primary_rgb;
+        let ls = biome.left_ground_secondary_rgb;
+        let lh = biome.left_ground_highlight_rgb;
+        let left_r = lp.0 * (1.0 - patch_n) + ls.0 * patch_n;
+        let left_g = lp.1 * (1.0 - patch_n) + ls.1 * patch_n;
+        let left_b = lp.2 * (1.0 - patch_n) + ls.2 * patch_n;
+        let left_rgb = (
+            (left_r + (lh.0 - left_r) * hl_w).clamp(0.0, 1.0),
+            (left_g + (lh.1 - left_g) * hl_w).clamp(0.0, 1.0),
+            (left_b + (lh.2 - left_b) * hl_w).clamp(0.0, 1.0),
+        );
+
+        let rp = biome.right_ground_primary_rgb;
+        let rs = biome.right_ground_secondary_rgb;
+        let rh = biome.right_ground_highlight_rgb;
+        let right_r = rp.0 * (1.0 - patch_n) + rs.0 * patch_n;
+        let right_g = rp.1 * (1.0 - patch_n) + rs.1 * patch_n;
+        let right_b = rp.2 * (1.0 - patch_n) + rs.2 * patch_n;
+        let right_rgb = (
+            (right_r + (rh.0 - right_r) * hl_w).clamp(0.0, 1.0),
+            (right_g + (rh.1 - right_g) * hl_w).clamp(0.0, 1.0),
+            (right_b + (rh.2 - right_b) * hl_w).clamp(0.0, 1.0),
+        );
+
+        (
+            left_rgb.0 * (1.0 - autumn_t) + right_rgb.0 * autumn_t,
+            left_rgb.1 * (1.0 - autumn_t) + right_rgb.1 * autumn_t,
+            left_rgb.2 * (1.0 - autumn_t) + right_rgb.2 * autumn_t,
+            autumn_t,
+        )
+    };
+
+    // ۱. ساخت سطح بالایی (یا کف گودی) با مثلث‌بندی دقیق چندضلعی
+    let tris = moba_shared::triangulate_polygon_xz(&zone.vertices);
+    let base_cap_idx = positions.len() as u32;
+    for &(vx, vz) in &zone.vertices {
+        let (br, bg, bb, autumn_t) = sample_biome_ground_rgb(vx, vz);
+        let col = if elev >= 0.0 {
+            Color::srgb(br, bg, bb).to_linear().to_f32_array()
+        } else {
+            let n_val = biome_fbm_2d(vx * 0.08, vz * 0.08) * 0.08 - 0.04;
+            let warm_shift = autumn_t * 0.08;
+            Color::srgb(
+                (tc.0 + warm_shift + n_val).clamp(0.0, 1.0),
+                (tc.1 - warm_shift * 0.25 + n_val).clamp(0.0, 1.0),
+                (tc.2 - warm_shift * 0.45 + n_val).clamp(0.0, 1.0),
+            )
+            .to_linear()
+            .to_f32_array()
+        };
+        positions.push([vx, elev, vz]);
+        normals.push([0.0, 1.0, 0.0]);
+        uvs.push([vx * 0.1, vz * 0.1]);
+        colors.push(col);
+    }
+    for [a, b, c] in tris {
+        indices.extend_from_slice(&[
+            base_cap_idx + a as u32,
+            base_cap_idx + b as u32,
+            base_cap_idx + c as u32,
+        ]);
+    }
+
+    // ۲. ساخت دیواره‌های عمودی اطراف هر ضلع چندضلعی
+    if elev.abs() > 0.02 {
+        let mut signed_area = 0.0_f32;
+        for i in 0..n {
+            let (x0, z0) = zone.vertices[i];
+            let (x1, z1) = zone.vertices[(i + 1) % n];
+            signed_area += x0 * z1 - x1 * z0;
+        }
+        let y_top = elev.max(0.0);
+        let y_bot = elev.min(0.0);
+        let is_elevated = elev > 0.0;
+
+        for i in 0..n {
+            let (ax, az) = zone.vertices[i];
+            let (bx, bz) = zone.vertices[(i + 1) % n];
+            let ex = bx - ax;
+            let ez = bz - az;
+            let edge_len = (ex * ex + ez * ez).sqrt();
+            if edge_len < 1e-4 {
+                continue;
+            }
+            let mid_x = (ax + bx) * 0.5;
+            let mid_z = (az + bz) * 0.5;
+            let signed_side = moba_shared::canyon_river_side_signed(canyon, mid_x, mid_z);
+            let autumn_t = ((-signed_side / biome.river_transition_width.max(0.1)) * 0.5 + 0.5).clamp(0.0, 1.0);
+            let warm_shift = autumn_t * 0.06;
+
+            let top_wall_col = Color::srgb(
+                (wc.0 * 1.08 + warm_shift).clamp(0.0, 1.0),
+                (wc.1 * 1.08 - warm_shift * 0.25).clamp(0.0, 1.0),
+                (wc.2 * 1.08 - warm_shift * 0.50).clamp(0.0, 1.0),
+            )
+            .to_linear()
+            .to_f32_array();
+            let bot_wall_col = Color::srgb(
+                (wc.0 * 0.68 + warm_shift * 0.7).clamp(0.0, 1.0),
+                (wc.1 * 0.68 - warm_shift * 0.20).clamp(0.0, 1.0),
+                (wc.2 * 0.68 - warm_shift * 0.40).clamp(0.0, 1.0),
+            )
+            .to_linear()
+            .to_f32_array();
+
+            // نرمال عمودیِ رو به بیرون برای بلندی، و رو به داخل برای گودی
+            let mut out_n = if signed_area >= 0.0 {
+                Vec3::new(ez, 0.0, -ex).normalize_or_zero()
+            } else {
+                Vec3::new(-ez, 0.0, ex).normalize_or_zero()
+            };
+            if !is_elevated {
+                out_n = -out_n;
+            }
+            let p_ta = Vec3::new(ax, y_top, az);
+            let p_tb = Vec3::new(bx, y_top, bz);
+            let p_ba = Vec3::new(ax, y_bot, az);
+            let p_bb = Vec3::new(bx, y_bot, bz);
+
+            // تضمین جهت CCW رو به نرمال out_n
+            let (va, vb, vc, vd) = if (p_ba - p_ta).cross(p_tb - p_ta).dot(out_n) >= 0.0 {
+                (p_ta, p_ba, p_bb, p_tb)
+            } else {
+                (p_tb, p_bb, p_ba, p_ta)
+            };
+            let n_arr = [out_n.x, out_n.y, out_n.z];
+            let base = positions.len() as u32;
+            positions.extend_from_slice(&[va.to_array(), vb.to_array(), vc.to_array(), vd.to_array()]);
+            normals.extend_from_slice(&[n_arr; 4]);
+            uvs.extend_from_slice(&[[0.0, 1.0], [0.0, 0.0], [edge_len * 0.25, 0.0], [edge_len * 0.25, 1.0]]);
+            colors.extend_from_slice(&[top_wall_col, bot_wall_col, bot_wall_col, top_wall_col]);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// ساخت مش سه‌بعدی پله سنگی با تعداد پله دلخواه و بدنه توپر برای آبجکت پله (CustomStairDef)
+/// مبدأ محلی (0, 0, 0) مرکز کف پله است و جهت صعود به سمت +Z می‌باشد.
+pub fn build_custom_stair_mesh(stair: &moba_shared::CustomStairDef) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let w = stair.width.max(0.2);
+    let h = stair.height.max(0.05);
+    let l = stair.length.max(0.2);
+    let steps = stair.step_count.clamp(2, 48);
+    let c = stair.color_rgb;
+    let tread_col = Color::srgb(
+        (c.0 * 1.08).clamp(0.0, 1.0),
+        (c.1 * 1.08).clamp(0.0, 1.0),
+        (c.2 * 1.08).clamp(0.0, 1.0),
+    )
+    .to_linear()
+    .to_f32_array();
+    let riser_col = Color::srgb(
+        (c.0 * 0.78).clamp(0.0, 1.0),
+        (c.1 * 0.78).clamp(0.0, 1.0),
+        (c.2 * 0.78).clamp(0.0, 1.0),
+    )
+    .to_linear()
+    .to_f32_array();
+    let side_col = Color::srgb(
+        (c.0 * 0.68).clamp(0.0, 1.0),
+        (c.1 * 0.68).clamp(0.0, 1.0),
+        (c.2 * 0.68).clamp(0.0, 1.0),
+    )
+    .to_linear()
+    .to_f32_array();
+
+    let mut push_quad = |a: [f32; 3], b: [f32; 3], c_p: [f32; 3], d: [f32; 3], n: [f32; 3], col: [f32; 4]| {
+        let base = positions.len() as u32;
+        positions.extend_from_slice(&[a, b, c_p, d]);
+        normals.extend_from_slice(&[n; 4]);
+        uvs.extend_from_slice(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        colors.extend_from_slice(&[col; 4]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    let hw = w * 0.5;
+    let hl = l * 0.5;
+    let dz = l / (steps as f32);
+    let dy = h / (steps as f32);
+
+    for i in 0..steps {
+        let z0 = -hl + (i as f32) * dz;
+        let z1 = z0 + dz;
+        let y_bot = (i as f32) * dy;
+        let y_top = y_bot + dy;
+
+        // پیشانی عمودی پله (رو به -Z)
+        push_quad(
+            [-hw, y_bot, z0],
+            [hw, y_bot, z0],
+            [hw, y_top, z0],
+            [-hw, y_top, z0],
+            [0.0, 0.0, -1.0],
+            riser_col,
+        );
+        // کف افقی پله (رو به +Y)
+        push_quad(
+            [-hw, y_top, z0],
+            [-hw, y_top, z1],
+            [hw, y_top, z1],
+            [hw, y_top, z0],
+            [0.0, 1.0, 0.0],
+            tread_col,
+        );
+        // دیواره سمت چپ (-X) تا کف y = 0
+        push_quad(
+            [-hw, 0.0, z0],
+            [-hw, y_top, z0],
+            [-hw, y_top, z1],
+            [-hw, 0.0, z1],
+            [-1.0, 0.0, 0.0],
+            side_col,
+        );
+        // دیواره سمت راست (+X) تا کف y = 0
+        push_quad(
+            [hw, 0.0, z1],
+            [hw, y_top, z1],
+            [hw, y_top, z0],
+            [hw, 0.0, z0],
+            [1.0, 0.0, 0.0],
+            side_col,
+        );
+    }
+
+    // دیواره پشت پله (+Z)
+    push_quad(
+        [-hw, 0.0, hl],
+        [-hw, h, hl],
+        [hw, h, hl],
+        [hw, 0.0, hl],
+        [0.0, 0.0, 1.0],
+        side_col,
+    );
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }

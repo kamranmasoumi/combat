@@ -29,7 +29,7 @@ use bevy::window::{CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, 
 use moba_shared::{
     WeatherKind,
     ancient_physics_bundle, barracks_physics_bundle, center_bridge_physics_bundle, is_point_in_roshan_pit_circle, roshan_pit_physics_bundles, create_shared_renet_client,
-    entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
+    custom_stair_physics_bundle, entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
     mountain_physics_bundle, obstacle_physics_bundle, orient_soldier_towards,
     particle_physics_bundle, ramp_physics_bundle, reconcile_soldier_physics_pos,
     shell_casing_physics_bundle, target_physics_bundle,
@@ -63,7 +63,8 @@ mod map_editor;
 mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
-use vfx_client::{build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use bevy::core_pipeline::prepass::DepthPrepass;
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -1739,6 +1740,7 @@ fn setup_scene(
     mut images: ResMut<Assets<Image>>,
     mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
     mut pond_materials: ResMut<Assets<PondWaterMaterial>>,
+    mut fow_materials: ResMut<Assets<FogOfWarVolumeMaterial>>,
     mut vfx_queue: ResMut<VfxEventQueue>,
 ) {
     if initialized.is_some() {
@@ -1764,6 +1766,7 @@ fn setup_scene(
     };
     let mut cam_cmds = commands.spawn((
         Camera3d::default(),
+        DepthPrepass,
         msaa,
         Hdr,
         HanabiMainCamera,
@@ -1782,6 +1785,7 @@ fn setup_scene(
     if config.lighting.bloom_enabled {
         cam_cmds.insert(Bloom::NATURAL);
     }
+    let main_cam_entity = cam_cmds.id();
 
     // خورشید طلایی-کوهستانی همراه با سایه‌های واقعی ۴ آبشاری (Cascaded Shadow Maps) و Contact Shadows
     let light_pos = Vec3::new(
@@ -1863,7 +1867,7 @@ fn setup_scene(
             });
         } else if plat.id == "terrain_center_mid_strip" {
             let canyon = &config.map.canyon;
-            let (canyon_terrain_mesh, canyon_river_mesh) = build_canyon_terrain_and_river_meshes(canyon, &config.map.biome, (plat.size.0, plat.size.2));
+            let (canyon_terrain_mesh, canyon_river_mesh) = build_canyon_terrain_and_river_meshes(canyon, &config.map.biome, (plat.size.0, plat.size.2), &config.map.elevation_zones);
             let offset_y = -plat.model_transform.location.1;
             let wc = canyon.water_color_rgb;
             let fc = canyon.foam_color_rgb;
@@ -1986,6 +1990,65 @@ fn setup_scene(
             ));
         }
         spawn_map_object_label(&mut commands, config.map.show_object_labels, ent, &ramp.id, size.y * 0.5 + 0.8);
+    }
+
+    // ۳.۵ مناطق پستی و بلندی چندضلعی سفارشی (High Ground / Low Ground)
+    for zone in &config.map.elevation_zones {
+        if zone.vertices.len() < 3 {
+            continue;
+        }
+        let ez_mesh = build_elevation_zone_mesh(zone, &config.map.canyon, &config.map.biome);
+        commands.spawn((
+            Mesh3d(meshes.add(ez_mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: zone.roughness,
+                ..default()
+            })),
+            Transform::IDENTITY,
+            Visibility::Visible,
+            vfx_client::SnowSurfaceRoot,
+        ));
+    }
+
+    // ۳.۶ آبجکت‌های پله دلخواه (CustomStairDef) برای اتصال بین ارتفاع‌ها
+    for stair in &config.map.custom_stairs {
+        let mut ent_cmds = commands.spawn((
+            custom_stair_physics_bundle(&config, stair),
+            Visibility::Visible,
+            vfx_client::SnowSurfaceRoot,
+        ));
+        let ent = ent_cmds.id();
+        if custom_glb_exists(&stair.model_path) {
+            let st_tf = moba_shared::ModelTransformConfig {
+                location: (0.0, -stair.height * 0.5, 0.0),
+                rotation: (0.0, 0.0, 0.0),
+                scale: (1.0, 1.0, 1.0),
+            };
+            ent_cmds.with_children(|parent| {
+                parent.spawn(glb_model_bundle(&asset_server, &stair.model_path, &st_tf));
+            });
+        } else {
+            let stair_mesh = build_custom_stair_mesh(stair);
+            ent_cmds.with_children(|parent| {
+                parent.spawn((
+                    Mesh3d(meshes.add(stair_mesh)),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: Color::WHITE,
+                        perceptual_roughness: stair.roughness,
+                        ..default()
+                    })),
+                    Transform::from_xyz(0.0, -stair.height * 0.5, 0.0),
+                ));
+            });
+        }
+        spawn_map_object_label(
+            &mut commands,
+            config.map.show_object_labels,
+            ent,
+            &stair.id,
+            stair.height * 0.5 + 0.8,
+        );
     }
 
     // ۴. برکه‌های فیروزه‌ای طبیعی، جویبارهای جنگلی و جریان پویا (River Segments & Lagoons)
@@ -2927,26 +2990,27 @@ fn setup_scene(
         ));
     }
 
-    // ۱۶. ساخت سیستم Fog of War (مه جنگ Dota 2 با برتری ارتفاع و موانع دید)
+    // ۱۶. ساخت سیستم Fog of War سه‌بعدی مبتنی بر DepthPrepass (تاریک‌سازی دقیق تمام ارتفاع‌ها: پایگاه، بلندی‌ها، نوک درختان و کوه‌ها)
     let fow_state = init_fog_of_war(&config, &mut images);
     let fog_handle = fow_state.fog_image.clone();
-    commands.spawn((
-        Mesh3d(
-            meshes.add(
-                Plane3d::default()
-                    .mesh()
-                    .size(config.map.map_dimensions.0, config.map.map_dimensions.1),
-            ),
-        ),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: Some(fog_handle.clone()),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, 2.52, 0.0),
-    ));
+    commands.entity(main_cam_entity).with_children(|parent| {
+        parent.spawn((
+            Mesh3d(meshes.add(Rectangle::new(6.0, 6.0))),
+            MeshMaterial3d(fow_materials.add(FogOfWarVolumeMaterial {
+                uniforms: FogOfWarVolumeUniforms {
+                    map_size: Vec4::new(
+                        config.map.map_dimensions.0,
+                        config.map.map_dimensions.1,
+                        0.0,
+                        0.0,
+                    ),
+                },
+                fog_tex: fog_handle.clone(),
+            })),
+            Transform::from_xyz(0.0, 0.0, -0.5),
+            NotShadowCaster,
+        ));
+    });
     commands.insert_resource(fow_state);
 
     // ۱۷. ساخت تکسچر دقیق مینی‌مپ از تمام مسیرها و آبجکت‌های نقشه و نمایش آن در پایین سمت راست
@@ -9355,6 +9419,22 @@ fn bake_minimap_image(config: &GameConfig) -> Image {
         }
     }
 
+    // ۳.۵ مناطق پستی و بلندی سفارشی روی مینی‌مپ
+    if !config.map.elevation_zones.is_empty() {
+        for py in 0..h as i32 {
+            let wz = (py as f32 / h as f32 - 0.5) * map_h;
+            for px in 0..w as i32 {
+                let wx = (px as f32 / w as f32 - 0.5) * map_w;
+                for zone in &config.map.elevation_zones {
+                    if zone.vertices.len() >= 3 && moba_shared::point_in_polygon_xz(wx, wz, &zone.vertices) {
+                        let boost = if zone.elevation >= 0.0 { 1.32 } else { 0.72 };
+                        put_pixel(&mut pixels, px, py, rgb_to_u8(zone.top_color_rgb, boost, 255));
+                    }
+                }
+            }
+        }
+    }
+
     // ۴. رمپ‌ها و پلکان‌های سنگی
     for ramp in &config.map.ramps {
         let col = rgb_to_u8(ramp.color_rgb, 1.35, 255);
@@ -9367,6 +9447,18 @@ fn bake_minimap_image(config: &GameConfig) -> Image {
             ramp.size.0 * scl.0,
             ramp.size.2 * scl.2,
             ramp.model_transform.rotation.1,
+            col,
+        );
+    }
+    for stair in &config.map.custom_stairs {
+        let col = rgb_to_u8(stair.color_rgb, 1.40, 255);
+        draw_rotated_rect(
+            &mut pixels,
+            stair.position.0,
+            stair.position.2,
+            stair.width,
+            stair.length,
+            stair.yaw_deg,
             col,
         );
     }
@@ -16305,6 +16397,7 @@ fn day_night_cycle_system(
     mut weather_flash: ResMut<WeatherLightningFlashState>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut snow_state: ResMut<vfx_client::SnowAccumulationState>,
+    mut fow_materials: ResMut<Assets<FogOfWarVolumeMaterial>>,
     mut q: DayNightVisualQueries,
     mut last_is_night: Local<Option<bool>>,
     mut rain_blend: Local<f32>,
@@ -16380,6 +16473,10 @@ fn day_night_cycle_system(
     let mut dir_illum = config.lighting.directional_illuminance + (dn.night_directional_illuminance - config.lighting.directional_illuminance) * blend;
 
     snow_state.night_blend = blend;
+    for (_, fow_mat) in fow_materials.iter_mut() {
+        fow_mat.uniforms.map_size.z = blend;
+        fow_mat.uniforms.map_size.w = config.map.fog_explored_alpha;
+    }
     let snow_acc = &w_cfg.snow_accumulation;
     // شدت اتمسفر برفی هم از بارش و هم از برفِ نشسته روی زمین پیروی می‌کند
     let snow_atm = (*snow_blend).max(snow_state.snow_amount);

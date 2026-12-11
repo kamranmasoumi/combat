@@ -17,17 +17,18 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui_widgets::Button as UiButton;
 use bevy::window::{PrimaryWindow, WindowResolution};
 use moba_shared::{
-    align_canyon_mountains_to_rim, apply_collider_offset, canyon_sample_height, is_left_of_river, CoverKind, GameConfig,
-    LaneId, ModelTransformConfig, MountainDef, NeutralCampDef, ObstacleDef, PondDef, TeamId, TreeDef,
-    TreeSize, TurretDef, WaterfallDef,
+    align_canyon_mountains_to_rim, apply_collider_offset, canyon_sample_height, is_left_of_river, CoverKind,
+    CustomStairDef, ElevationZoneDef, GameConfig, LaneId, ModelTransformConfig, MountainDef, NeutralCampDef,
+    ObstacleDef, PondDef, TeamId, TreeDef, TreeSize, TurretDef, WaterfallDef,
 };
 use std::collections::HashSet;
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
 use crate::vfx_client::{
-    build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, build_pond_disc_mesh,
-    PondWaterMaterial, PondWaterUniforms, WaterSurfaceMaterial, WaterUniforms,
+    build_canyon_terrain_and_river_meshes, build_curved_waterfall_mesh, build_custom_stair_mesh,
+    build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms,
+    WaterSurfaceMaterial, WaterUniforms,
 };
 
 // -----------------------------------------------------------------------------
@@ -152,6 +153,9 @@ enum EditorCategory {
     Terrain,
     LaneWaypoint,
     EntranceStair,
+    ElevationZone,
+    ElevationVertex,
+    CustomStair,
 }
 
 impl EditorCategory {
@@ -171,6 +175,9 @@ impl EditorCategory {
             Self::Terrain => "Terrain",
             Self::LaneWaypoint => "LaneWaypoint",
             Self::EntranceStair => "EntranceStair",
+            Self::ElevationZone => "ElevationZone",
+            Self::ElevationVertex => "ElevationVertex",
+            Self::CustomStair => "CustomStair",
         }
     }
 }
@@ -192,6 +199,9 @@ enum EditorToolMode {
     PlacePond,
     PlaceCamp,
     PlaceTurret,
+    PlaceElevationHigh,
+    PlaceElevationLow,
+    PlaceStair,
 }
 
 impl EditorToolMode {
@@ -205,6 +215,9 @@ impl EditorToolMode {
             Self::PlacePond => "+ POND",
             Self::PlaceCamp => "+ CAMP",
             Self::PlaceTurret => "+ TURRET",
+            Self::PlaceElevationHigh => "+ HIGH",
+            Self::PlaceElevationLow => "+ LOW",
+            Self::PlaceStair => "+ STAIR",
         }
     }
 }
@@ -336,6 +349,8 @@ impl EditorState {
         for x in &self.config.map.mountains { s.insert(x.id.clone()); }
         for x in &self.config.map.trees { s.insert(x.id.clone()); }
         for x in &self.config.map.lanes { s.insert(x.id.clone()); }
+        for x in &self.config.map.elevation_zones { s.insert(x.id.clone()); }
+        for x in &self.config.map.custom_stairs { s.insert(x.id.clone()); }
         for x in &self.config.obstacles { s.insert(x.id.clone()); }
         for x in &self.config.neutral_camps.camps { s.insert(x.id.clone()); }
         s
@@ -447,6 +462,10 @@ enum EditorButtonAction {
     DuplicateSelected,
     MirrorSelectedX,
     DeleteSelected,
+    // Elevation Polygon Editing
+    AddPolygonVertex,
+    RemovePolygonVertex,
+    ConvertPolygonShape(usize),
     // Canyon Live Adjustments
     AdjustCanyon(u8, f32), // 0=water_y, 1=floor_depth, 2=base_half_width, 3=center_basin_boost, 4=meander_amplitude
 }
@@ -1144,6 +1163,107 @@ fn spawn_entire_map_scene(
             ));
         }
     }
+
+    // 14. Custom Elevation Zones (High Ground / Low Ground Polygons) + Draggable Vertex Handles
+    for (zidx, zone) in cfg.map.elevation_zones.iter().enumerate() {
+        if zone.vertices.len() < 3 {
+            continue;
+        }
+        let zone_mesh = build_elevation_zone_mesh(zone, &cfg.map.canyon, &cfg.map.biome);
+        commands.spawn((
+            EditorSceneRoot,
+            Mesh3d(meshes.add(zone_mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: zone.roughness,
+                ..default()
+            })),
+            Transform::IDENTITY,
+        ));
+        let (cx, cz) = elevation_zone_centroid(&zone.vertices);
+        let center_col = if zone.elevation >= 0.0 {
+            Color::srgb(0.22, 0.92, 0.45)
+        } else {
+            Color::srgb(0.95, 0.48, 0.18)
+        };
+        commands.spawn((
+            EditorSceneRoot,
+            EditorMapEntity {
+                key: SelectionKey { category: EditorCategory::ElevationZone, index: zidx, sub_index: 0 },
+                pick_radius: 4.0,
+                pick_height: 2.5,
+            },
+            Mesh3d(meshes.add(Sphere::new(1.5))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: center_col,
+                emissive: LinearRgba::from(center_col) * 1.4,
+                ..default()
+            })),
+            Transform::from_xyz(cx, zone.elevation + 0.65, cz),
+        ));
+        for (vidx, &(vx, vz)) in zone.vertices.iter().enumerate() {
+            let vcol = Color::srgb(0.28, 0.88, 1.0);
+            commands.spawn((
+                EditorSceneRoot,
+                EditorMapEntity {
+                    key: SelectionKey { category: EditorCategory::ElevationVertex, index: zidx, sub_index: vidx },
+                    pick_radius: 2.2,
+                    pick_height: 2.2,
+                },
+                Mesh3d(meshes.add(Sphere::new(0.85))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color: vcol,
+                    emissive: LinearRgba::from(vcol) * 1.8,
+                    ..default()
+                })),
+                Transform::from_xyz(vx, zone.elevation + 0.5, vz),
+            ));
+        }
+    }
+
+    // 15. Custom Stairs (Walkable links between elevation levels)
+    for (sidx, stair) in cfg.map.custom_stairs.iter().enumerate() {
+        let tf = Transform::from_xyz(stair.position.0, stair.position.1, stair.position.2)
+            .with_rotation(Quat::from_rotation_y(stair.yaw_deg.to_radians()));
+        let pick_r = (stair.width.max(stair.length) * 0.55).max(2.5);
+        let pick_h = stair.height.max(2.0);
+        let smesh = build_custom_stair_mesh(stair);
+        spawn_glb_or_fallback(
+            commands,
+            asset_server,
+            meshes,
+            materials,
+            &stair.model_path,
+            tf,
+            smesh,
+            Color::WHITE,
+            SelectionKey { category: EditorCategory::CustomStair, index: sidx, sub_index: 0 },
+            pick_r,
+            pick_h,
+        );
+    }
+}
+
+fn elevation_zone_centroid(verts: &[(f32, f32)]) -> (f32, f32) {
+    if verts.is_empty() {
+        return (0.0, 0.0);
+    }
+    let (sx, sz) = verts.iter().fold((0.0_f32, 0.0_f32), |acc, &(x, z)| (acc.0 + x, acc.1 + z));
+    let n = verts.len() as f32;
+    (sx / n, sz / n)
+}
+
+fn build_regular_polygon_xz(cx: f32, cz: f32, radius: f32, sides: usize) -> Vec<(f32, f32)> {
+    let n = sides.max(3);
+    let angle_offset = if n == 4 { PI * 0.25 } else { 0.0 };
+    (0..n)
+        .map(|i| {
+            let a = angle_offset + (i as f32 / n as f32) * PI * 2.0;
+            let x = ((cx + a.cos() * radius) * 100.0).round() / 100.0;
+            let z = ((cz + a.sin() * radius) * 100.0).round() / 100.0;
+            (x, z)
+        })
+        .collect()
 }
 
 fn spawn_canyon_meshes(
@@ -1161,6 +1281,7 @@ fn spawn_canyon_meshes(
         canyon,
         &state.config.map.biome,
         (plat_size.0, plat_size.2),
+        &state.config.map.elevation_zones,
     );
     let wc = canyon.water_color_rgb;
     let fc = canyon.foam_color_rgb;
@@ -1426,6 +1547,9 @@ fn setup_editor_ui(mut commands: Commands) {
                     EditorToolMode::PlacePond,
                     EditorToolMode::PlaceCamp,
                     EditorToolMode::PlaceTurret,
+                    EditorToolMode::PlaceElevationHigh,
+                    EditorToolMode::PlaceElevationLow,
+                    EditorToolMode::PlaceStair,
                 ] {
                     spawn_btn(g, mode.label(), EditorButtonAction::SetTool(mode), btn_bg, btn_border, None);
                 }
@@ -1559,6 +1683,21 @@ fn setup_editor_ui(mut commands: Commands) {
                     spawn_btn(row, "DUP (Ctrl+D)", EditorButtonAction::DuplicateSelected, btn_bg, btn_border, Some(114.0));
                     spawn_btn(row, "MIRROR X (M)", EditorButtonAction::MirrorSelectedX, btn_bg, btn_border, Some(122.0));
                     spawn_btn(row, "Y=0", EditorButtonAction::SnapToGround, btn_bg, btn_border, Some(108.0));
+                });
+
+            // Elevation Polygon Row
+            panel
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(4.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    spawn_btn(row, "+ VTX", EditorButtonAction::AddPolygonVertex, btn_bg, btn_border, Some(72.0));
+                    spawn_btn(row, "- VTX", EditorButtonAction::RemovePolygonVertex, btn_bg, btn_border, Some(72.0));
+                    spawn_btn(row, "RECT", EditorButtonAction::ConvertPolygonShape(4), btn_bg, btn_border, Some(64.0));
+                    spawn_btn(row, "HEX", EditorButtonAction::ConvertPolygonShape(6), btn_bg, btn_border, Some(64.0));
+                    spawn_btn(row, "OCT", EditorButtonAction::ConvertPolygonShape(8), btn_bg, btn_border, Some(64.0));
                 });
 
             // Canyon Quick Controls
@@ -1738,6 +1877,16 @@ fn get_selection_pos(cfg: &GameConfig, key: SelectionKey) -> Option<Vec3> {
                 l.dusk_entrance_stair.model_transform.location_vec()
             }
         }),
+        EditorCategory::ElevationZone => cfg.map.elevation_zones.get(key.index).map(|z| {
+            let (cx, cz) = elevation_zone_centroid(&z.vertices);
+            Vec3::new(cx, z.elevation, cz)
+        }),
+        EditorCategory::ElevationVertex => cfg.map.elevation_zones.get(key.index).and_then(|z| {
+            z.vertices.get(key.sub_index).map(|&(vx, vz)| Vec3::new(vx, z.elevation, vz))
+        }),
+        EditorCategory::CustomStair => cfg.map.custom_stairs.get(key.index).map(|s| {
+            Vec3::new(s.position.0, s.position.1, s.position.2)
+        }),
     }
 }
 
@@ -1760,7 +1909,12 @@ fn get_selection_transform_mut(cfg: &mut GameConfig, key: SelectionKey) -> Optio
                 &mut l.dusk_entrance_stair.model_transform
             }
         }),
-        EditorCategory::NeutralCamp | EditorCategory::SwingPoint | EditorCategory::LaneWaypoint => None,
+        EditorCategory::NeutralCamp
+        | EditorCategory::SwingPoint
+        | EditorCategory::LaneWaypoint
+        | EditorCategory::ElevationZone
+        | EditorCategory::ElevationVertex
+        | EditorCategory::CustomStair => None,
     }
 }
 
@@ -1814,6 +1968,25 @@ fn sync_entity_transform_live(
                         t.translation.y += 0.08;
                         t.scale = Vec3::new(p.radius_x * t.scale.x.abs(), 1.0, p.radius_z * t.scale.z.abs());
                         *tf = t;
+                    }
+                }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = cfg.map.custom_stairs.get(key.index) {
+                        *tf = Transform::from_xyz(s.position.0, s.position.1, s.position.2)
+                            .with_rotation(Quat::from_rotation_y(s.yaw_deg.to_radians()));
+                    }
+                }
+                EditorCategory::ElevationZone => {
+                    if let Some(z) = cfg.map.elevation_zones.get(key.index) {
+                        let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                        tf.translation = Vec3::new(cx, z.elevation + 0.65, cz);
+                    }
+                }
+                EditorCategory::ElevationVertex => {
+                    if let Some(z) = cfg.map.elevation_zones.get(key.index) {
+                        if let Some(&(vx, vz)) = z.vertices.get(key.sub_index) {
+                            tf.translation = Vec3::new(vx, z.elevation + 0.5, vz);
+                        }
                     }
                 }
                 _ => {
@@ -1978,6 +2151,47 @@ fn editor_viewport_picking_and_drag(
                         w.2 = nz;
                     }
                     state.needs_lanes_rebuild = true;
+                }
+                EditorCategory::ElevationZone => {
+                    let mut is_depressed = false;
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                        let dx = nx - cx;
+                        let dz = nz - cz;
+                        if dx.abs() > 1e-4 || dz.abs() > 1e-4 {
+                            for v in &mut z.vertices {
+                                v.0 = ((v.0 + dx) * 100.0).round() / 100.0;
+                                v.1 = ((v.1 + dz) * 100.0).round() / 100.0;
+                            }
+                            is_depressed = z.elevation < -0.05;
+                            state.needs_scene_rebuild = true;
+                        }
+                    }
+                    if is_depressed {
+                        state.needs_canyon_rebuild = true;
+                    }
+                }
+                EditorCategory::ElevationVertex => {
+                    let mut is_depressed = false;
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        if let Some(v) = z.vertices.get_mut(sel.sub_index) {
+                            if (v.0 - nx).abs() > 1e-4 || (v.1 - nz).abs() > 1e-4 {
+                                v.0 = nx;
+                                v.1 = nz;
+                                is_depressed = z.elevation < -0.05;
+                                state.needs_scene_rebuild = true;
+                            }
+                        }
+                    }
+                    if is_depressed {
+                        state.needs_canyon_rebuild = true;
+                    }
+                }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        s.position.0 = nx;
+                        s.position.2 = nz;
+                    }
                 }
                 _ => {
                     if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
@@ -2191,6 +2405,57 @@ fn spawn_new_object_at(state: &mut EditorState, x: f32, y: f32, z: f32) {
             state.selected = Some(SelectionKey { category: EditorCategory::Turret, index: idx, sub_index: 0 });
             state.set_status(format!("Placed turret '{}' at ({:.1}, {:.1})", id, x, z), false);
         }
+        EditorToolMode::PlaceElevationHigh => {
+            let id = state.next_unique_id("high_ground");
+            let verts = build_regular_polygon_xz(x, z, 10.0, 4);
+            state.config.map.elevation_zones.push(ElevationZoneDef {
+                id: id.clone(),
+                elevation: 3.0,
+                vertices: verts,
+                top_color_rgb: (0.28, 0.42, 0.26),
+                wall_color_rgb: (0.36, 0.34, 0.31),
+                roughness: 0.90,
+            });
+            let idx = state.config.map.elevation_zones.len() - 1;
+            state.selected = Some(SelectionKey { category: EditorCategory::ElevationZone, index: idx, sub_index: 0 });
+            state.set_status(format!("Placed High Ground '{}' (+3.0m) at ({:.1}, {:.1})", id, x, z), false);
+        }
+        EditorToolMode::PlaceElevationLow => {
+            let id = state.next_unique_id("low_ground");
+            let verts = build_regular_polygon_xz(x, z, 10.0, 4);
+            state.config.map.elevation_zones.push(ElevationZoneDef {
+                id: id.clone(),
+                elevation: -3.0,
+                vertices: verts,
+                top_color_rgb: (0.22, 0.25, 0.28),
+                wall_color_rgb: (0.30, 0.28, 0.26),
+                roughness: 0.92,
+            });
+            let idx = state.config.map.elevation_zones.len() - 1;
+            state.selected = Some(SelectionKey { category: EditorCategory::ElevationZone, index: idx, sub_index: 0 });
+            state.needs_canyon_rebuild = true;
+            state.set_status(format!("Placed Low Ground '{}' (-3.0m) at ({:.1}, {:.1})", id, x, z), false);
+        }
+        EditorToolMode::PlaceStair => {
+            let id = state.next_unique_id("stair");
+            let ground_y = moba_shared::sample_elevation_zones_height(&state.config.map.elevation_zones, x, z)
+                .unwrap_or(0.0);
+            state.config.map.custom_stairs.push(CustomStairDef {
+                id: id.clone(),
+                position: (x, ground_y, z),
+                yaw_deg: 0.0,
+                width: 5.0,
+                length: 6.0,
+                height: 3.0,
+                step_count: 10,
+                model_path: String::new(),
+                color_rgb: (0.56, 0.54, 0.50),
+                roughness: 0.85,
+            });
+            let idx = state.config.map.custom_stairs.len() - 1;
+            state.selected = Some(SelectionKey { category: EditorCategory::CustomStair, index: idx, sub_index: 0 });
+            state.set_status(format!("Placed Stair '{}' at ({:.1}, {:.1}, {:.1})", id, x, ground_y, z), false);
+        }
         EditorToolMode::Select => return,
     }
     state.needs_scene_rebuild = true;
@@ -2302,6 +2567,39 @@ fn execute_editor_action(
                     }
                     state.needs_lanes_rebuild = true;
                 }
+                EditorCategory::ElevationZone => {
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let was_depressed = z.elevation < -0.05;
+                        match axis {
+                            0 => { for v in &mut z.vertices { v.0 += delta; } }
+                            1 => { z.elevation = ((z.elevation + delta).clamp(-20.0, 20.0) * 100.0).round() / 100.0; }
+                            _ => { for v in &mut z.vertices { v.1 += delta; } }
+                        }
+                        state.needs_scene_rebuild = true;
+                        if was_depressed || z.elevation < -0.05 {
+                            state.needs_canyon_rebuild = true;
+                        }
+                    }
+                }
+                EditorCategory::ElevationVertex => {
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let was_depressed = z.elevation < -0.05;
+                        match axis {
+                            0 => { if let Some(v) = z.vertices.get_mut(sel.sub_index) { v.0 += delta; } }
+                            1 => { z.elevation = ((z.elevation + delta).clamp(-20.0, 20.0) * 100.0).round() / 100.0; }
+                            _ => { if let Some(v) = z.vertices.get_mut(sel.sub_index) { v.1 += delta; } }
+                        }
+                        state.needs_scene_rebuild = true;
+                        if was_depressed || z.elevation < -0.05 {
+                            state.needs_canyon_rebuild = true;
+                        }
+                    }
+                }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        match axis { 0 => s.position.0 += delta, 1 => s.position.1 += delta, _ => s.position.2 += delta }
+                    }
+                }
                 _ => {
                     if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
                         match axis { 0 => tf.location.0 += delta, 1 => tf.location.1 += delta, _ => tf.location.2 += delta }
@@ -2317,11 +2615,41 @@ fn execute_editor_action(
         EditorButtonAction::AdjustRot(axis, delta) => {
             let Some(sel) = state.selected else { return };
             state.push_undo();
-            if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
-                match axis {
-                    0 => tf.rotation.0 = (tf.rotation.0 + delta).rem_euclid(360.0),
-                    1 => tf.rotation.1 = (tf.rotation.1 + delta).rem_euclid(360.0),
-                    _ => tf.rotation.2 = (tf.rotation.2 + delta).rem_euclid(360.0),
+            match sel.category {
+                EditorCategory::CustomStair => {
+                    if axis == 1 {
+                        if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                            s.yaw_deg = (s.yaw_deg + delta).rem_euclid(360.0);
+                        }
+                    }
+                }
+                EditorCategory::ElevationZone | EditorCategory::ElevationVertex => {
+                    if axis == 1 {
+                        if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                            let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                            let rad = delta.to_radians();
+                            let (sin_a, cos_a) = rad.sin_cos();
+                            for v in &mut z.vertices {
+                                let rx = v.0 - cx;
+                                let rz = v.1 - cz;
+                                v.0 = ((cx + rx * cos_a - rz * sin_a) * 100.0).round() / 100.0;
+                                v.1 = ((cz + rx * sin_a + rz * cos_a) * 100.0).round() / 100.0;
+                            }
+                            state.needs_scene_rebuild = true;
+                            if z.elevation < -0.05 {
+                                state.needs_canyon_rebuild = true;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
+                        match axis {
+                            0 => tf.rotation.0 = (tf.rotation.0 + delta).rem_euclid(360.0),
+                            1 => tf.rotation.1 = (tf.rotation.1 + delta).rem_euclid(360.0),
+                            _ => tf.rotation.2 = (tf.rotation.2 + delta).rem_euclid(360.0),
+                        }
+                    }
                 }
             }
             sync_entity_transform_live(&state.config, sel, ent_q);
@@ -2332,6 +2660,33 @@ fn execute_editor_action(
             if sel.category == EditorCategory::NeutralCamp {
                 if let Some(c) = state.config.neutral_camps.camps.get_mut(sel.index) {
                     c.spawn_box_radius = (c.spawn_box_radius + delta).clamp(2.0, 20.0);
+                }
+                return;
+            }
+            if matches!(sel.category, EditorCategory::ElevationZone | EditorCategory::ElevationVertex) {
+                if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                    let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                    let factor = (1.0 + delta * 0.15).clamp(0.5, 2.0);
+                    for v in &mut z.vertices {
+                        v.0 = ((cx + (v.0 - cx) * factor) * 100.0).round() / 100.0;
+                        v.1 = ((cz + (v.1 - cz) * factor) * 100.0).round() / 100.0;
+                    }
+                    state.needs_scene_rebuild = true;
+                    if z.elevation < -0.05 {
+                        state.needs_canyon_rebuild = true;
+                    }
+                }
+                return;
+            }
+            if sel.category == EditorCategory::CustomStair {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    if axis == 1 {
+                        s.height = (s.height + delta).clamp(0.5, 20.0);
+                    } else {
+                        s.width = (s.width + delta).clamp(1.0, 30.0);
+                        s.length = (s.length + delta).clamp(1.0, 40.0);
+                    }
+                    state.needs_scene_rebuild = true;
                 }
                 return;
             }
@@ -2428,12 +2783,32 @@ fn execute_editor_action(
                         }
                     }
                 }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        match axis {
+                            0 => s.width = (s.width + delta * 2.0).clamp(1.0, 30.0),
+                            1 => s.height = (s.height + delta * 2.0).clamp(0.5, 20.0),
+                            _ => s.length = (s.length + delta * 2.0).clamp(1.0, 40.0),
+                        }
+                        state.needs_scene_rebuild = true;
+                    }
+                }
                 _ => {}
             }
         }
         EditorButtonAction::AdjustColOffset(axis, delta) => {
             let Some(sel) = state.selected else { return };
             state.push_undo();
+            if sel.category == EditorCategory::CustomStair && axis == 0 {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    let step_delta = if delta > 0.0 { 1i32 } else { -1i32 };
+                    s.step_count = (s.step_count as i32 + step_delta).clamp(2, 40) as u32;
+                    let cnt = s.step_count;
+                    state.needs_scene_rebuild = true;
+                    state.set_status(format!("Stair Steps: {}", cnt), false);
+                }
+                return;
+            }
             let off_opt: Option<&mut (f32, f32, f32)> = match sel.category {
                 EditorCategory::Mountain => state.config.map.mountains.get_mut(sel.index).map(|x| &mut x.collider_offset),
                 EditorCategory::Obstacle => state.config.obstacles.get_mut(sel.index).map(|x| &mut x.collider_offset),
@@ -2465,6 +2840,19 @@ fn execute_editor_action(
                 } else if sel.category == EditorCategory::NeutralCamp {
                     if let Some(c) = state.config.neutral_camps.camps.get_mut(sel.index) {
                         c.center.1 = gy;
+                    }
+                } else if sel.category == EditorCategory::CustomStair {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        s.position.1 = gy;
+                    }
+                } else if matches!(sel.category, EditorCategory::ElevationZone | EditorCategory::ElevationVertex) {
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let was_depressed = z.elevation < -0.05;
+                        z.elevation = 0.0;
+                        state.needs_scene_rebuild = true;
+                        if was_depressed {
+                            state.needs_canyon_rebuild = true;
+                        }
                     }
                 }
                 sync_entity_transform_live(&state.config, sel, ent_q);
@@ -2545,6 +2933,118 @@ fn execute_editor_action(
         EditorButtonAction::DuplicateSelected => duplicate_or_mirror_selected(state, false),
         EditorButtonAction::MirrorSelectedX => duplicate_or_mirror_selected(state, true),
         EditorButtonAction::DeleteSelected => delete_selected(state),
+        EditorButtonAction::AddPolygonVertex => {
+            let Some(sel) = state.selected else { return };
+            if !matches!(sel.category, EditorCategory::ElevationZone | EditorCategory::ElevationVertex) {
+                state.set_status("Select an ElevationZone or ElevationVertex first.", true);
+                return;
+            }
+            state.push_undo();
+            if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                let n = z.vertices.len();
+                if n >= 3 {
+                    let insert_after = if sel.category == EditorCategory::ElevationVertex && sel.sub_index < n {
+                        sel.sub_index
+                    } else {
+                        let mut best_i = 0usize;
+                        let mut best_d2 = -1.0_f32;
+                        for i in 0..n {
+                            let a = z.vertices[i];
+                            let b = z.vertices[(i + 1) % n];
+                            let d2 = (b.0 - a.0).powi(2) + (b.1 - a.1).powi(2);
+                            if d2 > best_d2 {
+                                best_d2 = d2;
+                                best_i = i;
+                            }
+                        }
+                        best_i
+                    };
+                    let a = z.vertices[insert_after];
+                    let b = z.vertices[(insert_after + 1) % n];
+                    let mid = (
+                        (((a.0 + b.0) * 0.5) * 100.0).round() / 100.0,
+                        (((a.1 + b.1) * 0.5) * 100.0).round() / 100.0,
+                    );
+                    let new_idx = insert_after + 1;
+                    z.vertices.insert(new_idx, mid);
+                    let total = z.vertices.len();
+                    let is_depressed = z.elevation < -0.05;
+                    state.selected = Some(SelectionKey {
+                        category: EditorCategory::ElevationVertex,
+                        index: sel.index,
+                        sub_index: new_idx,
+                    });
+                    state.needs_scene_rebuild = true;
+                    if is_depressed {
+                        state.needs_canyon_rebuild = true;
+                    }
+                    state.set_status(format!("Added vertex #{} (total {} vertices).", new_idx, total), false);
+                }
+            }
+        }
+        EditorButtonAction::RemovePolygonVertex => {
+            let Some(sel) = state.selected else { return };
+            if !matches!(sel.category, EditorCategory::ElevationZone | EditorCategory::ElevationVertex) {
+                state.set_status("Select an ElevationZone or ElevationVertex first.", true);
+                return;
+            }
+            if let Some(z) = state.config.map.elevation_zones.get(sel.index) {
+                if z.vertices.len() <= 3 {
+                    state.set_status("Polygon needs at least 3 vertices.", true);
+                    return;
+                }
+            }
+            state.push_undo();
+            if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                let rem_idx = if sel.category == EditorCategory::ElevationVertex && sel.sub_index < z.vertices.len() {
+                    sel.sub_index
+                } else {
+                    z.vertices.len() - 1
+                };
+                z.vertices.remove(rem_idx);
+                let total = z.vertices.len();
+                let is_depressed = z.elevation < -0.05;
+                state.selected = Some(SelectionKey {
+                    category: EditorCategory::ElevationZone,
+                    index: sel.index,
+                    sub_index: 0,
+                });
+                state.needs_scene_rebuild = true;
+                if is_depressed {
+                    state.needs_canyon_rebuild = true;
+                }
+                state.set_status(format!("Removed vertex (remaining {} vertices).", total), false);
+            }
+        }
+        EditorButtonAction::ConvertPolygonShape(sides) => {
+            let Some(sel) = state.selected else { return };
+            if !matches!(sel.category, EditorCategory::ElevationZone | EditorCategory::ElevationVertex) {
+                state.set_status("Select an ElevationZone or ElevationVertex first.", true);
+                return;
+            }
+            state.push_undo();
+            if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                let avg_r = if z.vertices.is_empty() {
+                    10.0
+                } else {
+                    let sum: f32 = z.vertices.iter().map(|&(vx, vz)| ((vx - cx).powi(2) + (vz - cz).powi(2)).sqrt()).sum();
+                    (sum / z.vertices.len() as f32).clamp(3.0, 120.0)
+                };
+                z.vertices = build_regular_polygon_xz(cx, cz, avg_r, sides);
+                let is_depressed = z.elevation < -0.05;
+                state.selected = Some(SelectionKey {
+                    category: EditorCategory::ElevationZone,
+                    index: sel.index,
+                    sub_index: 0,
+                });
+                state.needs_scene_rebuild = true;
+                if is_depressed {
+                    state.needs_canyon_rebuild = true;
+                }
+                state.set_status(format!("Converted polygon to {}-sided shape.", sides), false);
+            }
+        }
         EditorButtonAction::AdjustCanyon(field, delta) => {
             state.push_undo();
             match field {
@@ -2678,8 +3178,44 @@ fn duplicate_or_mirror_selected(state: &mut EditorState, mirror_x: bool) {
                 new_sel = Some(SelectionKey { category: EditorCategory::Turret, index: state.config.map.turrets.len() - 1, sub_index: 0 });
             }
         }
+        EditorCategory::ElevationZone | EditorCategory::ElevationVertex => {
+            if let Some(mut item) = state.config.map.elevation_zones.get(sel.index).cloned() {
+                item.id = if mirror_x { mirror_id_name(&item.id, state) } else { state.next_unique_id("elev_dup") };
+                if mirror_x {
+                    for v in &mut item.vertices {
+                        v.0 = -v.0;
+                    }
+                    item.vertices.reverse();
+                } else {
+                    for v in &mut item.vertices {
+                        v.0 += 6.0;
+                    }
+                }
+                let is_depressed = item.elevation < -0.05;
+                state.config.map.elevation_zones.push(item);
+                let idx = state.config.map.elevation_zones.len() - 1;
+                if is_depressed {
+                    state.needs_canyon_rebuild = true;
+                }
+                new_sel = Some(SelectionKey { category: EditorCategory::ElevationZone, index: idx, sub_index: 0 });
+            }
+        }
+        EditorCategory::CustomStair => {
+            if let Some(mut item) = state.config.map.custom_stairs.get(sel.index).cloned() {
+                item.id = if mirror_x { mirror_id_name(&item.id, state) } else { state.next_unique_id("stair_dup") };
+                if mirror_x {
+                    item.position.0 = -item.position.0;
+                    item.yaw_deg = (-item.yaw_deg).rem_euclid(360.0);
+                } else {
+                    item.position.0 += 5.0;
+                }
+                state.config.map.custom_stairs.push(item);
+                let idx = state.config.map.custom_stairs.len() - 1;
+                new_sel = Some(SelectionKey { category: EditorCategory::CustomStair, index: idx, sub_index: 0 });
+            }
+        }
         _ => {
-            state.set_status("Duplicate/Mirror is supported for Trees, Mountains, Obstacles, Waterfalls, Camps, Turrets.", true);
+            state.set_status("Duplicate/Mirror is supported for Trees, Mountains, Obstacles, Waterfalls, Camps, Turrets, ElevationZones, Stairs.", true);
             return;
         }
     }
@@ -2726,6 +3262,32 @@ fn delete_selected(state: &mut EditorState) {
             } else {
                 false
             }
+        }
+        EditorCategory::ElevationZone if sel.index < state.config.map.elevation_zones.len() => {
+            let removed = state.config.map.elevation_zones.remove(sel.index);
+            if removed.elevation < -0.05 {
+                state.needs_canyon_rebuild = true;
+            }
+            true
+        }
+        EditorCategory::ElevationVertex => {
+            if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                if z.vertices.len() > 3 && sel.sub_index < z.vertices.len() {
+                    z.vertices.remove(sel.sub_index);
+                    if z.elevation < -0.05 {
+                        state.needs_canyon_rebuild = true;
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        EditorCategory::CustomStair if sel.index < state.config.map.custom_stairs.len() => {
+            state.config.map.custom_stairs.remove(sel.index);
+            true
         }
         _ => false,
     };
@@ -3145,6 +3707,51 @@ fn editor_draw_gizmos(mut gizmos: Gizmos, state: Res<EditorState>) {
         }
     }
 
+    // Always draw ElevationZone polygon outlines & CustomStair direction arrows so editing is effortless
+    for (zidx, z) in cfg.map.elevation_zones.iter().enumerate() {
+        let n = z.vertices.len();
+        if n < 3 {
+            continue;
+        }
+        let is_sel = matches!(
+            state.selected,
+            Some(SelectionKey { category: EditorCategory::ElevationZone | EditorCategory::ElevationVertex, index, .. }) if index == zidx
+        );
+        let col = if is_sel {
+            Color::srgb(1.0, 0.92, 0.15)
+        } else if z.elevation >= 0.0 {
+            Color::srgba(0.25, 0.95, 0.45, 0.85)
+        } else {
+            Color::srgba(1.0, 0.45, 0.18, 0.85)
+        };
+        let top_y = z.elevation + 0.12;
+        for i in 0..n {
+            let a = z.vertices[i];
+            let b = z.vertices[(i + 1) % n];
+            gizmos.line(Vec3::new(a.0, top_y, a.1), Vec3::new(b.0, top_y, b.1), col);
+            gizmos.line(Vec3::new(a.0, 0.05, a.1), Vec3::new(a.0, top_y, a.1), col.with_alpha(0.55));
+        }
+    }
+    for (sidx, s) in cfg.map.custom_stairs.iter().enumerate() {
+        let is_sel = state.selected == Some(SelectionKey { category: EditorCategory::CustomStair, index: sidx, sub_index: 0 });
+        let col = if is_sel { Color::srgb(1.0, 0.92, 0.15) } else { Color::srgba(0.35, 0.85, 1.0, 0.85) };
+        let rot = Quat::from_rotation_y(s.yaw_deg.to_radians());
+        let base = Vec3::new(s.position.0, s.position.1, s.position.2);
+        let hw = s.width * 0.5;
+        let hl = s.length * 0.5;
+        let p_bl = base + rot * Vec3::new(-hw, 0.1, -hl);
+        let p_br = base + rot * Vec3::new(hw, 0.1, -hl);
+        let p_tl = base + rot * Vec3::new(-hw, s.height + 0.1, hl);
+        let p_tr = base + rot * Vec3::new(hw, s.height + 0.1, hl);
+        gizmos.line(p_bl, p_br, col);
+        gizmos.line(p_br, p_tr, col);
+        gizmos.line(p_tr, p_tl, col);
+        gizmos.line(p_tl, p_bl, col);
+        let a_start = base + rot * Vec3::new(0.0, 0.35, -hl * 0.7);
+        let a_end = base + rot * Vec3::new(0.0, s.height + 0.35, hl * 0.7);
+        gizmos.arrow(a_start, a_end, col);
+    }
+
     // Selected object highlight gizmo
     if let Some(sel) = state.selected {
         if let Some(pos) = get_selection_pos(cfg, sel) {
@@ -3311,6 +3918,28 @@ fn editor_update_inspector_ui(
                 )
             })
         }).unwrap_or_default(),
+        EditorCategory::ElevationZone => cfg.map.elevation_zones.get(sel.index).map(|z| {
+            let (cx, cz) = elevation_zone_centroid(&z.vertices);
+            let kind = if z.elevation >= 0.0 { "High Ground" } else { "Low Ground" };
+            format!(
+                "ID: {} ({})\nElevation (Pos Y): {:+.2}m | Vertices: {}\nCenter: ({:.2}, {:.2})\nDrag blue spheres to reshape, or use +VTX / -VTX / RECT / HEX / OCT",
+                z.id, kind, z.elevation, z.vertices.len(), cx, cz
+            )
+        }).unwrap_or_default(),
+        EditorCategory::ElevationVertex => cfg.map.elevation_zones.get(sel.index).and_then(|z| {
+            z.vertices.get(sel.sub_index).map(|&(vx, vz)| {
+                format!(
+                    "Zone: {} | Vertex #{} of {}\nVertex XZ: ({:.2}, {:.2}) | Zone Elev (Pos Y): {:+.2}m\nUse +VTX to split edge or -VTX / Del to remove vertex",
+                    z.id, sel.sub_index, z.vertices.len(), vx, vz, z.elevation
+                )
+            })
+        }).unwrap_or_default(),
+        EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| {
+            format!(
+                "ID: {} (Walkable Stair)\nBase Pos: ({:.2}, {:.2}, {:.2}) | Yaw: {:.1}\nCol X/Y/Z = W:{:.1} H:{:.1} L:{:.1} | ColOff X = Steps:{}",
+                s.id, s.position.0, s.position.1, s.position.2, s.yaw_deg, s.width, s.height, s.length, s.step_count
+            )
+        }).unwrap_or_default(),
         _ => {
             if let Some(p) = get_selection_pos(cfg, sel) {
                 format!("Pos: ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
@@ -3345,7 +3974,12 @@ fn get_selection_transform_ref(cfg: &GameConfig, key: SelectionKey) -> Option<&M
                 &l.dusk_entrance_stair.model_transform
             }
         }),
-        EditorCategory::NeutralCamp | EditorCategory::SwingPoint | EditorCategory::LaneWaypoint => None,
+        EditorCategory::NeutralCamp
+        | EditorCategory::SwingPoint
+        | EditorCategory::LaneWaypoint
+        | EditorCategory::ElevationZone
+        | EditorCategory::ElevationVertex
+        | EditorCategory::CustomStair => None,
     }
 }
 
@@ -3366,7 +4000,13 @@ fn get_numeric_field_value(
         NumericFieldId::PosX => get_selection_pos(cfg, sel).map(|p| p.x),
         NumericFieldId::PosY => get_selection_pos(cfg, sel).map(|p| p.y),
         NumericFieldId::PosZ => get_selection_pos(cfg, sel).map(|p| p.z),
-        NumericFieldId::Yaw => get_selection_transform_ref(cfg, sel).map(|t| t.rotation.1),
+        NumericFieldId::Yaw => {
+            if sel.category == EditorCategory::CustomStair {
+                cfg.map.custom_stairs.get(sel.index).map(|s| s.yaw_deg)
+            } else {
+                get_selection_transform_ref(cfg, sel).map(|t| t.rotation.1)
+            }
+        }
         NumericFieldId::Pitch => get_selection_transform_ref(cfg, sel).map(|t| t.rotation.0),
         NumericFieldId::ScaleUniform => {
             if sel.category == EditorCategory::NeutralCamp {
@@ -3385,6 +4025,7 @@ fn get_numeric_field_value(
             EditorCategory::Turret => cfg.map.turrets.get(sel.index).map(|t| t.base_radius),
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.radius_x),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.0),
+            EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.width),
             _ => None,
         },
         NumericFieldId::ColY => match sel.category {
@@ -3396,6 +4037,7 @@ fn get_numeric_field_value(
             EditorCategory::Turret => cfg.map.turrets.get(sel.index).map(|t| t.height),
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.depth),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.1),
+            EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.height),
             _ => None,
         },
         NumericFieldId::ColZ => match sel.category {
@@ -3407,9 +4049,13 @@ fn get_numeric_field_value(
             EditorCategory::Turret => cfg.map.turrets.get(sel.index).map(|t| t.base_radius),
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.radius_z),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.2),
+            EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.length),
             _ => None,
         },
         NumericFieldId::ColOffX | NumericFieldId::ColOffY | NumericFieldId::ColOffZ => {
+            if sel.category == EditorCategory::CustomStair && field == NumericFieldId::ColOffX {
+                return cfg.map.custom_stairs.get(sel.index).map(|s| s.step_count as f32);
+            }
             let off = match sel.category {
                 EditorCategory::Mountain => cfg.map.mountains.get(sel.index).map(|x| x.collider_offset),
                 EditorCategory::Obstacle => cfg.obstacles.get(sel.index).map(|x| x.collider_offset),
@@ -3539,6 +4185,56 @@ fn set_numeric_field_value(
                         state.needs_lanes_rebuild = true;
                     }
                 }
+                EditorCategory::ElevationZone => {
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let was_depressed = z.elevation < -0.05;
+                        let (cx, cz) = elevation_zone_centroid(&z.vertices);
+                        match axis {
+                            0 => {
+                                let d = val - cx;
+                                for v in &mut z.vertices { v.0 = ((v.0 + d) * 100.0).round() / 100.0; }
+                            }
+                            1 => {
+                                z.elevation = val.clamp(-20.0, 20.0);
+                            }
+                            _ => {
+                                let d = val - cz;
+                                for v in &mut z.vertices { v.1 = ((v.1 + d) * 100.0).round() / 100.0; }
+                            }
+                        }
+                        state.needs_scene_rebuild = true;
+                        if was_depressed || z.elevation < -0.05 {
+                            state.needs_canyon_rebuild = true;
+                        }
+                        applied = true;
+                    }
+                }
+                EditorCategory::ElevationVertex => {
+                    if let Some(z) = state.config.map.elevation_zones.get_mut(sel.index) {
+                        let was_depressed = z.elevation < -0.05;
+                        match axis {
+                            0 => { if let Some(v) = z.vertices.get_mut(sel.sub_index) { v.0 = val; applied = true; } }
+                            1 => { z.elevation = val.clamp(-20.0, 20.0); applied = true; }
+                            _ => { if let Some(v) = z.vertices.get_mut(sel.sub_index) { v.1 = val; applied = true; } }
+                        }
+                        if applied {
+                            state.needs_scene_rebuild = true;
+                            if was_depressed || z.elevation < -0.05 {
+                                state.needs_canyon_rebuild = true;
+                            }
+                        }
+                    }
+                }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        match axis {
+                            0 => s.position.0 = val,
+                            1 => s.position.1 = val,
+                            _ => s.position.2 = val,
+                        }
+                        applied = true;
+                    }
+                }
                 _ => {
                     if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
                         match axis {
@@ -3561,7 +4257,12 @@ fn set_numeric_field_value(
             }
         }
         NumericFieldId::Yaw => {
-            if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
+            if sel.category == EditorCategory::CustomStair {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    s.yaw_deg = val.rem_euclid(360.0);
+                    applied = true;
+                }
+            } else if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
                 tf.rotation.1 = val.rem_euclid(360.0);
                 applied = true;
             }
@@ -3684,10 +4385,28 @@ fn set_numeric_field_value(
                         applied = true;
                     }
                 }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        match axis {
+                            0 => s.width = val.clamp(1.0, 30.0),
+                            1 => s.height = val.clamp(0.5, 20.0),
+                            _ => s.length = val.clamp(1.0, 40.0),
+                        }
+                        state.needs_scene_rebuild = true;
+                        applied = true;
+                    }
+                }
                 _ => {}
             }
         }
         NumericFieldId::ColOffX | NumericFieldId::ColOffY | NumericFieldId::ColOffZ => {
+            if sel.category == EditorCategory::CustomStair && field == NumericFieldId::ColOffX {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    s.step_count = (val.round() as i32).clamp(2, 40) as u32;
+                    state.needs_scene_rebuild = true;
+                    applied = true;
+                }
+            }
             let axis = match field {
                 NumericFieldId::ColOffX => 0,
                 NumericFieldId::ColOffY => 1,
@@ -4168,6 +4887,101 @@ fn save_map_sections_to_config_ron(cfg: &GameConfig, path: &Path) -> Result<Path
     }
     lane_s.push_str("        ");
     text = replace_ron_field_block(&text, "        lanes: [", '[', ']', &lane_s)?;
+
+    // 11b. elevation_zones (upsert: replace if present, else insert right after lanes: [...])
+    let mut ez_s = String::from("\n");
+    for z in &cfg.map.elevation_zones {
+        let verts_s = z.vertices.iter().map(|v| t2_ron(*v)).collect::<Vec<_>>().join(", ");
+        ez_s.push_str(&format!(
+            "            ElevationZoneDef(id: \"{}\", elevation: {}, vertices: [{}], top_color_rgb: {}, wall_color_rgb: {}, roughness: {}),\n",
+            z.id, f_ron(z.elevation), verts_s, t3_ron(z.top_color_rgb), t3_ron(z.wall_color_rgb), f_ron(z.roughness)
+        ));
+    }
+    ez_s.push_str("        ");
+    if text.contains("        elevation_zones: [") {
+        text = replace_ron_field_block(&text, "        elevation_zones: [", '[', ']', &ez_s)?;
+    } else if !cfg.map.elevation_zones.is_empty() {
+        let insert_block = format!("\n        elevation_zones: [{}],", ez_s);
+        let anchor = "        lanes: [";
+        if let Some(start_idx) = text.find(anchor) {
+            let open_pos = start_idx + anchor.len() - 1;
+            let bytes = text.as_bytes();
+            let mut depth = 0i32;
+            let mut in_str = false;
+            let mut esc = false;
+            let mut close_pos = None;
+            for (i, &b) in bytes.iter().enumerate().skip(open_pos) {
+                let c = b as char;
+                if in_str {
+                    if esc { esc = false; } else if c == '\\' { esc = true; } else if c == '"' { in_str = false; }
+                    continue;
+                }
+                if c == '"' { in_str = true; continue; }
+                if c == '[' { depth += 1; } else if c == ']' {
+                    depth -= 1;
+                    if depth == 0 { close_pos = Some(i); break; }
+                }
+            }
+            if let Some(cp) = close_pos {
+                let mut pos = cp + 1;
+                if bytes.get(pos).copied() == Some(b',') { pos += 1; }
+                let mut out = String::with_capacity(text.len() + insert_block.len());
+                out.push_str(&text[..pos]);
+                out.push_str(&insert_block);
+                out.push_str(&text[pos..]);
+                text = out;
+            }
+        }
+    }
+
+    // 11c. custom_stairs (upsert: replace if present, else insert right after elevation_zones or lanes)
+    let mut cs_s = String::from("\n");
+    for s in &cfg.map.custom_stairs {
+        cs_s.push_str(&format!(
+            "            CustomStairDef(id: \"{}\", position: {}, yaw_deg: {}, width: {}, length: {}, height: {}, step_count: {}, model_path: \"{}\", color_rgb: {}, roughness: {}),\n",
+            s.id, t3_ron(s.position), f_ron(s.yaw_deg), f_ron(s.width), f_ron(s.length), f_ron(s.height), s.step_count, s.model_path, t3_ron(s.color_rgb), f_ron(s.roughness)
+        ));
+    }
+    cs_s.push_str("        ");
+    if text.contains("        custom_stairs: [") {
+        text = replace_ron_field_block(&text, "        custom_stairs: [", '[', ']', &cs_s)?;
+    } else if !cfg.map.custom_stairs.is_empty() {
+        let insert_block = format!("\n        custom_stairs: [{}],", cs_s);
+        let anchor = if text.contains("        elevation_zones: [") {
+            "        elevation_zones: ["
+        } else {
+            "        lanes: ["
+        };
+        if let Some(start_idx) = text.find(anchor) {
+            let open_pos = start_idx + anchor.len() - 1;
+            let bytes = text.as_bytes();
+            let mut depth = 0i32;
+            let mut in_str = false;
+            let mut esc = false;
+            let mut close_pos = None;
+            for (i, &b) in bytes.iter().enumerate().skip(open_pos) {
+                let c = b as char;
+                if in_str {
+                    if esc { esc = false; } else if c == '\\' { esc = true; } else if c == '"' { in_str = false; }
+                    continue;
+                }
+                if c == '"' { in_str = true; continue; }
+                if c == '[' { depth += 1; } else if c == ']' {
+                    depth -= 1;
+                    if depth == 0 { close_pos = Some(i); break; }
+                }
+            }
+            if let Some(cp) = close_pos {
+                let mut pos = cp + 1;
+                if bytes.get(pos).copied() == Some(b',') { pos += 1; }
+                let mut out = String::with_capacity(text.len() + insert_block.len());
+                out.push_str(&text[..pos]);
+                out.push_str(&insert_block);
+                out.push_str(&text[pos..]);
+                text = out;
+            }
+        }
+    }
 
     // 12. obstacles
     let mut obs_s = String::from("\n");

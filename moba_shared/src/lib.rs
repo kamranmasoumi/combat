@@ -4966,6 +4966,10 @@ pub struct MapConfig {
     pub mountains: Vec<MountainDef>,
     pub trees: Vec<TreeDef>,
     pub lanes: Vec<LanePathDef>,
+    #[serde(default)]
+    pub elevation_zones: Vec<ElevationZoneDef>,
+    #[serde(default)]
+    pub custom_stairs: Vec<CustomStairDef>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -4976,6 +4980,32 @@ pub struct TerrainPlatformDef {
     pub team: TeamId,
     pub elevation_tier: i32,
     pub size: (f32, f32, f32),
+    pub color_rgb: (f32, f32, f32),
+    pub roughness: f32,
+}
+
+/// منطقه پستی یا بلندی چندضلعی آزاد در زمین بازی (مثبت = بلندی / High Ground، منفی = گودی / Low Ground)
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ElevationZoneDef {
+    pub id: String,
+    pub elevation: f32,
+    pub vertices: Vec<(f32, f32)>,
+    pub top_color_rgb: (f32, f32, f32),
+    pub wall_color_rgb: (f32, f32, f32),
+    pub roughness: f32,
+}
+
+/// آبجکت پله دلخواه برای اتصال بین سطوح ارتفاعی مختلف زمین
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CustomStairDef {
+    pub id: String,
+    pub position: (f32, f32, f32),
+    pub yaw_deg: f32,
+    pub width: f32,
+    pub length: f32,
+    pub height: f32,
+    pub step_count: u32,
+    pub model_path: String,
     pub color_rgb: (f32, f32, f32),
     pub roughness: f32,
 }
@@ -6796,6 +6826,209 @@ pub fn canyon_sample_height(canyon: &CanyonConfig, x: f32, z: f32) -> f32 {
     }
 }
 
+
+/// بررسی قرارگیری نقطه (x, z) درون یک چندضلعی آزاد (محدب یا مقعر) در صفحه افقی XZ
+pub fn point_in_polygon_xz(x: f32, z: f32, verts: &[(f32, f32)]) -> bool {
+    let n = verts.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, zi) = verts[i];
+        let (xj, zj) = verts[j];
+        let intersects = ((zi > z) != (zj > z))
+            && (x < (xj - xi) * (z - zi) / ((zj - zi) + 1e-12) + xi);
+        if intersects {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// فاصله علامت‌دار نقطه (x, z) تا لبه چندضلعی (مثبت = داخل چندضلعی، منفی = خارج) به همراه بردار نرمالِ رو به بیرون
+pub fn polygon_signed_distance_xz(x: f32, z: f32, verts: &[(f32, f32)]) -> (f32, Vec2) {
+    let n = verts.len();
+    if n < 3 {
+        return (-1e6, Vec2::X);
+    }
+    let p = Vec2::new(x, z);
+    let mut min_dist_sq = f32::MAX;
+    let mut closest_pt = Vec2::ZERO;
+    for i in 0..n {
+        let a = Vec2::new(verts[i].0, verts[i].1);
+        let b = Vec2::new(verts[(i + 1) % n].0, verts[(i + 1) % n].1);
+        let ab = b - a;
+        let l2 = ab.length_squared();
+        let t = if l2 > 1e-8 {
+            ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let c = a + ab * t;
+        let d2 = p.distance_squared(c);
+        if d2 < min_dist_sq {
+            min_dist_sq = d2;
+            closest_pt = c;
+        }
+    }
+    let inside = point_in_polygon_xz(x, z, verts);
+    let dist = min_dist_sq.sqrt();
+    let diff = p - closest_pt;
+    let outward = if diff.length_squared() > 1e-10 {
+        if inside {
+            -diff.normalize()
+        } else {
+            diff.normalize()
+        }
+    } else {
+        Vec2::X
+    };
+    if inside {
+        (dist, outward)
+    } else {
+        (-dist, outward)
+    }
+}
+
+/// مثلث‌بندی چندضلعی ساده (محدب یا مقعر، ساعت‌گرد یا پادساعت‌گرد) با الگوریتم Ear-Clipping در صفحه XZ
+pub fn triangulate_polygon_xz(verts: &[(f32, f32)]) -> Vec<[usize; 3]> {
+    let n = verts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let mut signed_area = 0.0_f32;
+    for i in 0..n {
+        let (x0, z0) = verts[i];
+        let (x1, z1) = verts[(i + 1) % n];
+        signed_area += x0 * z1 - x1 * z0;
+    }
+    let mut idx_list: Vec<usize> = if signed_area >= 0.0 {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    };
+
+    let cross2 = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| -> f32 {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let pt_in_tri = |p: (f32, f32), a: (f32, f32), b: (f32, f32), c: (f32, f32)| -> bool {
+        let c1 = cross2(a, b, p);
+        let c2 = cross2(b, c, p);
+        let c3 = cross2(c, a, p);
+        c1 >= -1e-5 && c2 >= -1e-5 && c3 >= -1e-5
+    };
+
+    let mut tris = Vec::with_capacity(n.saturating_sub(2));
+    let mut guard = 0usize;
+    let max_iters = n * n + 8;
+    while idx_list.len() > 3 && guard < max_iters {
+        guard += 1;
+        let m = idx_list.len();
+        let mut clipped = false;
+        for k in 0..m {
+            let prev = idx_list[(k + m - 1) % m];
+            let curr = idx_list[k];
+            let next = idx_list[(k + 1) % m];
+            let a = verts[prev];
+            let b = verts[curr];
+            let c = verts[next];
+            if cross2(a, b, c) <= 1e-6 {
+                continue;
+            }
+            let mut has_inside = false;
+            for &other in &idx_list {
+                if other == prev || other == curr || other == next {
+                    continue;
+                }
+                if pt_in_tri(verts[other], a, b, c) {
+                    has_inside = true;
+                    break;
+                }
+            }
+            if !has_inside {
+                tris.push([prev, next, curr]);
+                idx_list.remove(k);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            tris.push([idx_list[0], idx_list[2], idx_list[1]]);
+            idx_list.remove(1);
+        }
+    }
+    if idx_list.len() == 3 {
+        tris.push([idx_list[0], idx_list[2], idx_list[1]]);
+    }
+    tris
+}
+
+/// نمونه‌برداری ارتفاع از لیست مناطق پستی و بلندی دلخواه در مختصات افقی (x, z)
+#[inline]
+pub fn sample_elevation_zones_height(zones: &[ElevationZoneDef], x: f32, z: f32) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for zone in zones {
+        if zone.vertices.len() < 3 || zone.elevation.abs() < 0.01 {
+            continue;
+        }
+        if point_in_polygon_xz(x, z, &zone.vertices) {
+            best = Some(match best {
+                None => zone.elevation,
+                Some(prev) => {
+                    if zone.elevation.abs() >= prev.abs() {
+                        zone.elevation
+                    } else {
+                        prev
+                    }
+                }
+            });
+        }
+    }
+    best
+}
+
+/// فاصله علامت‌دار تا نزدیک‌ترین منطقه گود (elevation < -0.05) برای حفر دقیق مش زمین سطح ۰
+#[inline]
+pub fn sample_depressed_zones_edge_distance(zones: &[ElevationZoneDef], x: f32, z: f32) -> f32 {
+    let mut best = -1e6_f32;
+    for zone in zones {
+        if zone.vertices.len() < 3 || zone.elevation >= -0.05 {
+            continue;
+        }
+        let (sd, _) = polygon_signed_distance_xz(x, z, &zone.vertices);
+        if sd > best {
+            best = sd;
+        }
+    }
+    best
+}
+
+/// بررسی قرارگیری نقطه (x, z) روی یکی از پله‌های دلخواه و برگرداندن ارتفاع دقیق سطح پله در آن نقطه
+#[inline]
+pub fn is_on_custom_stair_xz(
+    stairs: &[CustomStairDef],
+    x: f32,
+    z: f32,
+    margin: f32,
+) -> Option<f32> {
+    let mut best_y: Option<f32> = None;
+    for s in stairs {
+        let hw = s.width * 0.5 + margin;
+        let hl = s.length * 0.5 + margin;
+        let inv_rot = Quat::from_rotation_y(-s.yaw_deg.to_radians());
+        let local = inv_rot * Vec3::new(x - s.position.0, 0.0, z - s.position.2);
+        if local.x.abs() <= hw && local.z.abs() <= hl {
+            let t = ((local.z / s.length.max(0.05)) + 0.5).clamp(0.0, 1.0);
+            let sy = s.position.1 + s.height * t;
+            best_y = Some(best_y.map_or(sy, |prev| prev.max(sy)));
+        }
+    }
+    best_y
+}
+
 /// ارتفاع هدف دوربین در حالت Free-Look: روی پل مرکزی و تمام لاین‌ها (بالا، وسط، پایین) بالا می‌رود و فقط در بستر باز دره پایین می‌آید
 #[inline]
 pub fn is_on_bridge_or_lane(config: &GameConfig, x: f32, z: f32) -> bool {
@@ -7615,6 +7848,8 @@ pub struct StaticColliderEntry {
 pub struct CustomPhysicsWorld {
     pub static_colliders: Vec<StaticColliderEntry>,
     pub canyon: Option<CanyonConfig>,
+    pub elevation_zones: Vec<ElevationZoneDef>,
+    pub custom_stairs: Vec<CustomStairDef>,
 }
 
 impl CustomPhysicsWorld {
@@ -7660,12 +7895,19 @@ impl CustomPhysicsWorld {
 
             if let Some(hit) = hit_opt {
                 if hit.toi < closest_toi {
-                    // داخل دره عمیق، صفحه صاف فلات و زمین زیرین وجود ندارد (حفر شده است)
+                    // داخل دره عمیق یا گودی‌های سفارشی، صفحه صاف زمین سطح ۰ وجود ندارد (حفر شده است)
                     if entry.bounding_radius > 200.0 {
-                        if let Some(ref canyon) = self.canyon {
-                            if canyon_sample_height(canyon, hit.point.x, hit.point.z) < -0.15 {
-                                continue;
-                            }
+                        let in_canyon = self.canyon.as_ref().is_some_and(|c| {
+                            canyon_sample_height(c, hit.point.x, hit.point.z) < -0.15
+                        });
+                        let in_depressed = sample_elevation_zones_height(
+                            &self.elevation_zones,
+                            hit.point.x,
+                            hit.point.z,
+                        )
+                        .is_some_and(|y| y < -0.15);
+                        if in_canyon || in_depressed {
+                            continue;
                         }
                     }
                     closest_toi = hit.toi;
@@ -7678,7 +7920,82 @@ impl CustomPhysicsWorld {
             if let Some(ref canyon) = self.canyon {
                 if let Some(c_hit) = ray_intersect_canyon(canyon, origin, unit_dir, closest_toi) {
                     if c_hit.toi < closest_toi {
+                        closest_toi = c_hit.toi;
                         best_hit = Some((Entity::PLACEHOLDER, c_hit));
+                    }
+                }
+            }
+            if !self.elevation_zones.is_empty() {
+                if let Some(ez_hit) =
+                    ray_intersect_elevation_zones(&self.elevation_zones, origin, unit_dir, closest_toi)
+                {
+                    if ez_hit.toi < closest_toi {
+                        best_hit = Some((Entity::PLACEHOLDER, ez_hit));
+                    }
+                }
+            }
+        }
+
+        best_hit
+    }
+
+    /// پرتو خط دید سه‌بعدی (LOS) برای میدان دید: مناطق ارتفاعی هم‌سطح یا پایین‌تر از ناظر را مسدودکننده حساب نمی‌کند
+    /// تا وقتی هیرو بالای بلندی است، لبه خودِ بلندی دید او به پایین را قطع نکند (سینک ۱۰۰٪ با Fog of War)
+    pub fn cast_ray_los<F>(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_toi: f32,
+        query_groups: CollisionGroups,
+        min_blocker_elev_y: f32,
+        predicate: F,
+    ) -> Option<(Entity, RayHit)>
+    where
+        F: Fn(Entity) -> bool,
+    {
+        let dir_len = dir.length();
+        if dir_len <= f32::EPSILON || max_toi <= 0.0 {
+            return None;
+        }
+        let unit_dir = dir / dir_len;
+        let mut closest_toi = max_toi;
+        let mut best_hit: Option<(Entity, RayHit)> = None;
+
+        for entry in &self.static_colliders {
+            if entry.disabled || !query_groups.interacts_with(entry.groups) {
+                continue;
+            }
+            let to_center = entry.translation - origin;
+            let proj = to_center.dot(unit_dir);
+            if proj < -entry.bounding_radius || proj > closest_toi + entry.bounding_radius {
+                continue;
+            }
+            let perp_dist_sq = (to_center.length_squared() - proj * proj).max(0.0);
+            if perp_dist_sq > (entry.bounding_radius + 0.05).powi(2) {
+                continue;
+            }
+            if !predicate(entry.entity) {
+                continue;
+            }
+            if let Some(hit) = ray_intersect_single_entry(origin, unit_dir, closest_toi, entry) {
+                if hit.toi < closest_toi {
+                    closest_toi = hit.toi;
+                    best_hit = Some((entry.entity, hit));
+                }
+            }
+        }
+
+        if (query_groups.filters & GROUP_WORLD) != 0 && !self.elevation_zones.is_empty() {
+            for zone in &self.elevation_zones {
+                if zone.vertices.len() < 3 || zone.elevation < min_blocker_elev_y {
+                    continue;
+                }
+                if let Some(ez_hit) =
+                    ray_intersect_elevation_zones(std::slice::from_ref(zone), origin, unit_dir, closest_toi)
+                {
+                    if ez_hit.toi < closest_toi {
+                        closest_toi = ez_hit.toi;
+                        best_hit = Some((Entity::PLACEHOLDER, ez_hit));
                     }
                 }
             }
@@ -7717,6 +8034,40 @@ impl CustomPhysicsWorld {
         for step_idx in 1..=steps {
             let dist = (step_idx as f32) * dt_dist;
             let candidate_center = start_center + flat_dir * dist;
+
+            // قفل دیواره‌های عمودی مناطق پستی و بلندی در پرش بلند (Space / JumpOver)، اسلاید و داش
+            // عبور از لبه بلندی یا سقوط از آن صرفاً روی پله‌های CustomStairDef مجاز است
+            if !self.elevation_zones.is_empty() {
+                let on_stair = is_on_custom_stair_xz(
+                    &self.custom_stairs,
+                    candidate_center.x,
+                    candidate_center.z,
+                    radius * 0.55,
+                )
+                .is_some();
+                if !on_stair {
+                    for zone in &self.elevation_zones {
+                        if zone.vertices.len() < 3 || zone.elevation.abs() <= 0.65 {
+                            continue;
+                        }
+                        let start_inside =
+                            point_in_polygon_xz(start_center.x, start_center.z, &zone.vertices);
+                        let (sd, _) = polygon_signed_distance_xz(
+                            candidate_center.x,
+                            candidate_center.z,
+                            &zone.vertices,
+                        );
+                        let blocked = if start_inside {
+                            sd < expanded_r
+                        } else {
+                            sd > -expanded_r
+                        };
+                        if blocked {
+                            return ((step_idx - 1) as f32 * dt_dist).max(0.0);
+                        }
+                    }
+                }
+            }
 
             for entry in &self.static_colliders {
                 if entry.disabled || !query_groups.interacts_with(entry.groups) {
@@ -7943,6 +8294,47 @@ impl CustomPhysicsWorld {
             }
         }
 
+        // قفل کامل لبه‌های عمودی مناطق پستی و بلندی سفارشی (بالا و پایین رفتن صرفاً از طریق پله)
+        // بدون وابستگی به ارتفاع Y: نه با پرش بلند (Space) از پایین می‌شود بالا رفت و نه از بالای بلندی می‌شود سقوط کرد
+        if !self.elevation_zones.is_empty() {
+            let on_stair = is_on_custom_stair_xz(&self.custom_stairs, center.x, center.z, radius * 0.55).is_some()
+                || is_on_custom_stair_xz(&self.custom_stairs, current_center.x, current_center.z, radius * 0.55).is_some();
+            if !on_stair {
+                for zone in &self.elevation_zones {
+                    if zone.vertices.len() < 3 || zone.elevation.abs() <= autostep_max_h + 0.08 {
+                        continue;
+                    }
+                    let start_inside = point_in_polygon_xz(current_center.x, current_center.z, &zone.vertices);
+                    let (sd, outward) = polygon_signed_distance_xz(center.x, center.z, &zone.vertices);
+                    if start_inside {
+                        // کاراکتر روی بلندی یا کف گودی است: اطراف ناحیه مانند دیوار نامرئی عمل می‌کند و فقط از پله می‌توان خارج شد
+                        if sd < radius {
+                            let push = (radius - sd + 0.02).clamp(0.02, 3.0);
+                            center.x -= outward.x * push;
+                            center.z -= outward.y * push;
+                            let (after_sd, _) = polygon_signed_distance_xz(center.x, center.z, &zone.vertices);
+                            if after_sd < radius * 0.5 {
+                                center.x = current_center.x;
+                                center.z = current_center.z;
+                            }
+                        }
+                    } else {
+                        // کاراکتر بیرون ناحیه است: حتی با پرش بلند (Space) اجازه عبور از دیواره بدون پله را نده
+                        if sd > -radius {
+                            let push = (sd + radius + 0.02).clamp(0.02, 3.0);
+                            center.x += outward.x * push;
+                            center.z += outward.y * push;
+                            let (after_sd, _) = polygon_signed_distance_xz(center.x, center.z, &zone.vertices);
+                            if after_sd > -radius * 0.5 {
+                                center.x = current_center.x;
+                                center.z = current_center.z;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ۲. یافتن ارتفاع دقیق سطح زمین/رمپ/حوضچه زیر پای کاراکتر (۵ پرتو در مقطع کپسول)
         let feet_y = center.y - center_y_offset;
         let probe_r = radius * 0.62;
@@ -7959,6 +8351,8 @@ impl CustomPhysicsWorld {
         let mut highest_walkable_y: Option<f32> = None;
 
         let canyon_h_center = canyon_sample_height(&config.map.canyon, center.x, center.z);
+        let elev_zone_center = sample_elevation_zones_height(&self.elevation_zones, center.x, center.z);
+        let inside_depressed_zone = elev_zone_center.is_some_and(|y| y < -0.15);
         let inside_canyon_carve = canyon_h_center < -0.15;
 
         for offset in &footprint_offsets {
@@ -7971,7 +8365,7 @@ impl CustomPhysicsWorld {
                 if entry.disabled || entry.is_non_walkable_wall || !soldier_groups.interacts_with(entry.groups) {
                     continue;
                 }
-                if inside_canyon_carve && entry.bounding_radius > 200.0 {
+                if (inside_canyon_carve || inside_depressed_zone) && entry.bounding_radius > 200.0 {
                     continue;
                 }
                 let dx = ray_origin.x - entry.translation.x;
@@ -8006,6 +8400,13 @@ impl CustomPhysicsWorld {
         } else if canyon_h_center > 0.05 {
             if canyon_h_center <= feet_y + autostep_max_h + 0.12 {
                 adjusted_walkable_y = Some(adjusted_walkable_y.map_or(canyon_h_center, |y| y.max(canyon_h_center)));
+            }
+        }
+        if let Some(ez_y) = elev_zone_center {
+            if ez_y < -0.15 {
+                adjusted_walkable_y = Some(adjusted_walkable_y.map_or(ez_y, |y| y.max(ez_y)));
+            } else if ez_y > 0.05 && ez_y <= feet_y + autostep_max_h + 0.12 {
+                adjusted_walkable_y = Some(adjusted_walkable_y.map_or(ez_y, |y| y.max(ez_y)));
             }
         }
         if let Some(gy) = adjusted_walkable_y {
@@ -8166,6 +8567,88 @@ fn ray_intersect_canyon(
     }
 
     None
+}
+
+
+/// برخورد دقیق پرتو سه‌بعدی با سطح افقی و دیواره‌های عمودی تمام مناطق پستی و بلندی سفارشی
+/// (برای گلوله‌ها، لیزر، نشانه‌گیری و خط دید سه‌بعدی can_observer_see_target_3d)
+fn ray_intersect_elevation_zones(
+    zones: &[ElevationZoneDef],
+    origin: Vec3,
+    unit_dir: Vec3,
+    max_toi: f32,
+) -> Option<RayHit> {
+    if zones.is_empty() || max_toi <= 0.0 {
+        return None;
+    }
+    let mut best: Option<RayHit> = None;
+    let mut best_t = max_toi;
+
+    for zone in zones {
+        let n = zone.vertices.len();
+        if n < 3 || zone.elevation.abs() < 0.05 {
+            continue;
+        }
+        let elev = zone.elevation;
+
+        // ۱. تقاطع با صفحه افقی سقف/کف چندضلعی در ارتفاع y = elev
+        if unit_dir.y.abs() > 1e-6 {
+            let t = (elev - origin.y) / unit_dir.y;
+            if t > 1e-4 && t < best_t {
+                let pt = origin + unit_dir * t;
+                if point_in_polygon_xz(pt.x, pt.z, &zone.vertices) {
+                    best_t = t;
+                    best = Some(RayHit {
+                        toi: t,
+                        point: pt,
+                        normal: if unit_dir.y < 0.0 { Vec3::Y } else { Vec3::NEG_Y },
+                    });
+                }
+            }
+        }
+
+        // ۲. تقاطع با دیواره‌های عمودی هر ضلع چندضلعی بین y = min(0, elev) و y = max(0, elev)
+        let y_min = elev.min(0.0);
+        let y_max = elev.max(0.0);
+        let ox = origin.x;
+        let oz = origin.z;
+        let dx = unit_dir.x;
+        let dz = unit_dir.z;
+        for i in 0..n {
+            let (ax, az) = zone.vertices[i];
+            let (bx, bz) = zone.vertices[(i + 1) % n];
+            let ex = bx - ax;
+            let ez = bz - az;
+            let denom = dx * ez - dz * ex;
+            if denom.abs() < 1e-7 {
+                continue;
+            }
+            let rx = ax - ox;
+            let rz = az - oz;
+            let t = (rx * ez - rz * ex) / denom;
+            if t <= 1e-4 || t >= best_t {
+                continue;
+            }
+            let u = (rx * dz - rz * dx) / denom;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let hit_y = origin.y + unit_dir.y * t;
+            if hit_y >= y_min - 0.01 && hit_y <= y_max + 0.01 {
+                let mut edge_n = Vec3::new(-ez, 0.0, ex).normalize_or_zero();
+                if edge_n.dot(unit_dir) > 0.0 {
+                    edge_n = -edge_n;
+                }
+                best_t = t;
+                best = Some(RayHit {
+                    toi: t,
+                    point: origin + unit_dir * t,
+                    normal: edge_n,
+                });
+            }
+        }
+    }
+    best
 }
 
 fn ray_intersect_single_entry(
@@ -9362,6 +9845,41 @@ pub fn entrance_stair_physics_bundle(
     )
 }
 
+
+/// کلیدر منشور مثلثی توپر (Wedge) برای آبجکت پله دلخواه (CustomStairDef)
+pub fn custom_stair_physics_bundle(
+    config: &GameConfig,
+    stair: &CustomStairDef,
+) -> (
+    MapObjectId,
+    CustomRigidBody,
+    CustomCollider,
+    SurfaceMaterial,
+    CollisionGroups,
+    Transform,
+) {
+    let w = stair.width.max(0.2);
+    let h = stair.height.max(0.05);
+    let l = stair.length.max(0.2);
+    let rot = Quat::from_rotation_y(stair.yaw_deg.to_radians());
+    let center = Vec3::new(stair.position.0, stair.position.1 + h * 0.5, stair.position.2);
+    (
+        MapObjectId(stair.id.clone()),
+        CustomRigidBody::Fixed,
+        CustomCollider::wedge(w * 0.5, h * 0.5, l * 0.5),
+        SurfaceMaterial {
+            friction: config.physics.ground_friction,
+            restitution: config.physics.ground_restitution,
+        },
+        world_collision_groups(),
+        Transform {
+            translation: center,
+            rotation: rot,
+            scale: Vec3::ONE,
+        },
+    )
+}
+
 #[inline]
 pub fn apply_collider_offset(mut tf: Transform, offset: (f32, f32, f32)) -> Transform {
     tf.translation += tf.rotation * Vec3::new(offset.0, offset.1, offset.2);
@@ -9881,6 +10399,9 @@ pub fn particle_physics_bundle(
 #[inline]
 pub fn sample_terrain_top_y(config: &GameConfig, x: f32, z: f32) -> f32 {
     let mut best_y = 0.0_f32;
+    if let Some(ez_y) = sample_elevation_zones_height(&config.map.elevation_zones, x, z) {
+        best_y = ez_y;
+    }
     for plat in &config.map.terrains {
         let loc = plat.model_transform.location;
         let scl = plat.model_transform.scale;
@@ -9888,8 +10409,13 @@ pub fn sample_terrain_top_y(config: &GameConfig, x: f32, z: f32) -> f32 {
         let hz = plat.size.2 * 0.5 * scl.2.abs();
         if (x - loc.0).abs() <= hx && (z - loc.2).abs() <= hz {
             let top_y = loc.1 + plat.size.1 * 0.5 * scl.1.abs();
-            best_y = best_y.max(top_y);
+            if plat.elevation_tier > 0 || best_y >= -0.05 {
+                best_y = best_y.max(top_y);
+            }
         }
+    }
+    if let Some(stair_y) = is_on_custom_stair_xz(&config.map.custom_stairs, x, z, 0.15) {
+        best_y = best_y.max(stair_y);
     }
     best_y
 }
@@ -9948,8 +10474,9 @@ pub fn can_observer_see_target_3d(
         if dist <= f32::EPSILON {
             return true;
         }
+        let min_blocker_elev_y = observer_feet_pos.y + config.map.high_ground_occlusion_min_diff;
         physics_world
-            .cast_ray(eye_origin, to_target / dist, dist, query_groups, |_| true)
+            .cast_ray_los(eye_origin, to_target / dist, dist, query_groups, min_blocker_elev_y, |_| true)
             .is_none()
     };
     if check_point(target_visible_height) {
@@ -10075,9 +10602,17 @@ impl SharedFogOfWar {
 
                 let canyon_h = canyon_sample_height(&config.map.canyon, wx, wz);
                 let inside_canyon = config.map.canyon.enabled && canyon_h < -0.15;
-                let mut ground_y = if inside_canyon { canyon_h } else { -1.6_f32 };
+                let ez_h_opt = sample_elevation_zones_height(&config.map.elevation_zones, wx, wz);
+                let inside_depressed_ez = ez_h_opt.is_some_and(|y| y < -0.15);
+                let mut ground_y = if inside_canyon {
+                    canyon_h
+                } else if inside_depressed_ez {
+                    ez_h_opt.unwrap()
+                } else {
+                    -1.6_f32
+                };
                 for plat in &config.map.terrains {
-                    if inside_canyon && plat.elevation_tier <= 0 {
+                    if (inside_canyon || inside_depressed_ez) && plat.elevation_tier <= 0 {
                         continue;
                     }
                     let loc = plat.model_transform.location;
@@ -10091,6 +10626,17 @@ impl SharedFogOfWar {
                         let top_y = loc.1 + plat.size.1 * 0.5 * scl.1.abs();
                         ground_y = ground_y.max(top_y);
                     }
+                }
+                // اعمال مناطق پستی و بلندی سفارشی در شبکه Fog of War (میدان دید بالا به پایین و انسداد پایین به بالا)
+                if let Some(ez_h) = ez_h_opt {
+                    if ez_h > 0.0 {
+                        ground_y = ground_y.max(ez_h);
+                    } else if !inside_canyon {
+                        ground_y = ez_h;
+                    }
+                }
+                if let Some(stair_y) = is_on_custom_stair_xz(&config.map.custom_stairs, wx, wz, 0.25) {
+                    ground_y = ground_y.max(stair_y);
                 }
 
                 // جدا کردن ارتفاع عرشه پل‌های روی دره (پل مرکزی و پل‌های لاین) از بستر زیر پل
@@ -10472,6 +11018,19 @@ impl SharedFogOfWar {
         vision_range: f32,
         ray_count: usize,
     ) {
+        self.reveal_from_source_with_eye_and_hg_bonus(config, origin, eye_height, vision_range, 0.0, ray_count);
+    }
+
+    fn reveal_from_source_with_eye_and_hg_bonus(
+        &mut self,
+        config: &GameConfig,
+        origin: Vec3,
+        eye_height: f32,
+        base_range: f32,
+        high_ground_bonus: f32,
+        ray_count: usize,
+    ) {
+        let vision_range = base_range + high_ground_bonus.max(0.0);
         if vision_range <= 0.0 {
             return;
         }
@@ -10610,6 +11169,15 @@ impl SharedFogOfWar {
                     if cell_y - origin_y >= min_diff {
                         break;
                     }
+                    // بونوس دید ارتفاع (high_ground_bonus) دقیقاً مانند can_observer_see_target_3d فقط برای سطوح پایین‌تر اعمال می‌شود
+                    let cell_max_range = if origin_y - cell_y >= min_diff {
+                        base_range + high_ground_bonus.max(0.0)
+                    } else {
+                        base_range
+                    };
+                    if dist > cell_max_range {
+                        continue;
+                    }
 
                     // محاسبه خط دید پروجکتیو واقعی از روی سنگرهای کم‌ارتفاع (مثل sandbag.glb)
                     let cover_y = self.low_cover_top_y[idx];
@@ -10709,16 +11277,23 @@ impl SharedFogOfWar {
             self.hero_vision_mult.clamp(0.05, 1.0),
             self.hero_vision_flat_delta,
         );
-        let hero_range = base_hero_vision
-            + if !hero_under_bridge && hero_ground_y >= config.map.high_ground_occlusion_min_diff {
-                hero.high_ground_vision_bonus
-            } else {
-                0.0
-            };
+        let hero_hg_bonus = if !hero_under_bridge {
+            hero.high_ground_vision_bonus
+        } else {
+            0.0
+        };
+        let _ = hero_ground_y;
 
         if hero_alive {
             let hero_eye = Self::hero_eye_height(config, hero_stance, hero.hero_scale);
-            self.reveal_from_source_with_eye(config, hero_pos, hero_eye, hero_range, 240);
+            self.reveal_from_source_with_eye_and_hg_bonus(
+                config,
+                hero_pos,
+                hero_eye,
+                base_hero_vision,
+                hero_hg_bonus,
+                240,
+            );
         }
 
         for &(src_pos, src_range) in live_allied_structures {
@@ -16607,6 +17182,10 @@ fn spawn_server_environment_colliders_system(mut commands: Commands, config: Res
         commands.spawn(ramp_physics_bundle(&config, ramp));
     }
 
+    for stair in &config.map.custom_stairs {
+        commands.spawn(custom_stair_physics_bundle(&config, stair));
+    }
+
     commands.spawn(center_bridge_physics_bundle(
         &config,
         &config.map.center_bridge,
@@ -16697,6 +17276,8 @@ fn sync_static_colliders_to_world_system(
     } else {
         None
     };
+    physics_world.elevation_zones = config.map.elevation_zones.clone();
+    physics_world.custom_stairs = config.map.custom_stairs.clone();
     for (entity, tf, body, collider, mat, groups, disabled, mtn_opt) in &static_query {
         if *body != CustomRigidBody::Fixed {
             continue;
@@ -16854,10 +17435,17 @@ fn step_custom_physics_simulation_system(
                 }
                 // داخل دره حفرشده، صفحه صاف زمین سطح ۰ نباید مانع سقوط نارنجک به داخل رودخانه شود
                 if entry.bounding_radius > 200.0 {
-                    if let Some(ref canyon) = physics_world.canyon {
-                        if canyon_sample_height(canyon, tf.translation.x, tf.translation.z) < -0.15 {
-                            continue;
-                        }
+                    let in_canyon = physics_world.canyon.as_ref().is_some_and(|c| {
+                        canyon_sample_height(c, tf.translation.x, tf.translation.z) < -0.15
+                    });
+                    let in_depressed = sample_elevation_zones_height(
+                        &physics_world.elevation_zones,
+                        tf.translation.x,
+                        tf.translation.z,
+                    )
+                    .is_some_and(|y| y < -0.15);
+                    if in_canyon || in_depressed {
+                        continue;
                     }
                 }
                 let max_r = entry.bounding_radius + radius;
@@ -25503,22 +26091,16 @@ fn shared_authoritative_react_system(
             }
             for &(ally_slot, ally_team, ally_pos, ally_stance, ally_scale, ally_base_range, ally_hg_bonus) in &all_hero_vision {
                 if ally_team == my_team && ally_slot != world.active_slot {
-                    let (ally_ground_y, ally_under_bridge) =
+                    let (_ally_ground_y, ally_under_bridge) =
                         world.fog_of_war.effective_observer_y(&config, ally_pos);
-                    let ally_range = ally_base_range
-                        + if !ally_under_bridge
-                            && ally_ground_y >= config.map.high_ground_occlusion_min_diff
-                        {
-                            ally_hg_bonus
-                        } else {
-                            0.0
-                        };
+                    let eff_ally_hg_bonus = if !ally_under_bridge { ally_hg_bonus } else { 0.0 };
                     let ally_eye = SharedFogOfWar::hero_eye_height(&config, ally_stance, ally_scale);
-                    world.fog_of_war.reveal_from_source_with_eye(
+                    world.fog_of_war.reveal_from_source_with_eye_and_hg_bonus(
                         &config,
                         ally_pos,
                         ally_eye,
-                        ally_range,
+                        ally_base_range,
+                        eff_ally_hg_bonus,
                         160,
                     );
                 }

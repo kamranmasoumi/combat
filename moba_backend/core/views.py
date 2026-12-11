@@ -7,6 +7,9 @@ from datetime import timedelta
 from typing import Optional
 
 from django.conf import settings
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Q
 from django.http import HttpRequest, JsonResponse
@@ -114,22 +117,54 @@ def _validate_username(username: str) -> Optional[str]:
     return None
 
 
+def _increment_rate_limit(key: str, window_seconds: int) -> int:
+    """افزایش امن شمارنده محدودیت نرخ در Redis Cache بدون از کار انداختن سرویس در صورت خطای کش."""
+    try:
+        if cache.add(key, 1, timeout=window_seconds):
+            return 1
+        return int(cache.incr(key))
+    except Exception:
+        logger.warning("Cache rate-limit check skipped for key=%s", key, exc_info=True)
+        return 1
+
+
 @csrf_exempt
 @require_POST
 def request_otp_view(request: HttpRequest) -> JsonResponse:
     """
     POST /api/v1/auth/request-otp/
-    پشتیبانی از دو حالت مجزای Login و Register همراه با اعتبارسنجی نام کاربری در ثبت‌نام
-    و ارسال غیرهمزمان رمز یکبارمصرف از طریق Celery
+    پشتیبانی از دو حالت مجزای Login و Register همراه با اعتبارسنجی نام کاربری،
+    محدودیت نرخ (Rate Limit) بر اساس IP و ایمیل، و ارسال غیرهمزمان OTP با Celery.
     """
     data = _parse_json_body(request)
     email = str(data.get("email", "")).strip().lower()
     mode = str(data.get("mode", "login")).strip().lower()
     username = str(data.get("username", "")).strip()
 
-    if not email or "@" not in email or "." not in email.split("@")[-1] or len(email) < 5:
+    try:
+        validate_email(email)
+    except ValidationError:
         return JsonResponse(
             {"error": "Please enter a valid email address."}, status=400
+        )
+
+    client_ip = _get_client_ip(request)
+    ip_hourly_limit = int(getattr(settings, "OTP_IP_RATE_LIMIT_PER_HOUR", 20))
+    email_hourly_limit = int(getattr(settings, "OTP_EMAIL_RATE_LIMIT_PER_HOUR", 6))
+
+    if client_ip:
+        ip_hits = _increment_rate_limit(f"otp:req:ip:{client_ip}", 3600)
+        if ip_hits > ip_hourly_limit:
+            return JsonResponse(
+                {"error": "Too many OTP requests from your network. Please try again later."},
+                status=429,
+            )
+
+    email_hits = _increment_rate_limit(f"otp:req:email:{email}", 3600)
+    if email_hits > email_hourly_limit:
+        return JsonResponse(
+            {"error": "Too many OTP requests for this email. Please try again later."},
+            status=429,
         )
 
     existing_player = Player.objects.filter(email=email).first()
@@ -155,7 +190,7 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
             )
         username = ""
 
-    cooldown_secs = int(getattr(settings, "OTP_COOLDOWN_SECS", 15))
+    cooldown_secs = int(getattr(settings, "OTP_COOLDOWN_SECS", 60))
     recent_cutoff = timezone.now() - timedelta(seconds=cooldown_secs)
     if OtpVerification.objects.filter(email=email, created_at__gt=recent_cutoff).exists():
         return JsonResponse(
@@ -179,7 +214,6 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
         )
 
     display_username = username or (existing_player.username if existing_player else "")
-    client_ip = _get_client_ip(request)
 
     try:
         send_otp_email_task.delay(
@@ -224,26 +258,43 @@ def request_otp_view(request: HttpRequest) -> JsonResponse:
 def verify_otp_view(request: HttpRequest) -> JsonResponse:
     """
     POST /api/v1/auth/verify-otp/
-    بررسی کد ۶ رقمی برای ورود (Login) یا ثبت‌نام با نام کاربری انتخابی (Register)
+    بررسی کد ۶ رقمی برای ورود (Login) یا ثبت‌نام (Register) همراه با محافظت در برابر Brute-Force.
     """
     data = _parse_json_body(request)
     email = str(data.get("email", "")).strip().lower()
     otp_code = str(data.get("otp_code", "")).strip()
 
-    if not email or len(otp_code) != 6:
+    if not email or len(otp_code) != 6 or not otp_code.isdigit():
         return JsonResponse(
             {"error": "Invalid email or 6-digit OTP code."}, status=400
         )
 
+    max_attempts = int(getattr(settings, "OTP_MAX_VERIFY_ATTEMPTS", 5))
+    ttl_seconds = int(getattr(settings, "OTP_TTL_MINUTES", 5)) * 60
+
     with transaction.atomic():
         otp_record = (
             OtpVerification.objects.select_for_update()
-            .filter(email=email, otp_code=otp_code, is_used=False)
+            .filter(email=email, is_used=False)
             .order_by("-created_at")
             .first()
         )
 
         if not otp_record or not otp_record.is_valid():
+            return JsonResponse(
+                {"error": "Invalid or expired OTP code."}, status=400
+            )
+
+        attempt_key = f"otp:verify:fail:{otp_record.id}"
+        if not hmac.compare_digest(str(otp_record.otp_code), otp_code):
+            attempts = _increment_rate_limit(attempt_key, ttl_seconds)
+            if attempts >= max_attempts:
+                otp_record.is_used = True
+                otp_record.save(update_fields=["is_used"])
+                return JsonResponse(
+                    {"error": "Too many failed attempts. Please request a new OTP code."},
+                    status=429,
+                )
             return JsonResponse(
                 {"error": "Invalid or expired OTP code."}, status=400
             )
@@ -275,6 +326,10 @@ def verify_otp_view(request: HttpRequest) -> JsonResponse:
 
         otp_record.is_used = True
         otp_record.save(update_fields=["is_used"])
+        try:
+            cache.delete(attempt_key)
+        except Exception:
+            pass
 
         if player.is_banned:
             return JsonResponse(
@@ -285,13 +340,18 @@ def verify_otp_view(request: HttpRequest) -> JsonResponse:
         player.save(update_fields=["last_login_at"])
 
         session_token = PlayerSessionToken.create_for_player(player)
-    client_ip = request.META.get("REMOTE_ADDR", "")
+
+    client_ip = _get_client_ip(request)
     active_match = get_active_match_for_player(player, client_ip=client_ip)
 
     action_str = "REGISTER+LOGIN" if created else "LOGIN"
-    print(
-        f"[AUTH SUCCESS] {action_str}: {player.username} ({player.user_id}) | MMR: {player.mmr} | ActiveMatch: {bool(active_match)}",
-        flush=True,
+    logger.info(
+        "[AUTH SUCCESS] %s: %s (%s) | MMR: %s | ActiveMatch: %s",
+        action_str,
+        player.username,
+        player.user_id,
+        player.mmr,
+        bool(active_match),
     )
 
     return JsonResponse(
@@ -715,7 +775,6 @@ def send_friend_request_view(request: HttpRequest) -> JsonResponse:
             return JsonResponse({"error": "Already friends"}, status=400)
         if existing.status == Friendship.STATUS_PENDING:
             if existing.requester_id == target.id:
-                # طرف مقابل قبلاً درخواست داده بود -> تایید خودکار
                 existing.status = Friendship.STATUS_ACCEPTED
                 existing.save(update_fields=["status", "updated_at"])
                 push_social_event_to_user_sync(
@@ -740,7 +799,6 @@ def send_friend_request_view(request: HttpRequest) -> JsonResponse:
                     status=200,
                 )
             return JsonResponse({"error": "Friend request already pending"}, status=400)
-        # درخواست قبلی رد شده بود -> ارسال مجدد
         existing.requester = player
         existing.addressee = target
         existing.status = Friendship.STATUS_PENDING

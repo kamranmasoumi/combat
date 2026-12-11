@@ -72,8 +72,15 @@ DATABASES = {
     }
 }
 
-# آدرس یکتای Redis (در کل بک‌اند فقط از همین یک متغیر استفاده می‌شود)
+# آدرس یکتای Redis (در کل بک‌اند برای Channels، Celery و Cache استفاده می‌شود)
 REDIS_URL = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+    }
+}
 
 CHANNEL_LAYERS = {
     "default": {
@@ -91,7 +98,7 @@ CHANNEL_LAYERS = {
 }
 
 # تنظیمات Matchmaking و اجرای سرویس systemd سرور بازی
-MATCHMAKING_PLAYERS_PER_MATCH = int(os.environ.get("MATCHMAKING_PLAYERS_PER_MATCH", "1"))
+MATCHMAKING_PLAYERS_PER_MATCH = int(os.environ.get("MATCHMAKING_PLAYERS_PER_MATCH", "10"))
 GAME_SERVER_HOST = os.environ.get("GAME_SERVER_HOST", "172.21.13.50")
 GAME_SERVER_PORT_START = int(os.environ.get("GAME_SERVER_PORT_START", "4433"))
 GAME_SERVER_PORT_END = int(os.environ.get("GAME_SERVER_PORT_END", "4550"))
@@ -112,38 +119,27 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ============================================================================
-# تنظیمات ایمیل و سرویس رمز یکبارمصرف (OTP)
+# تنظیمات ایمیل SMTP و سرویس رمز یکبارمصرف (OTP)
 # ============================================================================
-# حالت‌های مجاز: auto | gmail_api | smtp
-# در حالت auto اگر GMAIL_REFRESH_TOKEN تنظیم شده باشد، ایمیل با اکانت جیمیل شما از طریق HTTPS (پورت 443) ارسال می‌شود.
-OTP_EMAIL_PROVIDER = os.environ.get("OTP_EMAIL_PROVIDER", "auto").strip().lower()
-
-GMAIL_CLIENT_ID = os.environ.get(
-    "GMAIL_CLIENT_ID",
-    "200500933944-ik5igunfhcttl8vnejsoephar5rap1mt.apps.googleusercontent.com",
-).strip()
-GMAIL_CLIENT_SECRET = os.environ.get(
-    "GMAIL_CLIENT_SECRET",
-    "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",
-).strip()
-GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "1//01pmv8yuRPeqECgYIARAAGAESSQF-L9Ir9IbA0vIHx-0fPRvb6Kr2B_sEC0xb1VXE0Txj0EHWxn2tSAq_rA95dPkSaQb9KBVWknOH8iM-GcFnIel9bpYhxzQs9-M").strip()
-
-EMAIL_BACKEND = os.environ.get(
-    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
-)
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "465"))
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "0") in ("1", "true", "True")
 EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "1") in ("1", "true", "True")
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "15"))
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "mesterbooster@gmail.com")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "bnxxdgrpzaigpebx")
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "ir30morgh@gmail.com")
+# App Password جدید اکانت جیمیل را جایگزین کنید
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "cwtcenueqnaaczvj")
 DEFAULT_FROM_EMAIL = os.environ.get(
     "DEFAULT_FROM_EMAIL", f"Simorgh <{EMAIL_HOST_USER}>"
 )
 
+# تنظیمات امنیتی و محدودیت نرخ ارسال/بررسی OTP
 OTP_TTL_MINUTES = int(os.environ.get("OTP_TTL_MINUTES", "5"))
-OTP_COOLDOWN_SECS = int(os.environ.get("OTP_COOLDOWN_SECS", "15"))
+OTP_COOLDOWN_SECS = int(os.environ.get("OTP_COOLDOWN_SECS", "60"))
+OTP_MAX_VERIFY_ATTEMPTS = int(os.environ.get("OTP_MAX_VERIFY_ATTEMPTS", "5"))
+OTP_IP_RATE_LIMIT_PER_HOUR = int(os.environ.get("OTP_IP_RATE_LIMIT_PER_HOUR", "20"))
+OTP_EMAIL_RATE_LIMIT_PER_HOUR = int(os.environ.get("OTP_EMAIL_RATE_LIMIT_PER_HOUR", "6"))
 OTP_BRAND_NAME = os.environ.get("OTP_BRAND_NAME", "Simorgh")
 OTP_BRAND_NAME_FA = os.environ.get("OTP_BRAND_NAME_FA", "سیمرغ")
 OTP_SUPPORT_EMAIL = os.environ.get("OTP_SUPPORT_EMAIL", EMAIL_HOST_USER)

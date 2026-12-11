@@ -1,8 +1,3 @@
-import base64
-import json
-import urllib.error
-import urllib.parse
-import urllib.request
 from smtplib import SMTPException
 from typing import Optional
 
@@ -16,10 +11,6 @@ from django.utils import timezone
 from .models import OtpVerification
 
 logger = get_task_logger(__name__)
-
-
-class RetryableEmailAPIError(Exception):
-    """خطای موقت در ارسال ایمیل از طریق Gmail API که ارزش Retry دارد."""
 
 
 def _build_plain_text_body(
@@ -67,108 +58,11 @@ def _build_plain_text_body(
     return "\n".join(lines)
 
 
-def _http_request(
-    url: str,
-    *,
-    data: bytes,
-    headers: dict,
-    timeout: int = 15,
-) -> str:
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")
-        if exc.code >= 500 or exc.code == 429:
-            raise RetryableEmailAPIError(
-                f"Gmail API temporary error {exc.code}: {err_body}"
-            ) from exc
-        raise RuntimeError(
-            f"Gmail API rejected request ({exc.code}): {err_body}"
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise RetryableEmailAPIError(f"Gmail API network error: {exc.reason}") from exc
-
-
-def _fetch_gmail_access_token(
-    *,
-    client_id: str,
-    client_secret: str,
-    refresh_token: str,
-    timeout: int = 15,
-) -> str:
-    form_data = urllib.parse.urlencode(
-        {
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "refresh_token": refresh_token,
-            "grant_type": "refresh_token",
-        }
-    ).encode("utf-8")
-
-    raw_resp = _http_request(
-        "https://oauth2.googleapis.com/token",
-        data=form_data,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=timeout,
-    )
-    token_data = json.loads(raw_resp)
-    access_token = str(token_data.get("access_token", "")).strip()
-    if not access_token:
-        raise RuntimeError(f"Failed to obtain Gmail access_token: {raw_resp}")
-    return access_token
-
-
-def _send_via_gmail_api(
-    *,
-    message: EmailMultiAlternatives,
-    client_id: str,
-    client_secret: str,
-    refresh_token: str,
-) -> None:
-    timeout = int(getattr(settings, "EMAIL_TIMEOUT", 15))
-    access_token = _fetch_gmail_access_token(
-        client_id=client_id,
-        client_secret=client_secret,
-        refresh_token=refresh_token,
-        timeout=timeout,
-    )
-    raw_mime = message.message().as_bytes()
-    raw_b64 = base64.urlsafe_b64encode(raw_mime).decode("ascii")
-
-    _http_request(
-        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-        data=json.dumps({"raw": raw_b64}).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        timeout=timeout,
-    )
-
-
-def _resolve_email_provider() -> str:
-    configured = str(getattr(settings, "OTP_EMAIL_PROVIDER", "auto") or "auto").strip().lower()
-    has_gmail_oauth = all(
-        str(getattr(settings, k, "") or "").strip()
-        for k in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")
-    )
-
-    if configured in ("gmail_api", "smtp"):
-        return configured
-    if has_gmail_oauth:
-        return "gmail_api"
-    return "smtp"
-
-
 @shared_task(
     bind=True,
     name="core.tasks.send_otp_email_task",
     autoretry_for=(
         SMTPException,
-        RetryableEmailAPIError,
         ConnectionError,
         TimeoutError,
         OSError,
@@ -191,8 +85,7 @@ def send_otp_email_task(
     otp_id: Optional[int] = None,
 ) -> dict:
     """
-    ارسال ایمیل رمز یکبارمصرف (OTP) به صورت غیرهمزمان با Celery.
-    پشتیبانی از Gmail REST API (پورت 443) و SMTP استاندارد.
+    ارسال ایمیل رمز یکبارمصرف (OTP) به صورت غیرهمزمان با Celery از طریق SMTP استاندارد.
     """
     now = timezone.now()
 
@@ -267,42 +160,25 @@ def send_otp_email_task(
         subject=subject,
         body=text_body,
         from_email=from_email,
-        to=[email],
+        to=[email.strip().lower()],
+        reply_to=[support_email] if support_email else None,
         headers={
             "X-Auto-Response-Suppress": "OOF, AutoReply",
             "Auto-Submitted": "auto-generated",
         },
     )
     message.attach_alternative(html_body, "text/html")
-
-    provider = _resolve_email_provider()
-    if provider == "gmail_api":
-        client_id = str(getattr(settings, "GMAIL_CLIENT_ID", "") or "").strip()
-        client_secret = str(getattr(settings, "GMAIL_CLIENT_SECRET", "") or "").strip()
-        refresh_token = str(getattr(settings, "GMAIL_REFRESH_TOKEN", "") or "").strip()
-        if not (client_id and client_secret and refresh_token):
-            raise RuntimeError(
-                "GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN must be set."
-            )
-        _send_via_gmail_api(
-            message=message,
-            client_id=client_id,
-            client_secret=client_secret,
-            refresh_token=refresh_token,
-        )
-    else:
-        message.send(fail_silently=False)
+    message.send(fail_silently=False)
 
     logger.info(
-        "OTP email sent via %s to %s (mode=%s, otp_id=%s).",
-        provider,
+        "OTP email sent via SMTP to %s (mode=%s, otp_id=%s).",
         email,
         normalized_mode,
         otp_id,
     )
     return {
         "status": "sent",
-        "provider": provider,
+        "provider": "smtp",
         "email": email,
         "mode": normalized_mode,
         "otp_id": otp_id,

@@ -1673,6 +1673,15 @@ impl GameConfig {
                     hero.id
                 );
             }
+            if hero.weapon.weapon_kind == WeaponKind::UmbraNeedler {
+                assert!(
+                    hero.weapon.umbra_night_crit_multiplier > 1.0
+                        && hero.weapon.umbra_night_crit_chance > 0.0
+                        && hero.weapon.umbra_night_crit_chance <= 1.0,
+                    "سلاح UmbraNeedler هیرو '{}' باید ضریب کریت (> 1) و شانس کریت شبانه (بین 0 تا 1) معتبر داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1736,6 +1745,9 @@ impl GameConfig {
                 }
                 GrenadeKind::HoloDecoy => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.secondary_effect_strength > 0.0, "نارنجک HoloDecoy هیرو '{}' باید مقادیر مثبت برای مدت هولوگرام، سرعت دویدن و زمان Reveal داشته باشد", hero.id);
+                }
+                GrenadeKind::EclipseOrb => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 0.95, "نارنجک EclipseOrb هیرو '{}' باید duration > 0 و کاهش دید بین 0 و 0.95 داشته باشد", hero.id);
                 }
             }
             assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
@@ -3426,6 +3438,7 @@ pub enum WeaponKind {
     DelayRift,
     Harpoon,
     SwarmPod,
+    UmbraNeedler,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3588,6 +3601,16 @@ pub struct HeroWeaponDef {
     pub on_hit_override_jitter_deg: f32,
     #[serde(default)]
     pub on_hit_override_creep_hp_ratio: f32,
+    #[serde(default)]
+    pub umbra_night_crit_chance: f32,
+    #[serde(default)]
+    pub umbra_night_crit_multiplier: f32,
+    #[serde(default)]
+    pub umbra_night_move_speed_bonus_pct: f32,
+    #[serde(default)]
+    pub on_hit_blackout_nearsight_secs: f32,
+    #[serde(default)]
+    pub on_hit_blackout_nearsight_radius: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3624,6 +3647,7 @@ pub enum GrenadeKind {
     StasisDome,
     LaserTripwire,
     HoloDecoy,
+    EclipseOrb,
 }
 
 impl GrenadeKind {
@@ -3643,6 +3667,7 @@ impl GrenadeKind {
             GrenadeKind::StasisDome => "Stasis Dome Grenade",
             GrenadeKind::LaserTripwire => "Laser Tripwire",
             GrenadeKind::HoloDecoy => "Holo-Decoy",
+            GrenadeKind::EclipseOrb => "Eclipse Orb",
         }
     }
 
@@ -3662,6 +3687,7 @@ impl GrenadeKind {
             GrenadeKind::StasisDome => "TIME",
             GrenadeKind::LaserTripwire => "WIRE",
             GrenadeKind::HoloDecoy => "HOLO",
+            GrenadeKind::EclipseOrb => "ECLP",
         }
     }
 }
@@ -3680,6 +3706,7 @@ pub enum GrenadeZoneKind {
     LaserTripwire,
     SwarmColony,
     HoloDecoy,
+    EclipseOrb,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -6460,6 +6487,10 @@ pub struct HeroSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    #[serde(default)]
+    pub is_aim_hacked: bool,
+    #[serde(default)]
+    pub is_nearsighted: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -6598,6 +6629,10 @@ pub struct RemotePlayerSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    #[serde(default)]
+    pub is_aim_hacked: bool,
+    #[serde(default)]
+    pub is_nearsighted: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -9652,6 +9687,9 @@ pub struct PhysicsBullet {
     pub on_hit_override_jitter_secs: f32,
     pub on_hit_override_jitter_deg: f32,
     pub on_hit_override_creep_hp_ratio: f32,
+    pub umbra_night_crit_multiplier: f32,
+    pub on_hit_blackout_nearsight_secs: f32,
+    pub on_hit_blackout_nearsight_radius: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -10706,6 +10744,7 @@ pub struct SharedFogOfWar {
     pub wall_zones: Vec<(Vec3, f32, f32, f32, f32)>,
     pub hero_vision_mult: f32,
     pub hero_vision_flat_delta: f32,
+    pub nearsight_max_vision: Option<f32>,
 }
 
 impl SharedFogOfWar {
@@ -11016,6 +11055,7 @@ impl SharedFogOfWar {
             wall_zones: Vec::new(),
             hero_vision_mult: 1.0,
             hero_vision_flat_delta: 0.0,
+            nearsight_max_vision: None,
         }
     }
 
@@ -11395,18 +11435,22 @@ impl SharedFogOfWar {
 
         let (hero_ground_y, hero_under_bridge) = self.effective_observer_y(config, hero_pos);
 
-        let base_hero_vision = config.hero_final_vision_range(
+        let mut base_hero_vision = config.hero_final_vision_range(
             hero,
             match_elapsed_secs,
             weather,
             self.hero_vision_mult.clamp(0.05, 1.0),
             self.hero_vision_flat_delta,
         );
-        let hero_hg_bonus = if !hero_under_bridge {
+        let mut hero_hg_bonus = if !hero_under_bridge {
             hero.high_ground_vision_bonus
         } else {
             0.0
         };
+        if let Some(ns_cap) = self.nearsight_max_vision {
+            base_hero_vision = base_hero_vision.min(ns_cap.max(3.5));
+            hero_hg_bonus = 0.0;
+        }
         let _ = hero_ground_y;
 
         if hero_alive {
@@ -11763,6 +11807,10 @@ pub struct PlayerSlotState {
     pub aim_jitter_remaining: f32,
     pub aim_jitter_total: f32,
     pub aim_jitter_deg: f32,
+    pub nearsight_remaining: f32,
+    pub nearsight_total: f32,
+    pub nearsight_vision_radius: f32,
+    pub eclipse_night_bonus_active: bool,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12014,6 +12062,10 @@ pub struct AuthoritativeWorldState {
     pub aim_jitter_remaining: f32,
     pub aim_jitter_total: f32,
     pub aim_jitter_deg: f32,
+    pub nearsight_remaining: f32,
+    pub nearsight_total: f32,
+    pub nearsight_vision_radius: f32,
+    pub eclipse_night_bonus_active: bool,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12433,12 +12485,7 @@ pub fn apply_harpoon_tether_constraint(
             }
         }
     }
-    if let Some(pos) = snapped_pos {
-        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-            pos,
-            text: "CHAIN SNAPPED!".to_string(),
-            color_rgb: (1.0, 0.78, 0.28),
-        });
+    if let Some(_pos) = snapped_pos {
     }
     desired_delta
 }
@@ -12594,6 +12641,8 @@ impl ActiveHeroIllusion {
             is_null_muted: false,
             is_sonar_revealed: false,
             is_target_tracked: false,
+            is_aim_hacked: false,
+            is_nearsighted: false,
             vision_steal_debuff_stacks: 0,
             vision_steal_buff_stacks: 0,
             blast_mark_stacks: 0,
@@ -12610,6 +12659,42 @@ impl ActiveHeroIllusion {
             is_illusion: true,
         }
     }
+}
+
+/// بررسی اینکه آیا یک موقعیت در شب واقعی یا داخل محدوده گوی کسوف (Eclipse Orb) قرار دارد
+pub fn is_pos_in_night_or_eclipse(
+    config: &GameConfig,
+    match_elapsed_secs: f32,
+    zones: &[ActiveGrenadeZone],
+    pos: Vec3,
+) -> bool {
+    if config.is_night_at(match_elapsed_secs) {
+        return true;
+    }
+    zones.iter().any(|z| {
+        z.kind == GrenadeZoneKind::EclipseOrb
+            && z.remaining_secs > 0.0
+            && Vec2::new(pos.x - z.pos.x, pos.z - z.pos.z).length_squared() <= z.radius * z.radius
+    })
+}
+
+/// ضریب کاهش دید دشمنان داخل گوی کسوف (Eclipse Orb)
+pub fn enemy_eclipse_vision_multiplier(
+    zones: &[ActiveGrenadeZone],
+    hero_team: TeamId,
+    pos: Vec3,
+) -> f32 {
+    let mut mult = 1.0_f32;
+    for z in zones {
+        if z.kind == GrenadeZoneKind::EclipseOrb
+            && z.remaining_secs > 0.0
+            && z.owner_team != hero_team
+            && Vec2::new(pos.x - z.pos.x, pos.z - z.pos.z).length_squared() <= z.radius * z.radius
+        {
+            mult = mult.min((1.0 - z.secondary_strength).clamp(0.25, 1.0));
+        }
+    }
+    mult
 }
 
 #[derive(Clone, Debug)]
@@ -12657,6 +12742,7 @@ impl PlayerSlotState {
             || self.disarm_remaining > 0.0
             || self.root_remaining > 0.0
             || self.aim_jitter_remaining > 0.0
+            || self.nearsight_remaining > 0.0
             || self.fire_grenade_burn_active
             || self.vortex_pull_active
             || self.bio_nano_anti_heal_active
@@ -12707,6 +12793,14 @@ impl PlayerSlotState {
         self.aim_jitter_remaining = 0.0;
         self.aim_jitter_total = 0.0;
         self.aim_jitter_deg = 0.0;
+        self.nearsight_remaining = 0.0;
+        self.nearsight_total = 0.0;
+        self.nearsight_vision_radius = 0.0;
+        self.eclipse_night_bonus_active = false;
+        if self.nearsight_remaining > 0.0 { count += 1; }
+        self.nearsight_remaining = 0.0;
+        self.nearsight_total = 0.0;
+        self.nearsight_vision_radius = 0.0;
         if self.fire_grenade_burn_active { count += 1; }
         self.fire_grenade_burn_active = false;
         if self.vortex_pull_active { count += 1; }
@@ -12862,13 +12956,19 @@ impl PlayerSlotState {
         } else {
             1.0
         };
+        let eclipse_mult = if self.eclipse_night_bonus_active && self.hero_weapon.umbra_night_move_speed_bonus_pct > 0.0 {
+            1.0 + self.hero_weapon.umbra_night_move_speed_bonus_pct
+        } else {
+            1.0
+        };
         let total_mult = (self.hero_move_speed_multiplier
             * toxic_mult
             * cryo_mult
             * gren_mult
             * pistol_slow_mult
             * mom_mult
-            * invis_mult)
+            * invis_mult
+            * eclipse_mult)
             .clamp(
                 items_cfg.stat_limits.min_move_speed_multiplier,
                 items_cfg.stat_limits.max_move_speed_multiplier,
@@ -13149,6 +13249,10 @@ impl AuthoritativeWorldState {
             aim_jitter_remaining: 0.0,
             aim_jitter_total: 0.0,
             aim_jitter_deg: 0.0,
+            nearsight_remaining: 0.0,
+            nearsight_total: 0.0,
+            nearsight_vision_radius: 0.0,
+            eclipse_night_bonus_active: false,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             bio_nano_heal_active: false,
@@ -13449,13 +13553,19 @@ impl AuthoritativeWorldState {
         } else {
             1.0
         };
+        let eclipse_mult = if self.eclipse_night_bonus_active && self.hero_weapon.umbra_night_move_speed_bonus_pct > 0.0 {
+            1.0 + self.hero_weapon.umbra_night_move_speed_bonus_pct
+        } else {
+            1.0
+        };
         let total_mult = (self.hero_move_speed_multiplier
             * toxic_mult
             * cryo_mult
             * gren_mult
             * pistol_slow_mult
             * mom_mult
-            * invis_mult)
+            * invis_mult
+            * eclipse_mult)
             .clamp(
                 items_cfg.stat_limits.min_move_speed_multiplier,
                 items_cfg.stat_limits.max_move_speed_multiplier,
@@ -13604,6 +13714,10 @@ impl AuthoritativeWorldState {
         self.aim_jitter_remaining = 0.0;
         self.aim_jitter_total = 0.0;
         self.aim_jitter_deg = 0.0;
+        self.nearsight_remaining = 0.0;
+        self.nearsight_total = 0.0;
+        self.nearsight_vision_radius = 0.0;
+        self.eclipse_night_bonus_active = false;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
@@ -13800,6 +13914,10 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.aim_jitter_remaining, &mut p.aim_jitter_remaining);
         std::mem::swap(&mut self.aim_jitter_total, &mut p.aim_jitter_total);
         std::mem::swap(&mut self.aim_jitter_deg, &mut p.aim_jitter_deg);
+        std::mem::swap(&mut self.nearsight_remaining, &mut p.nearsight_remaining);
+        std::mem::swap(&mut self.nearsight_total, &mut p.nearsight_total);
+        std::mem::swap(&mut self.nearsight_vision_radius, &mut p.nearsight_vision_radius);
+        std::mem::swap(&mut self.eclipse_night_bonus_active, &mut p.eclipse_night_bonus_active);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
@@ -14398,6 +14516,10 @@ impl AuthoritativeWorldState {
                 aim_jitter_remaining: 0.0,
                 aim_jitter_total: 0.0,
                 aim_jitter_deg: 0.0,
+                nearsight_remaining: 0.0,
+                nearsight_total: 0.0,
+                nearsight_vision_radius: 0.0,
+                eclipse_night_bonus_active: false,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14697,6 +14819,10 @@ impl AuthoritativeWorldState {
                 aim_jitter_remaining: 0.0,
                 aim_jitter_total: 0.0,
                 aim_jitter_deg: 0.0,
+                nearsight_remaining: 0.0,
+                nearsight_total: 0.0,
+                nearsight_vision_radius: 0.0,
+                eclipse_night_bonus_active: false,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14986,6 +15112,8 @@ impl AuthoritativeWorldState {
                     is_null_muted: p.null_mute_remaining > 0.0,
                     is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
                     is_target_tracked: p.target_tracked_remaining > 0.0,
+                is_aim_hacked: p.aim_jitter_remaining > 0.0,
+                is_nearsighted: p.nearsight_remaining > 0.0,
                     vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -15155,6 +15283,14 @@ impl AuthoritativeWorldState {
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
             GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire | GrenadeZoneKind::SwarmColony | GrenadeZoneKind::HoloDecoy => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::EclipseOrb => {
+                gz.owner_team == viewer_team
+                    || is_pos_vis(gz.pos)
+                    || is_pos_vis(gz.pos + Vec3::new(gz.radius * 0.85, 0.0, 0.0))
+                    || is_pos_vis(gz.pos + Vec3::new(-gz.radius * 0.85, 0.0, 0.0))
+                    || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, gz.radius * 0.85))
+                    || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -gz.radius * 0.85))
+            }
             GrenadeZoneKind::HarpoonTether => {
                 let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
                 gz.owner_team == viewer_team || is_pos_vis(gz.pos) || is_pos_vis(victim_pos)
@@ -15316,6 +15452,14 @@ impl AuthoritativeWorldState {
                         gz.owner_team == viewer_team
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos)
                     }
+                    GrenadeZoneKind::EclipseOrb => {
+                        gz.owner_team == viewer_team
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(gz.radius * 0.85, 0.0, 0.0))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(-gz.radius * 0.85, 0.0, 0.0))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, gz.radius * 0.85))
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -gz.radius * 0.85))
+                    }
                     GrenadeZoneKind::HarpoonTether => {
                         let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
                         gz.owner_team == viewer_team
@@ -15458,12 +15602,14 @@ impl AuthoritativeWorldState {
                 && p.target_tracked_remaining <= 0.0;
             let target_vis_h =
                 SharedFogOfWar::hero_visible_height(config, p.effective_stance, p.hero_scale);
+            let viewer_nearsighted = self.nearsight_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0;
             let is_vis = !hidden_by_invis
                 && !hidden_by_water
-                && (p.hero_team == self.hero_team
+                && ((p.hero_team == self.hero_team && !viewer_nearsighted)
+                    || (p.hero_team == self.hero_team && viewer_nearsighted && self.fog_of_war.is_world_entity_visible(config, p.soldier_pos, target_vis_h))
                     || self.demo_reveal_full_map
-                    || p.sonar_revealed_remaining > 0.0
-                    || p.target_tracked_remaining > 0.0
+                    || (!viewer_nearsighted && p.sonar_revealed_remaining > 0.0)
+                    || (!viewer_nearsighted && p.target_tracked_remaining > 0.0)
                     || (self.is_slot_los_visible_to_team(viewer_team, p.slot_index)
                         && self
                             .fog_of_war
@@ -15550,6 +15696,8 @@ impl AuthoritativeWorldState {
                 is_null_muted: p.null_mute_remaining > 0.0,
                 is_sonar_revealed: p.sonar_revealed_remaining > 0.0,
                 is_target_tracked: p.target_tracked_remaining > 0.0,
+                is_aim_hacked: p.aim_jitter_remaining > 0.0,
+                is_nearsighted: p.nearsight_remaining > 0.0,
                 vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -15570,8 +15718,9 @@ impl AuthoritativeWorldState {
             if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 {
                 continue;
             }
+            let viewer_nearsighted = self.nearsight_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0;
             let vis = reveal_all
-                || ill.team == viewer_team
+                || (ill.team == viewer_team && !viewer_nearsighted)
                 || self.fog_of_war.is_world_entity_visible(config, ill.pos, 1.8 * ill.hero_scale);
             if vis {
                 others.push(ill.to_remote_snapshot());
@@ -15626,9 +15775,11 @@ impl AuthoritativeWorldState {
             .iter()
             .filter_map(|c| {
                 let c_vis_h = resolve_creep_stats(config, c.creep_type_id.as_deref()).hitbox_height;
-                let is_vis = c.team == self.hero_team
+                let viewer_nearsighted = self.nearsight_remaining > 0.0 && self.bullet_immunity_remaining <= 0.0;
+                let is_vis = (c.team == self.hero_team && !viewer_nearsighted)
+                    || (c.team == self.hero_team && viewer_nearsighted && self.fog_of_war.is_world_entity_visible(config, c.pos, c_vis_h))
                     || reveal_all
-                    || c.revealed_remaining > 0.0
+                    || (!viewer_nearsighted && c.revealed_remaining > 0.0)
                     || (self.is_creep_los_visible_to_team(viewer_team, c.id)
                         && self.fog_of_war.is_world_entity_visible(config, c.pos, c_vis_h));
                 if !is_vis {
@@ -15968,6 +16119,10 @@ impl AuthoritativeWorldState {
         self.aim_jitter_remaining = 0.0;
         self.aim_jitter_total = 0.0;
         self.aim_jitter_deg = 0.0;
+        self.nearsight_remaining = 0.0;
+        self.nearsight_total = 0.0;
+        self.nearsight_vision_radius = 0.0;
+        self.eclipse_night_bonus_active = false;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_heal_active = false;
@@ -16164,6 +16319,8 @@ impl AuthoritativeWorldState {
                 is_null_muted: self.null_mute_remaining > 0.0,
                 is_sonar_revealed: self.sonar_revealed_remaining > 0.0,
                 is_target_tracked: self.target_tracked_remaining > 0.0,
+            is_aim_hacked: self.aim_jitter_remaining > 0.0,
+            is_nearsighted: self.nearsight_remaining > 0.0,
                 vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
@@ -16612,6 +16769,40 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.aim_jitter_remaining.max(0.0),
                             total_secs: self.aim_jitter_total.max(0.1),
                             color_rgb: (0.86, 0.22, 1.0),
+                        });
+                    }
+                    if self.nearsight_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "blackout_nearsight".to_string(),
+                            item_id: String::new(),
+                            label: "BLACKOUT NEARSIGHT".to_string(),
+                            short_tag: "BLKO".to_string(),
+                            details: vec![
+                                "-Allied Shared Vision Severed".to_string(),
+                                format!("-Personal Vision Capped ({:.0}m)", self.nearsight_vision_radius.max(3.5)),
+                            ],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.nearsight_remaining.max(0.0),
+                            total_secs: self.nearsight_total.max(0.1),
+                            color_rgb: (0.56, 0.26, 0.96),
+                        });
+                    }
+                    if self.eclipse_night_bonus_active && self.hero_weapon.umbra_night_crit_multiplier > 1.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "eclipse_nightfall".to_string(),
+                            item_id: String::new(),
+                            label: "ECLIPSE NIGHTFALL".to_string(),
+                            short_tag: "ECLP".to_string(),
+                            details: vec![
+                                format!("+{:.0}% Ambush Crit (x{:.2}) on Umbra Needler", self.hero_weapon.umbra_night_crit_chance * 100.0, self.hero_weapon.umbra_night_crit_multiplier),
+                                format!("+{:.0}% Night Stalker Move Speed", self.hero_weapon.umbra_night_move_speed_bonus_pct * 100.0),
+                            ],
+                            is_debuff: false,
+                            is_timed: false,
+                            remaining_secs: 0.0,
+                            total_secs: 1.0,
+                            color_rgb: (0.64, 0.36, 1.0),
                         });
                     }
                     if let Some(tether) = self.harpoon_tethers.iter().find(|t| t.victim_slot == self.active_slot && t.remaining_secs > 0.0 && t.hp > 0.0) {
@@ -17811,6 +18002,10 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.aim_jitter_remaining = 0.0;
     world.aim_jitter_total = 0.0;
     world.aim_jitter_deg = 0.0;
+    world.nearsight_remaining = 0.0;
+    world.nearsight_total = 0.0;
+    world.nearsight_vision_radius = 0.0;
+    world.eclipse_night_bonus_active = false;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.bio_nano_heal_active = false;
@@ -20994,6 +21189,15 @@ fn step_shooting_and_grenade_spawn(
             world.aim_jitter_deg = 0.0;
         }
     }
+    if world.nearsight_remaining > 0.0 {
+        world.nearsight_remaining = (world.nearsight_remaining - dt).max(0.0);
+        if world.nearsight_remaining <= 0.0 {
+            world.nearsight_total = 0.0;
+            world.nearsight_vision_radius = 0.0;
+        }
+    }
+    world.eclipse_night_bonus_active = world.hero_weapon.umbra_night_crit_multiplier > 1.0
+        && is_pos_in_night_or_eclipse(&config, world.match_elapsed_secs, &world.grenade_zones, world.soldier_pos);
 
     if world.is_dead || world.traversal.is_active || world.current_locomotion == "swimming" {
         return;
@@ -21338,6 +21542,9 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_override_jitter_secs: active_w.on_hit_override_jitter_secs,
                     on_hit_override_jitter_deg: active_w.on_hit_override_jitter_deg,
                     on_hit_override_creep_hp_ratio: active_w.on_hit_override_creep_hp_ratio,
+                    umbra_night_crit_multiplier: active_w.umbra_night_crit_multiplier,
+                    on_hit_blackout_nearsight_secs: active_w.on_hit_blackout_nearsight_secs,
+                    on_hit_blackout_nearsight_radius: active_w.on_hit_blackout_nearsight_radius,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -21466,11 +21673,30 @@ pub fn apply_combat_damage_to_hero(
         }
     }
 
-    // 3. ضربه بحرانی (Critical Strike)
+    // 3. ضربه بحرانی (Critical Strike — شامل کریت آیتم‌ها و کریت احتمالی شبانه Umbra Needler با عدد قرمز بومی)
     let mut is_crit = false;
     if let Some(ai) = attacker_idx {
-        let crit_chance = world.players[ai].hero_crit_chance;
-        let crit_mult = world.players[ai].hero_crit_multiplier;
+        let mut crit_chance = world.players[ai].hero_crit_chance;
+        let mut crit_mult = world.players[ai].hero_crit_multiplier;
+        if can_apply_on_hit
+            && !is_continuous_tick
+            && world.players[ai].active_weapon == ActiveWeaponSlot::Primary
+            && world.players[ai].hero_weapon.weapon_kind == WeaponKind::UmbraNeedler
+            && world.players[ai].hero_weapon.umbra_night_crit_chance > 0.0
+            && world.players[ai].hero_weapon.umbra_night_crit_multiplier > 1.0
+        {
+            let a_pos = world.players[ai].soldier_pos;
+            let in_night = is_pos_in_night_or_eclipse(config, world.match_elapsed_secs, &world.grenade_zones, a_pos)
+                || is_pos_in_night_or_eclipse(config, world.match_elapsed_secs, &world.grenade_zones, impact_pos);
+            if in_night {
+                let u_ch = world.players[ai].hero_weapon.umbra_night_crit_chance.clamp(0.0, 1.0);
+                let u_mult = world.players[ai].hero_weapon.umbra_night_crit_multiplier;
+                if u_ch * (u_mult - 1.0) >= crit_chance * (crit_mult - 1.0).max(0.0) {
+                    crit_chance = u_ch;
+                    crit_mult = u_mult;
+                }
+            }
+        }
         if crit_chance > 0.0 && crit_mult > 1.0 {
             if is_continuous_tick {
                 raw_pre_armor_dmg *= 1.0 + crit_chance * (crit_mult - 1.0);
@@ -22914,7 +23140,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy | GrenadeKind::EclipseOrb => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
                     &physics_world,
@@ -22981,6 +23207,15 @@ fn shared_authoritative_react_system(
                         eff_strength.clamp(3.0, 8.5), // سرعت دویدن هولوگرام
                         throw_yaw,
                         1.0,
+                    ),
+                    GrenadeKind::EclipseOrb => (
+                        GrenadeZoneKind::EclipseOrb,
+                        aoe_radius * 0.95,
+                        0.0,
+                        eff_strength.clamp(0.15, 0.85), // میزان افت دید دشمنان داخل گوی کسوف
+                        0.0,
+                        0.0,
+                        0.0,
                     ),
                     _ => unreachable!(),
                 };
@@ -23420,11 +23655,6 @@ fn shared_authoritative_react_system(
                                     9.0,
                                     3,
                                 );
-                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                                    pos: s_pos + Vec3::Y * 2.35,
-                                    text: "ILLUSION BAITED!".to_string(),
-                                    color_rgb: (0.28, 0.85, 1.0),
-                                });
                             }
                         }
                     }
@@ -24532,11 +24762,6 @@ fn shared_authoritative_react_system(
                         world.ammo_in_mag = new_ammo;
                         world.beam_charge = new_beam;
                     }
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: impact_pos + Vec3::Y * 2.25,
-                        text: popup_txt,
-                        color_rgb: (0.28, 0.92, 1.0),
-                    });
                 }
             }
             // زوبین لنگرانداز (Harpoon): اتصال دشمن به نزدیک‌ترین درخت یا مانع با زنجیر انرژی
@@ -24577,11 +24802,6 @@ fn shared_authoritative_react_system(
                     owner_slot: bullet.owner_slot,
                     owner_team: bullet.owner_team,
                     is_tree_anchor,
-                });
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: v_pos + Vec3::Y * 2.25,
-                    text: if is_tree_anchor { "TREE TETHERED!".to_string() } else { "TETHERED!".to_string() },
-                    color_rgb: (1.0, 0.62, 0.18),
                 });
             }
             // پیستول کشش و ردیاب (Snap-Reel): کشیدن شدید هدفِ زنجیرشده به سمت درخت/لنگر + ردیابی در مه
@@ -24639,11 +24859,6 @@ fn shared_authoritative_react_system(
                             &items_cfg,
                         );
                     }
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: v_pos + Vec3::Y * 2.35,
-                        text: "REELED & TRACKED!".to_string(),
-                        color_rgb: (0.28, 0.95, 0.85),
-                    });
                 }
             }
             // تفنگ کلونی ریزربات (Swarm Pod): چسباندن/استک کردن کلونی روی هیروی دشمن
@@ -24668,7 +24883,7 @@ fn shared_authoritative_react_system(
                     bullet.swarm_max_jumps,
                 );
             }
-            // پیستول دارت هک (Override Dart): روی هیروی آلوده به کلونی باعث انحراف و لرزش شدید تیراندازی می‌شود
+            // پیستول دارت هک (Override Dart): انحراف و لرزش تیراندازی دشمن (شدت کامل روی هیروی آلوده به کلونی)
             if dealt_dmg > 0.0
                 && !enemy_killed
                 && bullet.on_hit_override_jitter_secs > 0.0
@@ -24679,25 +24894,63 @@ fn shared_authoritative_react_system(
                     .swarm_colonies
                     .iter()
                     .any(|c| c.host == SwarmHost::Hero(v_slot) && c.owner_team == bullet.owner_team && c.remaining_secs > 0.0);
-                if has_swarm {
-                    let j_secs = bullet.on_hit_override_jitter_secs;
-                    let j_deg = bullet.on_hit_override_jitter_deg.clamp(6.0, 32.0);
-                    world.players[enemy_idx].aim_jitter_remaining =
-                        world.players[enemy_idx].aim_jitter_remaining.max(j_secs);
-                    world.players[enemy_idx].aim_jitter_total =
-                        world.players[enemy_idx].aim_jitter_total.max(j_secs);
-                    world.players[enemy_idx].aim_jitter_deg =
-                        world.players[enemy_idx].aim_jitter_deg.max(j_deg);
+                let (j_secs, j_deg) = if has_swarm {
+                    (
+                        bullet.on_hit_override_jitter_secs,
+                        bullet.on_hit_override_jitter_deg.clamp(12.0, 32.0),
+                    )
+                } else {
+                    (
+                        (bullet.on_hit_override_jitter_secs * 0.65).max(1.2),
+                        (bullet.on_hit_override_jitter_deg * 0.60).clamp(8.0, 18.0),
+                    )
+                };
+                world.players[enemy_idx].aim_jitter_remaining =
+                    world.players[enemy_idx].aim_jitter_remaining.max(j_secs);
+                world.players[enemy_idx].aim_jitter_total =
+                    world.players[enemy_idx].aim_jitter_total.max(j_secs);
+                world.players[enemy_idx].aim_jitter_deg =
+                    world.players[enemy_idx].aim_jitter_deg.max(j_deg);
+                if v_slot == world.active_slot {
+                    world.aim_jitter_remaining = world.aim_jitter_remaining.max(j_secs);
+                    world.aim_jitter_total = world.aim_jitter_total.max(j_secs);
+                    world.aim_jitter_deg = world.aim_jitter_deg.max(j_deg);
+                }
+                world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+                    pos: impact_pos,
+                    radius: if has_swarm { 2.4 } else { 1.7 },
+                    color_rgb: (0.92, 0.22, 1.0),
+                    ability: crate::shop_shared::ItemActiveAbility::None,
+                });
+            }
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_blackout_nearsight_secs > 0.0
+            {
+                let v_immune = world.players[enemy_idx].bullet_immunity_remaining > 0.0;
+                if !v_immune {
+                    let ns_secs = bullet.on_hit_blackout_nearsight_secs;
+                    let ns_rad = if bullet.on_hit_blackout_nearsight_radius > 1.0 {
+                        bullet.on_hit_blackout_nearsight_radius
+                    } else {
+                        7.5
+                    };
+                    let v_slot = world.players[enemy_idx].slot_index;
+                    world.players[enemy_idx].nearsight_remaining =
+                        world.players[enemy_idx].nearsight_remaining.max(ns_secs);
+                    world.players[enemy_idx].nearsight_total =
+                        world.players[enemy_idx].nearsight_total.max(ns_secs);
+                    world.players[enemy_idx].nearsight_vision_radius = ns_rad;
                     if v_slot == world.active_slot {
-                        world.aim_jitter_remaining = world.aim_jitter_remaining.max(j_secs);
-                        world.aim_jitter_total = world.aim_jitter_total.max(j_secs);
-                        world.aim_jitter_deg = world.aim_jitter_deg.max(j_deg);
+                        world.nearsight_remaining = world.nearsight_remaining.max(ns_secs);
+                        world.nearsight_total = world.nearsight_total.max(ns_secs);
+                        world.nearsight_vision_radius = ns_rad;
                     }
-                    let j_pos = world.players[enemy_idx].soldier_pos + Vec3::Y * 2.35;
-                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                        pos: j_pos,
-                        text: format!("AIM HACKED {:.1}s!", j_secs),
-                        color_rgb: (0.86, 0.24, 1.0),
+                    world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+                        pos: impact_pos,
+                        radius: 2.3,
+                        color_rgb: (0.48, 0.20, 0.96),
+                        ability: crate::shop_shared::ItemActiveAbility::None,
                     });
                 }
             }
@@ -24844,6 +25097,9 @@ fn shared_authoritative_react_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -25212,6 +25468,8 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].hp = (world.creeps[c_idx].hp.max(1.0) + world.creeps[c_idx].max_hp * 0.35)
                     .min(world.creeps[c_idx].max_hp);
                 world.creeps[c_idx].camp_index = None;
+                world.creeps[c_idx].waypoint_index = usize::MAX;
+                world.creeps[c_idx].facing_dir = -world.creeps[c_idx].facing_dir;
                 world.creeps[c_idx].is_aggroed = false;
                 world.creeps[c_idx].is_returning_home = false;
                 world.creeps[c_idx].aggro_target_slot = None;
@@ -25219,15 +25477,16 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].hero_aggro_remaining_secs = 0.0;
                 // حذف کلونی خودی روی سرباز هک‌شده تا توسط کلونی خودمان کشته نشود
                 world.swarm_colonies.retain(|c| !(c.host == SwarmHost::Creep(cid) && c.owner_team == bullet.owner_team));
+                world.pending_fx.push(GameplayFxEvent::TacticalPulse {
+                    pos: c_pos + Vec3::Y * 0.65,
+                    radius: 2.6,
+                    color_rgb: (0.20, 1.0, 0.68),
+                    ability: crate::shop_shared::ItemActiveAbility::None,
+                });
                 world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
                     start: old_pos,
                     end: impact_pos,
                     vfx_source: bullet.vfx_source.clone(),
-                });
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: c_pos + Vec3::Y * 2.1,
-                    text: "UNIT HACKED!".to_string(),
-                    color_rgb: (0.28, 1.0, 0.55),
                 });
                 commands.entity(entity).despawn();
                 continue;
@@ -25505,6 +25764,9 @@ fn shared_authoritative_react_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -25777,11 +26039,6 @@ fn shared_authoritative_react_system(
                         }
                     }
                     if let Some(sp) = snapped_anchor {
-                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                            pos: sp,
-                            text: "CHAIN BROKEN!".to_string(),
-                            color_rgb: (1.0, 0.78, 0.28),
-                        });
                     }
                 }
             }
@@ -25997,6 +26254,9 @@ fn shared_authoritative_react_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -26240,11 +26500,6 @@ fn shared_authoritative_react_system(
             trauma_add: config.combat.shot_fire_trauma_add * (0.8 + stacks as f32 * 0.25),
             trauma_max: config.combat.shot_fire_trauma_max,
             weapon_source: None,
-        });
-        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-            pos: pos + Vec3::Y * 1.9,
-            text: format!("SNAP ECHO x{} ({:.0})!", stacks, dmg),
-            color_rgb: (0.35, 0.95, 1.0),
         });
     }
 
@@ -27423,11 +27678,6 @@ fn shared_authoritative_react_system(
             trauma_max: config.combat.shot_fire_trauma_max,
             weapon_source: None,
         });
-        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-            pos: v_pos + Vec3::Y * 2.3,
-            text: format!("TRIPWIRE ROOT {:.1}s!", root_secs),
-            color_rgb: (1.0, 0.30, 0.20),
-        });
     }
     for (c_idx, owner_slot, _owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_creep_triggers {
         if c_idx >= world.creeps.len() || world.creeps[c_idx].is_dead {
@@ -27496,11 +27746,6 @@ fn shared_authoritative_react_system(
             trauma_add: config.combat.shot_fire_trauma_add * 0.65,
             trauma_max: config.combat.shot_fire_trauma_max,
             weapon_source: None,
-        });
-        world.pending_fx.push(GameplayFxEvent::CombatPopup {
-            pos: c_pos + Vec3::Y * 1.9,
-            text: format!("TRIPWIRE ROOT {:.1}s!", root_secs),
-            color_rgb: (1.0, 0.30, 0.20),
         });
     }
 
@@ -27755,6 +28000,9 @@ fn shared_authoritative_react_system(
                     on_hit_override_jitter_secs: 0.0,
                     on_hit_override_jitter_deg: 0.0,
                     on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: 0,
@@ -27953,11 +28201,6 @@ fn shared_authoritative_react_system(
                         jumps_left,
                     );
                 }
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: next_pos + Vec3::Y * 1.25,
-                    text: "SWARM SPREAD!".to_string(),
-                    color_rgb: (0.48, 1.0, 0.25),
-                });
             }
         }
     }
@@ -28105,11 +28348,6 @@ fn shared_authoritative_react_system(
                 weapon_source: None,
             });
             if stacks >= 2 {
-                world.pending_fx.push(GameplayFxEvent::CombatPopup {
-                    pos: pos + Vec3::Y * 1.85,
-                    text: format!("ECHO x{} ({:.0})!", stacks, dmg),
-                    color_rgb: (0.45, 0.85, 1.0),
-                });
             }
         }
     }
@@ -28379,8 +28617,18 @@ fn shared_authoritative_react_system(
                 1.0
             };
             let vision_steal_delta = world.vision_steal_flat_delta();
+            let hud_eclipse_mult = if world.bullet_immunity_remaining <= 0.0 {
+                enemy_eclipse_vision_multiplier(&world.grenade_zones, my_team, hero_pos)
+            } else {
+                1.0
+            };
             world.hero_vision_range = if hero_alive {
-                config.hero_final_vision_range(hero, elapsed_secs, cur_weather, sonic_v_mult, vision_steal_delta)
+                let r = config.hero_final_vision_range(hero, elapsed_secs, cur_weather, sonic_v_mult * hud_eclipse_mult, vision_steal_delta);
+                if world.nearsight_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
+                    r.min(world.nearsight_vision_radius.max(3.5))
+                } else {
+                    r
+                }
             } else {
                 0.0
             };
@@ -28410,9 +28658,20 @@ fn shared_authoritative_react_system(
                     live_allied_structures.push((b.pos, config.map.fow_barracks_vision_range));
                 }
             }
+            let is_nearsighted = world.nearsight_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0;
+            let eclipse_v_mult = if world.bullet_immunity_remaining <= 0.0 {
+                enemy_eclipse_vision_multiplier(&world.grenade_zones, my_team, hero_pos)
+            } else {
+                1.0
+            };
             let hero_stance = world.effective_stance;
-            world.fog_of_war.hero_vision_mult = sonic_v_mult;
+            world.fog_of_war.hero_vision_mult = sonic_v_mult * eclipse_v_mult;
             world.fog_of_war.hero_vision_flat_delta = vision_steal_delta;
+            world.fog_of_war.nearsight_max_vision = if is_nearsighted {
+                Some(world.nearsight_vision_radius.max(3.5))
+            } else {
+                None
+            };
             world.fog_of_war.smoke_zones = world
                 .grenade_zones
                 .iter()
@@ -28425,17 +28684,32 @@ fn shared_authoritative_react_system(
                 .filter(|z| z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0)
                 .map(|z| (z.pos, z.radius, z.thickness * 0.5, z.height, z.yaw))
                 .collect();
-            world.fog_of_war.update_for_hero_with_stance(
-                &config,
-                hero_pos,
-                hero_stance,
-                hero,
-                hero_alive,
-                &live_allied_structures,
-                &allied_creep_positions,
-                elapsed_secs,
-                cur_weather,
-            );
+            if is_nearsighted {
+                world.fog_of_war.update_for_hero_with_stance(
+                    &config,
+                    hero_pos,
+                    hero_stance,
+                    hero,
+                    hero_alive,
+                    &[],
+                    &[],
+                    elapsed_secs,
+                    cur_weather,
+                );
+            } else {
+                world.fog_of_war.update_for_hero_with_stance(
+                    &config,
+                    hero_pos,
+                    hero_stance,
+                    hero,
+                    hero_alive,
+                    &live_allied_structures,
+                    &allied_creep_positions,
+                    elapsed_secs,
+                    cur_weather,
+                );
+            }
+            if !is_nearsighted {
             let allied_vision_zones: Vec<(Vec3, f32)> = world
                 .grenade_zones
                 .iter()
@@ -28514,6 +28788,7 @@ fn shared_authoritative_react_system(
                     );
                 }
             }
+            } // end if !is_nearsighted
         }
         }
         if let Some(ref mut active_input) = world.active_input {
@@ -30453,6 +30728,9 @@ fn step_lane_creeps_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -30610,6 +30888,9 @@ fn step_lane_creeps_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -31705,6 +31986,9 @@ fn step_turrets_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -31859,6 +32143,9 @@ fn step_turrets_system(
                         on_hit_override_jitter_secs: 0.0,
                         on_hit_override_jitter_deg: 0.0,
                         on_hit_override_creep_hp_ratio: 0.0,
+                    umbra_night_crit_multiplier: 0.0,
+                    on_hit_blackout_nearsight_secs: 0.0,
+                    on_hit_blackout_nearsight_radius: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,

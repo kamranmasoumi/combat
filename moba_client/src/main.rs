@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -259,6 +259,8 @@ fn main() {
             is_null_muted: false,
             is_sonar_revealed: false,
             is_target_tracked: false,
+            is_aim_hacked: false,
+            is_nearsighted: false,
             vision_steal_debuff_stacks: 0,
             vision_steal_buff_stacks: 0,
             blast_mark_stacks: 0,
@@ -3467,6 +3469,7 @@ enum GrenadeZoneVisualHandle {
     LaserTripwire(Handle<LaserTripwireMaterial>),
     SwarmColony(Handle<SwarmColonyMaterial>),
     HoloDecoy(Handle<HoloDecoyMaterial>),
+    EclipseOrb(Handle<EclipseOrbMaterial>),
 }
 
 #[derive(Component)]
@@ -3489,6 +3492,7 @@ struct GrenadeZoneMaterials<'w> {
     laser_tripwire_mats: ResMut<'w, Assets<LaserTripwireMaterial>>,
     swarm_colony_mats: ResMut<'w, Assets<SwarmColonyMaterial>>,
     holo_decoy_mats: ResMut<'w, Assets<HoloDecoyMaterial>>,
+    eclipse_orb_mats: ResMut<'w, Assets<EclipseOrbMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -3704,6 +3708,14 @@ fn sync_grenade_zones_visual_system(
                     tf.scale = Vec3::new(0.46, 0.95, 0.46);
                     if let Some(mut mat) = zone_mats.holo_decoy_mats.get_mut(mat_h) {
                         mat.uniforms.params = Vec4::new(t_secs, frac, is_ally, 1.0);
+                    }
+                }
+                GrenadeZoneVisualHandle::EclipseOrb(mat_h) => {
+                    let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                    tf.translation = snap.pos + Vec3::Y * 0.04;
+                    tf.scale = Vec3::new(snap.radius, snap.radius * 0.72, snap.radius);
+                    if let Some(mut mat) = zone_mats.eclipse_orb_mats.get_mut(mat_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, snap.radius, is_ally);
                     }
                 }
             }
@@ -4095,6 +4107,45 @@ fn sync_grenade_zones_visual_system(
                         color: light_col,
                         intensity: 85_000.0,
                         range: 5.0,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::EclipseOrb => {
+                let is_ally = snap.owner_team == hero_snap.0.team;
+                let (void_col, corona_col, light_col) = if is_ally {
+                    (
+                        Vec4::new(0.05, 0.03, 0.14, 1.0),
+                        Vec4::new(0.62, 0.38, 1.0, 1.0),
+                        Color::srgb(0.48, 0.24, 0.95),
+                    )
+                } else {
+                    (
+                        Vec4::new(0.08, 0.02, 0.12, 1.0),
+                        Vec4::new(0.95, 0.26, 0.58, 1.0),
+                        Color::srgb(0.75, 0.18, 0.48),
+                    )
+                };
+                let mat_h = zone_mats.eclipse_orb_mats.add(EclipseOrbMaterial {
+                    uniforms: EclipseOrbUniforms {
+                        params: Vec4::new(t_secs, 1.0, snap.radius, if is_ally { 1.0 } else { 0.0 }),
+                        void_color: void_col,
+                        corona_color: corona_col,
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::EclipseOrb(mat_h.clone()),
+                    Mesh3d(meshes.add(build_smoke_hemisphere_mesh(36, 18))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.04)
+                        .with_scale(Vec3::new(snap.radius, snap.radius * 0.72, snap.radius)),
+                    PointLight {
+                        color: light_col,
+                        intensity: 140_000.0,
+                        range: snap.radius * 1.4,
                         shadow_maps_enabled: false,
                         ..default()
                     },
@@ -12298,6 +12349,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::DelayRift => ("CHR", Color::srgb(0.24, 0.90, 1.0)),
         WeaponKind::Harpoon => ("HRP", Color::srgb(1.0, 0.58, 0.16)),
         WeaponKind::SwarmPod => ("SWM", Color::srgb(0.56, 1.0, 0.28)),
+        WeaponKind::UmbraNeedler => ("UMB", Color::srgb(0.64, 0.36, 1.0)),
     }
 }
 
@@ -13374,6 +13426,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::DelayRift => "CONTROLLER  |  DELAY-RIFT",
         WeaponKind::Harpoon => "AMBUSHER  |  HARPOON TRAPPER",
         WeaponKind::SwarmPod => "DISRUPTOR  |  SWARM HACKER",
+        WeaponKind::UmbraNeedler => "ASSASSIN  |  ECLIPSE HUNTER",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -13558,6 +13611,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
             format!(
                 "Attaches a Nano-Swarm Colony ({:.0} DPS for {:.1}s, stacks x{}) to enemy Heroes & Creeps. On host death, the colony chain-jumps to the nearest enemy within {:.0}m!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
                 w.swarm_dps, w.swarm_duration_secs, w.swarm_max_stacks, w.swarm_jump_radius, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::UmbraNeedler => (
+            "UMBRA NEEDLER".to_string(),
+            format!(
+                "Rapid, silenced shadow needles ({:.0} dmg). During Nighttime or inside an Eclipse Orb, gains {:.0}% Ambush Crit (x{:.2} dmg) and +{:.0}% Night Stalker move speed!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.umbra_night_crit_chance * 100.0, w.umbra_night_crit_multiplier, w.umbra_night_move_speed_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -14480,6 +14540,7 @@ fn match_overlay_ui_system(
                     GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
                     GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser wire across chokes/stairs for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted for {:.1}s & Revealed for {:.1}s.", h.grenade.effect_duration_secs, h.grenade.damage, h.grenade.effect_strength, h.grenade.secondary_effect_strength),
                     GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion for {:.1}s with 50% HP, Armor & Damage that accurately shoots enemy Heroes (looks identical to enemies, blue tint for allies; reveals & swarms attackers for {:.1}s).", h.grenade.effect_duration_secs, h.grenade.secondary_effect_strength),
+                    GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.effect_strength * 100.0),
                 };
 
                 let env_tooltip_body = format!(
@@ -24267,6 +24328,8 @@ fn sync_tactical_aura_snapshots_system(
             is_null_muted: hero_hud.0.is_null_muted,
             is_sonar_revealed: hero_hud.0.is_sonar_revealed,
             is_target_tracked: hero_hud.0.is_target_tracked,
+            is_aim_hacked: hero_hud.0.is_aim_hacked,
+            is_nearsighted: hero_hud.0.is_nearsighted,
             vision_steal_debuff_stacks: hero_hud.0.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: hero_hud.0.vision_steal_buff_stacks,
             blast_mark_stacks: hero_hud.0.blast_mark_stacks,
@@ -24298,6 +24361,8 @@ fn sync_tactical_aura_snapshots_system(
             is_null_muted: rp.is_null_muted,
             is_sonar_revealed: rp.is_sonar_revealed,
             is_target_tracked: rp.is_target_tracked,
+            is_aim_hacked: rp.is_aim_hacked,
+            is_nearsighted: rp.is_nearsighted,
             vision_steal_debuff_stacks: rp.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: rp.vision_steal_buff_stacks,
             blast_mark_stacks: rp.blast_mark_stacks,

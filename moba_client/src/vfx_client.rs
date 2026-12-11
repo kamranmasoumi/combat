@@ -698,6 +698,144 @@ impl Material for HoloDecoyMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct EclipseOrbUniforms {
+    /// x = time_secs, y = remaining_frac (0..1), z = radius, w = is_ally (1.0 or 0.0)
+    pub params: Vec4,
+    pub void_color: Vec4,
+    pub corona_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct EclipseOrbMaterial {
+    #[uniform(0)]
+    pub uniforms: EclipseOrbUniforms,
+}
+
+impl Material for EclipseOrbMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_eclipse_orb.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct OverrideHackUniforms {
+    /// x = time_secs, y = part (0.0 = head glitch ring, 1.0 = ground cyber ring), z = intensity, w = unused
+    pub params: Vec4,
+    pub primary_color: Vec4,
+    pub glitch_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct OverrideHackMaterial {
+    #[uniform(0)]
+    pub uniforms: OverrideHackUniforms,
+}
+
+impl Material for OverrideHackMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_override_hack.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct BlackoutNearsightUniforms {
+    /// x = time_secs, y = part (0.0 = eye eclipse shroud, 1.0 = ground shadow ring), z = intensity, w = unused
+    pub params: Vec4,
+    pub void_color: Vec4,
+    pub corona_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct BlackoutNearsightMaterial {
+    #[uniform(0)]
+    pub uniforms: BlackoutNearsightUniforms,
+}
+
+impl Material for BlackoutNearsightMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_blackout_nearsight.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct CampBonfireUniforms {
+    /// x = time_secs, y = part (0=wood logs, 1=ember bed, 2=fire flames, 3=rising smoke), z = intensity, w = unused
+    pub params: Vec4,
+    pub core_color: Vec4,
+    pub edge_color: Vec4,
+    pub smoke_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CampBonfireSolidMaterial {
+    #[uniform(0)]
+    pub uniforms: CampBonfireUniforms,
+}
+
+impl Material for CampBonfireSolidMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_camp_bonfire.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CampBonfireVfxMaterial {
+    #[uniform(0)]
+    pub uniforms: CampBonfireUniforms,
+}
+
+impl Material for CampBonfireVfxMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_camp_bonfire.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -1388,6 +1526,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<WaterSurfaceMaterial>::default())
             .add_plugins(MaterialPlugin::<PondWaterMaterial>::default())
             .add_systems(Update, update_pond_water_materials_time)
+            .add_systems(Update, update_camp_bonfire_vfx_system)
             .add_plugins(MaterialPlugin::<VanguardBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<FrostBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<IronBulletMaterial>::default())
@@ -1410,6 +1549,11 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<LaserTripwireMaterial>::default())
             .add_plugins(MaterialPlugin::<SwarmColonyMaterial>::default())
             .add_plugins(MaterialPlugin::<HoloDecoyMaterial>::default())
+            .add_plugins(MaterialPlugin::<EclipseOrbMaterial>::default())
+            .add_plugins(MaterialPlugin::<OverrideHackMaterial>::default())
+            .add_plugins(MaterialPlugin::<BlackoutNearsightMaterial>::default())
+            .add_plugins(MaterialPlugin::<CampBonfireSolidMaterial>::default())
+            .add_plugins(MaterialPlugin::<CampBonfireVfxMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
@@ -1469,12 +1613,14 @@ impl Plugin for MobaVfxPlugin {
             .init_resource::<BulletVfxRegistry>()
             .init_resource::<WeatherVfxState>()
             .init_resource::<BulletShaderPrewarmState>()
+            .init_resource::<CampBonfireMaterials>()
             .add_systems(
                 Startup,
                 (
                     init_hanabi_vfx_assets_system,
                     init_bullet_vfx_registry_system,
                     init_river_biome_foliage_system,
+                    init_camp_bonfires_system,
                 ),
             )
             .add_systems(
@@ -1485,6 +1631,7 @@ impl Plugin for MobaVfxPlugin {
                 Update,
                 (
                     prewarm_bullet_vfx_shaders_system,
+                    sync_override_hack_and_blackout_vfx_system,
                     process_vfx_events_system,
                     update_vfx_lifetimes_system,
                     update_rock_debris_chunks_system,
@@ -3643,6 +3790,7 @@ fn process_vfx_events_system(
                         GrenadeKind::StasisDome => ((0.20, 0.88, 1.0), (0.62, 0.36, 1.0), 1.35, 580_000.0, false, true),
                         GrenadeKind::LaserTripwire => ((1.0, 0.28, 0.16), (0.20, 0.96, 0.85), 1.15, 520_000.0, false, true),
                         GrenadeKind::HoloDecoy => ((0.22, 0.95, 1.0), (0.86, 0.26, 1.0), 1.25, 560_000.0, false, true),
+                        GrenadeKind::EclipseOrb => ((0.38, 0.14, 0.88), (0.85, 0.72, 1.0), 1.55, 620_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -5459,6 +5607,8 @@ pub struct HeroTacticalAuraSnapshot {
     pub is_null_muted: bool,
     pub is_sonar_revealed: bool,
     pub is_target_tracked: bool,
+    pub is_aim_hacked: bool,
+    pub is_nearsighted: bool,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -9652,6 +9802,7 @@ pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32,
         GrenadeKind::StasisDome => (0.20, 0.88, 1.0),
         GrenadeKind::LaserTripwire => (1.0, 0.34, 0.18),
         GrenadeKind::HoloDecoy => (0.76, 0.28, 1.0),
+        GrenadeKind::EclipseOrb => (0.48, 0.22, 0.95),
     }
 }
 
@@ -10775,4 +10926,428 @@ pub fn build_custom_stair_mesh(stair: &moba_shared::CustomStairDef) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     mesh
+}
+
+// =============================================================================
+// سیستم VFX شیدر WESL برای پیستول Swarm Puppeteer (Override Dart) و پیستول Eclipse (Blackout Dart)
+// قابل مشاهده برای همه بازیکنان (بدون هیچ‌گونه Badge یا متن)
+// =============================================================================
+
+#[derive(Component)]
+struct OverrideHackHeroVfx {
+    slot_index: usize,
+    part: u8, // 0 = head glitch ring, 1 = ground cyber ring
+}
+
+#[derive(Component)]
+struct BlackoutNearsightHeroVfx {
+    slot_index: usize,
+    part: u8, // 0 = eye-level eclipse shroud, 1 = ground shadow ring
+}
+
+fn sync_override_hack_and_blackout_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut hack_mats: ResMut<Assets<OverrideHackMaterial>>,
+    mut blackout_mats: ResMut<Assets<BlackoutNearsightMaterial>>,
+    mut hack_q: Query<
+        (Entity, &OverrideHackHeroVfx, &mut Transform, &MeshMaterial3d<OverrideHackMaterial>),
+        Without<BlackoutNearsightHeroVfx>,
+    >,
+    mut blackout_q: Query<
+        (Entity, &BlackoutNearsightHeroVfx, &mut Transform, &MeshMaterial3d<BlackoutNearsightMaterial>),
+        Without<OverrideHackHeroVfx>,
+    >,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+) {
+    let t = time.elapsed_secs();
+    let cam_rot = cam_q.iter().next().map(|gt| gt.to_scale_rotation_translation().1);
+
+    // --- ۱. Override Dart (Swarm Puppeteer — Aim Hacked Glitch Halo + Ground Ring) ---
+    let mut existing_hack: Vec<(usize, u8)> = Vec::new();
+    for (ent, vfx, mut tf, mat_h) in &mut hack_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        if !hero_opt.is_some_and(|h| !h.is_dead && h.is_aim_hacked) {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let Some(h) = hero_opt else { continue; };
+        existing_hack.push((vfx.slot_index, vfx.part));
+        if vfx.part == 0 {
+            let jitter_x = (t * 37.0 + h.slot_index as f32).sin() * 0.06;
+            let jitter_z = (t * 43.0 + h.slot_index as f32).cos() * 0.06;
+            tf.translation = h.pos + Vec3::new(jitter_x, 1.62 * h.hero_scale, jitter_z);
+            tf.rotation = Quat::from_rotation_y(t * 5.2) * Quat::from_rotation_z((t * 14.0).sin() * 0.18);
+            tf.scale = Vec3::splat(h.hero_scale);
+        } else {
+            tf.translation = h.pos + Vec3::Y * 0.08;
+            tf.rotation = Quat::from_rotation_y(-t * 3.4);
+            tf.scale = Vec3::splat(h.hero_scale);
+        }
+        if let Some(mut mat) = hack_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+        }
+    }
+
+    for h in &sync.heroes {
+        if h.is_dead || !h.is_aim_hacked {
+            continue;
+        }
+        if !existing_hack.contains(&(h.slot_index, 0)) {
+            let mat = hack_mats.add(OverrideHackMaterial {
+                uniforms: OverrideHackUniforms {
+                    params: Vec4::new(t, 0.0, 1.0, 0.0),
+                    primary_color: Vec4::new(0.95, 0.18, 1.0, 1.0),
+                    glitch_color: Vec4::new(0.14, 0.96, 1.0, 1.0),
+                },
+            });
+            commands.spawn((
+                OverrideHackHeroVfx { slot_index: h.slot_index, part: 0 },
+                Mesh3d(meshes.add(Torus::new(0.36, 0.56).mesh().minor_resolution(12).major_resolution(28))),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * (1.62 * h.hero_scale))
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+        if !existing_hack.contains(&(h.slot_index, 1)) {
+            let mat = hack_mats.add(OverrideHackMaterial {
+                uniforms: OverrideHackUniforms {
+                    params: Vec4::new(t, 1.0, 1.0, 0.0),
+                    primary_color: Vec4::new(0.95, 0.18, 1.0, 1.0),
+                    glitch_color: Vec4::new(0.14, 0.96, 1.0, 1.0),
+                },
+            });
+            commands.spawn((
+                OverrideHackHeroVfx { slot_index: h.slot_index, part: 1 },
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(1.95, 1.95))),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * 0.08)
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+    }
+
+    // --- ۲. Blackout Dart (Eclipse — Nearsight Eclipse Blindfold Billboard + Umbral Ground Ring) ---
+    let mut existing_blackout: Vec<(usize, u8)> = Vec::new();
+    for (ent, vfx, mut tf, mat_h) in &mut blackout_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        if !hero_opt.is_some_and(|h| !h.is_dead && h.is_nearsighted) {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let Some(h) = hero_opt else { continue; };
+        existing_blackout.push((vfx.slot_index, vfx.part));
+        if vfx.part == 0 {
+            let bob = (t * 3.2 + h.slot_index as f32).sin() * 0.06;
+            tf.translation = h.pos + Vec3::Y * (1.92 * h.hero_scale + bob);
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            }
+            tf.scale = Vec3::splat(h.hero_scale);
+        } else {
+            tf.translation = h.pos + Vec3::Y * 0.07;
+            tf.rotation = Quat::from_rotation_y(t * 1.4);
+            tf.scale = Vec3::splat(h.hero_scale);
+        }
+        if let Some(mut mat) = blackout_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+        }
+    }
+
+    for h in &sync.heroes {
+        if h.is_dead || !h.is_nearsighted {
+            continue;
+        }
+        if !existing_blackout.contains(&(h.slot_index, 0)) {
+            let mat = blackout_mats.add(BlackoutNearsightMaterial {
+                uniforms: BlackoutNearsightUniforms {
+                    params: Vec4::new(t, 0.0, 1.0, 0.0),
+                    void_color: Vec4::new(0.04, 0.02, 0.10, 1.0),
+                    corona_color: Vec4::new(0.68, 0.34, 1.0, 1.0),
+                },
+            });
+            let mut tf = Transform::from_translation(h.pos + Vec3::Y * (1.92 * h.hero_scale))
+                .with_scale(Vec3::splat(h.hero_scale));
+            if let Some(cr) = cam_rot {
+                tf.rotation = cr * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            }
+            commands.spawn((
+                BlackoutNearsightHeroVfx { slot_index: h.slot_index, part: 0 },
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(1.15, 1.15))),
+                MeshMaterial3d(mat),
+                tf,
+                NotShadowCaster,
+            ));
+        }
+        if !existing_blackout.contains(&(h.slot_index, 1)) {
+            let mat = blackout_mats.add(BlackoutNearsightMaterial {
+                uniforms: BlackoutNearsightUniforms {
+                    params: Vec4::new(t, 1.0, 1.0, 0.0),
+                    void_color: Vec4::new(0.04, 0.02, 0.10, 1.0),
+                    corona_color: Vec4::new(0.68, 0.34, 1.0, 1.0),
+                },
+            });
+            commands.spawn((
+                BlackoutNearsightHeroVfx { slot_index: h.slot_index, part: 1 },
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(2.15, 2.15))),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * 0.07)
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+
+// =============================================================================
+// سیستم آتش و هیزم مرکزی کمپ‌های جنگل (با یک فایل شیدر یکپارچه vfx_camp_bonfire.wesl)
+// =============================================================================
+
+#[derive(Resource, Default)]
+struct CampBonfireMaterials {
+    logs_mat: Option<Handle<CampBonfireSolidMaterial>>,
+    ember_mat: Option<Handle<CampBonfireVfxMaterial>>,
+    flame_mat: Option<Handle<CampBonfireVfxMaterial>>,
+    smoke_mat: Option<Handle<CampBonfireVfxMaterial>>,
+}
+
+#[derive(Component)]
+struct CampBonfireLight {
+    base_intensity: f32,
+    phase: f32,
+}
+
+fn build_camp_bonfire_crossed_quads_mesh(
+    width: f32,
+    height: f32,
+    y_offset: f32,
+    plane_count: usize,
+) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let n = plane_count.max(1);
+    let half_w = width * 0.5;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(n * 4);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n * 4);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(n * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(n * 12);
+
+    for i in 0..n {
+        let angle = (i as f32) * (std::f32::consts::PI / n as f32);
+        let dx = angle.cos() * half_w;
+        let dz = angle.sin() * half_w;
+        let nx = -angle.sin();
+        let nz = angle.cos();
+        let base = (i * 4) as u32;
+
+        positions.push([-dx, y_offset, -dz]);
+        positions.push([dx, y_offset, dz]);
+        positions.push([dx, y_offset + height, dz]);
+        positions.push([-dx, y_offset + height, -dz]);
+
+        for _ in 0..4 {
+            normals.push([nx, 0.0, nz]);
+        }
+
+        uvs.push([0.0, 0.0]);
+        uvs.push([1.0, 0.0]);
+        uvs.push([1.0, 1.0]);
+        uvs.push([0.0, 1.0]);
+
+        // دوطرفه تا از هر زاویه دوربین کاملاً قابل مشاهده باشد
+        indices.extend_from_slice(&[
+            base, base + 1, base + 2,
+            base, base + 2, base + 3,
+            base, base + 2, base + 1,
+            base, base + 3, base + 2,
+        ]);
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+fn init_camp_bonfires_system(
+    mut commands: Commands,
+    config: Res<GameConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut solid_mats: ResMut<Assets<CampBonfireSolidMaterial>>,
+    mut vfx_mats: ResMut<Assets<CampBonfireVfxMaterial>>,
+    mut bonfire_mats: ResMut<CampBonfireMaterials>,
+) {
+    if config.neutral_camps.camps.is_empty() {
+        return;
+    }
+
+    let core_color = Vec4::new(1.0, 0.88, 0.42, 1.0);
+    let edge_color = Vec4::new(1.0, 0.28, 0.04, 1.0);
+    let smoke_color = Vec4::new(0.24, 0.22, 0.22, 1.0);
+
+    let logs_mat = solid_mats.add(CampBonfireSolidMaterial {
+        uniforms: CampBonfireUniforms {
+            params: Vec4::new(0.0, 0.0, 1.0, 0.0),
+            core_color,
+            edge_color,
+            smoke_color,
+        },
+    });
+    let ember_mat = vfx_mats.add(CampBonfireVfxMaterial {
+        uniforms: CampBonfireUniforms {
+            params: Vec4::new(0.0, 1.0, 1.0, 0.0),
+            core_color,
+            edge_color,
+            smoke_color,
+        },
+    });
+    let flame_mat = vfx_mats.add(CampBonfireVfxMaterial {
+        uniforms: CampBonfireUniforms {
+            params: Vec4::new(0.0, 2.0, 1.0, 0.0),
+            core_color,
+            edge_color,
+            smoke_color,
+        },
+    });
+    let smoke_mat = vfx_mats.add(CampBonfireVfxMaterial {
+        uniforms: CampBonfireUniforms {
+            params: Vec4::new(0.0, 3.0, 1.0, 0.0),
+            core_color,
+            edge_color,
+            smoke_color,
+        },
+    });
+
+    bonfire_mats.logs_mat = Some(logs_mat.clone());
+    bonfire_mats.ember_mat = Some(ember_mat.clone());
+    bonfire_mats.flame_mat = Some(flame_mat.clone());
+    bonfire_mats.smoke_mat = Some(smoke_mat.clone());
+
+    let log_mesh = meshes.add(Cylinder::new(0.085, 1.18));
+    let ember_bed_mesh = meshes.add(Plane3d::default().mesh().size(1.65, 1.65));
+    let flame_mesh = meshes.add(build_camp_bonfire_crossed_quads_mesh(1.18, 1.55, 0.08, 3));
+    let smoke_mesh = meshes.add(build_camp_bonfire_crossed_quads_mesh(1.55, 2.85, 0.85, 3));
+
+    for (idx, camp) in config.neutral_camps.camps.iter().enumerate() {
+        let center = Vec3::new(camp.center.0, camp.center.1, camp.center.2);
+        let is_roshan = camp.id == "camp_roshan_pit";
+        let s = if is_roshan { 1.35 } else { 1.0 };
+        let base_yaw = (idx as f32) * 1.17;
+
+        // ۱. بستر خاکستر و اخگر گداخته
+        commands.spawn((
+            Mesh3d(ember_bed_mesh.clone()),
+            MeshMaterial3d(ember_mat.clone()),
+            Transform::from_translation(center + Vec3::Y * 0.035)
+                .with_rotation(Quat::from_rotation_y(base_yaw))
+                .with_scale(Vec3::splat(s)),
+            NotShadowCaster,
+        ));
+
+        // ۲. شش عدد هیزم متقاطع و چیدمان هرم آتش‌دان (۳ هیزم کف + ۳ هیزم اریب)
+        for j in 0..3 {
+            let ang = base_yaw + (j as f32) * (std::f32::consts::TAU / 3.0);
+            let rot = Quat::from_rotation_y(ang) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - 0.14);
+            let offset = Vec3::new(ang.cos() * 0.14 * s, 0.09 * s, ang.sin() * 0.14 * s);
+            commands.spawn((
+                Mesh3d(log_mesh.clone()),
+                MeshMaterial3d(logs_mat.clone()),
+                Transform::from_translation(center + offset)
+                    .with_rotation(rot)
+                    .with_scale(Vec3::splat(s)),
+                NotShadowCaster,
+            ));
+        }
+        for j in 0..3 {
+            let ang = base_yaw + 0.52 + (j as f32) * (std::f32::consts::TAU / 3.0);
+            let rot = Quat::from_rotation_y(ang) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - 0.44);
+            let offset = Vec3::new(ang.cos() * 0.18 * s, 0.24 * s, ang.sin() * 0.18 * s);
+            commands.spawn((
+                Mesh3d(log_mesh.clone()),
+                MeshMaterial3d(logs_mat.clone()),
+                Transform::from_translation(center + offset)
+                    .with_rotation(rot)
+                    .with_scale(Vec3::new(0.88 * s, 0.92 * s, 0.88 * s)),
+                NotShadowCaster,
+            ));
+        }
+
+        // ۳. شعله آتش حجمی (سه صفحه متقاطع دوطرفه با شیدر FBM)
+        commands.spawn((
+            Mesh3d(flame_mesh.clone()),
+            MeshMaterial3d(flame_mat.clone()),
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_y(base_yaw * 0.7))
+                .with_scale(Vec3::splat(s)),
+            NotShadowCaster,
+        ));
+
+        // ۴. ستون دود نرم بالارونده بالای آتش
+        commands.spawn((
+            Mesh3d(smoke_mesh.clone()),
+            MeshMaterial3d(smoke_mat.clone()),
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_y(base_yaw * 0.5 + 0.35))
+                .with_scale(Vec3::splat(s)),
+            NotShadowCaster,
+        ));
+
+        // ۵. نور گرم و سوسوزن آتش کمپ
+        let base_intensity = if is_roshan { 110_000.0 } else { 65_000.0 };
+        commands.spawn((
+            CampBonfireLight {
+                base_intensity,
+                phase: (idx as f32) * 2.31,
+            },
+            PointLight {
+                color: Color::srgb(1.0, 0.54, 0.16),
+                intensity: base_intensity,
+                range: if is_roshan { 12.0 } else { 8.5 },
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(center + Vec3::Y * (0.85 * s)),
+        ));
+    }
+}
+
+fn update_camp_bonfire_vfx_system(
+    time: Res<Time>,
+    bonfire_mats: Res<CampBonfireMaterials>,
+    mut solid_mats: ResMut<Assets<CampBonfireSolidMaterial>>,
+    mut vfx_mats: ResMut<Assets<CampBonfireVfxMaterial>>,
+    mut lights_q: Query<(&CampBonfireLight, &mut PointLight)>,
+) {
+    let t = time.elapsed_secs();
+
+    if let Some(h) = &bonfire_mats.logs_mat {
+        if let Some(mut m) = solid_mats.get_mut(h) {
+            m.uniforms.params.x = t;
+        }
+    }
+    for opt in [&bonfire_mats.ember_mat, &bonfire_mats.flame_mat, &bonfire_mats.smoke_mat] {
+        if let Some(h) = opt {
+            if let Some(mut m) = vfx_mats.get_mut(h) {
+                m.uniforms.params.x = t;
+            }
+        }
+    }
+
+    for (cfg, mut light) in &mut lights_q {
+        let flicker = 1.0
+            + 0.10 * (t * 8.4 + cfg.phase).sin()
+            + 0.06 * (t * 14.7 + cfg.phase * 1.7).cos();
+        light.intensity = cfg.base_intensity * flicker;
+    }
 }

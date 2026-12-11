@@ -9122,7 +9122,7 @@ fn demo_hero_category(wk: WeaponKind) -> usize {
         WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
         WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
         WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
-        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::Pistol => 3,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::UmbraNeedler | WeaponKind::Pistol => 3,
     }
 }
 
@@ -9141,6 +9141,7 @@ fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static 
         WeaponKind::DelayRift => ("CONTROLLER  |  TIME RIFT", 3, "DELAY-RIFT"),
         WeaponKind::Harpoon => ("AMBUSHER  |  TRAPPER", 3, "HARPOON"),
         WeaponKind::SwarmPod => ("DISRUPTOR  |  SWARM HACKER", 3, "SWARM POD"),
+        WeaponKind::UmbraNeedler => ("ASSASSIN  |  ECLIPSE HUNTER", 3, "UMBRA NEEDLER"),
         WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
     }
 }
@@ -9249,6 +9250,13 @@ fn demo_primary_summary(h: &HeroDef) -> (String, String) {
             format!(
                 "Attaches a Nano-Swarm Colony ({:.0} DPS for {:.1}s, stacks x{}) to enemy Heroes & Creeps. On host death, the colony chain-jumps to the nearest enemy within {:.0}m!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Override Dart to scramble Hero aim or hack low-HP enemy Creeps.",
                 w.swarm_dps, w.swarm_duration_secs, w.swarm_max_stacks, w.swarm_jump_radius, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::UmbraNeedler => (
+            "UMBRA NEEDLER".to_string(),
+            format!(
+                "Rapid, silenced shadow needles ({:.0} dmg). During Nighttime or inside an Eclipse Orb, gains {:.0}% Ambush Crit (x{:.2} dmg) and +{:.0}% Night Stalker move speed!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Blackout Dart pistol to sever enemy allied shared vision (Nearsight).",
+                w.damage, w.umbra_night_crit_chance * 100.0, w.umbra_night_crit_multiplier, w.umbra_night_move_speed_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -9410,6 +9418,7 @@ fn demo_grenade_summary(h: &HeroDef) -> String {
         GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", g.effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
         GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser tripwire for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted ({:.1}s) & Revealed ({:.1}s).", g.effect_duration_secs, g.damage, g.effect_strength, g.secondary_effect_strength),
         GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion ({:.1}s) with 50% HP/Armor/Damage that accurately shoots enemy Heroes (identical to enemies, blue to allies; reveals & swarms attackers for {:.1}s).", g.effect_duration_secs, g.secondary_effect_strength),
+        GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", g.aoe_radius, g.effect_duration_secs, g.effect_strength * 100.0),
     }
 }
 

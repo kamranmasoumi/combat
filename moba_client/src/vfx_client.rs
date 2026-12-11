@@ -582,6 +582,64 @@ impl Material for ChronoEchoMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct HarpoonTetherUniforms {
+    // x = time_secs, y = tension_ratio [0..1], z = hp_ratio [0..1], w = fade
+    pub params: Vec4,
+    pub color_a: Vec4,
+    pub color_b: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct HarpoonTetherMaterial {
+    #[uniform(0)]
+    pub uniforms: HarpoonTetherUniforms,
+}
+
+impl Material for HarpoonTetherMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_harpoon_tether.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct LaserTripwireUniforms {
+    // x = time_secs, y = arming_progress [0..1], z = is_ally (1.0 / 0.0), w = fade
+    pub params: Vec4,
+    pub color_a: Vec4,
+    pub color_b: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct LaserTripwireMaterial {
+    #[uniform(0)]
+    pub uniforms: LaserTripwireUniforms,
+}
+
+impl Material for LaserTripwireMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_laser_tripwire.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -1290,6 +1348,8 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<BioNanoZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<StasisDomeMaterial>::default())
             .add_plugins(MaterialPlugin::<ChronoEchoMaterial>::default())
+            .add_plugins(MaterialPlugin::<HarpoonTetherMaterial>::default())
+            .add_plugins(MaterialPlugin::<LaserTripwireMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
@@ -3521,6 +3581,7 @@ fn process_vfx_events_system(
                         GrenadeKind::TectonicWall => (ge.wall_crack_rgb, ge.wall_stone_rgb, 1.35, 540_000.0, true, false),
                         GrenadeKind::BioNano => (ge.bionano_heal_rgb, ge.bionano_antiheal_rgb, 1.30, 520_000.0, false, true),
                         GrenadeKind::StasisDome => ((0.20, 0.88, 1.0), (0.62, 0.36, 1.0), 1.35, 580_000.0, false, true),
+                        GrenadeKind::LaserTripwire => ((1.0, 0.28, 0.16), (0.20, 0.96, 0.85), 1.15, 520_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -9528,6 +9589,7 @@ pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32,
         GrenadeKind::TectonicWall => ge.wall_crack_rgb,
         GrenadeKind::BioNano => ge.bionano_heal_rgb,
         GrenadeKind::StasisDome => (0.20, 0.88, 1.0),
+        GrenadeKind::LaserTripwire => (1.0, 0.34, 0.18),
     }
 }
 

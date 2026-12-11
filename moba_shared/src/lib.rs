@@ -1653,6 +1653,16 @@ impl GameConfig {
                     hero.id
                 );
             }
+            if hero.weapon.weapon_kind == WeaponKind::Harpoon {
+                assert!(
+                    hero.weapon.harpoon_tether_duration_secs > 0.0
+                        && hero.weapon.harpoon_tether_max_radius > 1.0
+                        && hero.weapon.harpoon_tree_search_radius >= hero.weapon.harpoon_tether_max_radius
+                        && hero.weapon.harpoon_tether_hp > 0.0,
+                    "سلاح Harpoon هیرو '{}' باید مقادیر معتبر برای زنجیر لنگر داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1710,6 +1720,9 @@ impl GameConfig {
                 }
                 GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain | GrenadeKind::StasisDome => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
+                }
+                GrenadeKind::LaserTripwire => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.secondary_effect_strength > 0.0, "نارنجک LaserTripwire هیرو '{}' باید مقادیر مثبت برای مدت تله، زمان Root و زمان Reveal داشته باشد", hero.id);
                 }
             }
             assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
@@ -3398,6 +3411,7 @@ pub enum WeaponKind {
     FractureBoulder,
     DualImpactDart,
     DelayRift,
+    Harpoon,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3530,6 +3544,20 @@ pub struct HeroWeaponDef {
     pub on_hit_chrono_rewind_secs: f32,
     #[serde(default)]
     pub on_hit_chrono_rewind_cooldown_secs: f32,
+    #[serde(default)]
+    pub harpoon_tether_duration_secs: f32,
+    #[serde(default)]
+    pub harpoon_tether_max_radius: f32,
+    #[serde(default)]
+    pub harpoon_tree_search_radius: f32,
+    #[serde(default)]
+    pub harpoon_tether_hp: f32,
+    #[serde(default)]
+    pub on_hit_harpoon_reel_pull_ratio: f32,
+    #[serde(default)]
+    pub on_hit_harpoon_reel_bonus_damage: f32,
+    #[serde(default)]
+    pub on_hit_harpoon_reel_reveal_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3564,6 +3592,7 @@ pub enum GrenadeKind {
     TectonicWall,
     BioNano,
     StasisDome,
+    LaserTripwire,
 }
 
 impl GrenadeKind {
@@ -3581,6 +3610,7 @@ impl GrenadeKind {
             GrenadeKind::TectonicWall => "Tectonic Wall Grenade",
             GrenadeKind::BioNano => "Bio-Nano Grenade",
             GrenadeKind::StasisDome => "Stasis Dome Grenade",
+            GrenadeKind::LaserTripwire => "Laser Tripwire",
         }
     }
 
@@ -3598,6 +3628,7 @@ impl GrenadeKind {
             GrenadeKind::TectonicWall => "WALL",
             GrenadeKind::BioNano => "BIO",
             GrenadeKind::StasisDome => "TIME",
+            GrenadeKind::LaserTripwire => "WIRE",
         }
     }
 }
@@ -3612,6 +3643,8 @@ pub enum GrenadeZoneKind {
     BioNano,
     StasisDome,
     ChronoEcho,
+    HarpoonTether,
+    LaserTripwire,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -9567,6 +9600,13 @@ pub struct PhysicsBullet {
     pub on_hit_chrono_snap_detonate: bool,
     pub on_hit_chrono_rewind_secs: f32,
     pub on_hit_chrono_rewind_cooldown_secs: f32,
+    pub harpoon_tether_duration_secs: f32,
+    pub harpoon_tether_max_radius: f32,
+    pub harpoon_tree_search_radius: f32,
+    pub harpoon_tether_hp: f32,
+    pub on_hit_harpoon_reel_pull_ratio: f32,
+    pub on_hit_harpoon_reel_bonus_damage: f32,
+    pub on_hit_harpoon_reel_reveal_secs: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -11417,6 +11457,8 @@ pub struct LaneCreepState {
     pub dragon_attack_elapsed_secs: f32,
     pub dragon_attack_fired: bool,
     pub dragon_attack_target: Option<Vec3>,
+    pub root_remaining: f32,
+    pub revealed_remaining: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -11671,6 +11713,8 @@ pub struct PlayerSlotState {
     pub stamina_drain_regen_penalty: f32,
     pub disarm_remaining: f32,
     pub disarm_total: f32,
+    pub root_remaining: f32,
+    pub root_total: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -11917,6 +11961,8 @@ pub struct AuthoritativeWorldState {
     pub stamina_drain_regen_penalty: f32,
     pub disarm_remaining: f32,
     pub disarm_total: f32,
+    pub root_remaining: f32,
+    pub root_total: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12052,6 +12098,7 @@ pub struct AuthoritativeWorldState {
     pub grenade_zones_snapshot: Vec<GrenadeZoneSnapshot>,
     pub chrono_echoes: Vec<ActiveChronoEcho>,
     pub chrono_rewind_cooldowns: HashMap<usize, f32>,
+    pub harpoon_tethers: Vec<ActiveHarpoonTether>,
     pub electric_beams_snapshot: Vec<ElectricBeamSnapshot>,
     pub pending_fx: Vec<GameplayFxEvent>,
     /// رویدادهای خصوصی که فقط برای اسلات مشخص‌شده ارسال می‌شوند (LastHitGold، HeroLeveledUp)
@@ -12200,6 +12247,150 @@ fn collect_chrono_snap_detonations(
 }
 
 #[derive(Clone, Debug)]
+pub struct ActiveHarpoonTether {
+    pub id: u64,
+    pub victim_slot: usize,
+    pub anchor_pos: Vec3,
+    pub anchor_min_dist: f32,
+    pub max_radius: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub remaining_secs: f32,
+    pub total_duration: f32,
+    pub reel_pull_remaining: f32,
+    pub reel_target_radius: f32,
+    pub owner_slot: Option<usize>,
+    pub owner_team: TeamId,
+    pub is_tree_anchor: bool,
+}
+
+/// یافتن نزدیک‌ترین درخت (یا مانع جامد / لنگر انرژی زمین) برای زوبین لنگرانداز Wire-Trapper
+pub fn find_nearest_harpoon_anchor(
+    config: &GameConfig,
+    victim_pos: Vec3,
+    search_radius: f32,
+    player_radius: f32,
+) -> (Vec3, f32, bool) {
+    let mut best_tree: Option<(f32, Vec3, f32)> = None;
+    let max_d_sq = search_radius * search_radius;
+    for t in &config.map.trees {
+        let tx = t.model_transform.location.0 + t.collider_offset.0;
+        let tz = t.model_transform.location.2 + t.collider_offset.2;
+        let dx = tx - victim_pos.x;
+        let dz = tz - victim_pos.z;
+        let d_sq = dx * dx + dz * dz;
+        if d_sq <= max_d_sq {
+            let ty = t.model_transform.location.1 + (t.trunk_height * 0.32).clamp(0.85, 1.75);
+            if best_tree.map_or(true, |(bd, _, _)| d_sq < bd) {
+                let safe_min = (t.trunk_radius + player_radius + 0.45).clamp(1.1, 3.2);
+                best_tree = Some((d_sq, Vec3::new(tx, ty, tz), safe_min));
+            }
+        }
+    }
+    if let Some((_, pos, min_d)) = best_tree {
+        return (pos, min_d, true);
+    }
+    // فال‌بک ۱: نزدیک‌ترین مانع صلب در شعاع جستجو
+    let obs_max_sq = (search_radius * 0.78).powi(2);
+    let mut best_obs: Option<(f32, Vec3, f32)> = None;
+    for ob in &config.obstacles {
+        let ox = ob.model_transform.location.0 + ob.collider_offset.0;
+        let oz = ob.model_transform.location.2 + ob.collider_offset.2;
+        let dx = ox - victim_pos.x;
+        let dz = oz - victim_pos.z;
+        let d_sq = dx * dx + dz * dz;
+        if d_sq <= obs_max_sq {
+            let oy = ob.model_transform.location.1 + ob.collider_offset.1 + (ob.size.1 * 0.45).clamp(0.75, 1.6);
+            if best_obs.map_or(true, |(bd, _, _)| d_sq < bd) {
+                let half_r = ob.size.0.max(ob.size.2) * 0.5;
+                let safe_min = (half_r + player_radius + 0.45).clamp(1.1, 3.5);
+                best_obs = Some((d_sq, Vec3::new(ox, oy, oz), safe_min));
+            }
+        }
+    }
+    if let Some((_, pos, min_d)) = best_obs {
+        return (pos, min_d, false);
+    }
+    // فال‌بک ۲: کاشت لنگر انرژی مستقیم روی زمین (در محیط باز یا وسط رودخانه)
+    (victim_pos + Vec3::Y * 0.85, (player_radius + 0.45).max(0.85), false)
+}
+
+/// اعمال محدودیت فیزیکی زنجیر لنگر (Harpoon Tether) و کشش پیستول (Snap-Reel) روی بردار حرکت افقی
+pub fn apply_harpoon_tether_constraint(
+    world: &mut AuthoritativeWorldState,
+    mut desired_delta: Vec3,
+    dt: f32,
+) -> Vec3 {
+    if world.bullet_immunity_remaining > 0.0 {
+        return desired_delta;
+    }
+    let active_slot = world.active_slot;
+    let soldier_pos = world.soldier_pos;
+    let is_moving = world.is_moving;
+    let move_input = world.move_input;
+    let is_escaping = world.kinetic_dash_remaining > 0.0 || world.traversal.is_active;
+
+    let mut snapped_pos: Option<Vec3> = None;
+    if let Some(tether) = world
+        .harpoon_tethers
+        .iter_mut()
+        .find(|t| t.victim_slot == active_slot && t.remaining_secs > 0.0 && t.hp > 0.0)
+    {
+        let to_anchor = Vec2::new(
+            tether.anchor_pos.x - soldier_pos.x,
+            tether.anchor_pos.z - soldier_pos.z,
+        );
+        let curr_dist = to_anchor.length();
+
+        // ۱. کشش سریع پیستول (Snap-Reel) به سمت درخت/لنگر بدون نفوذ به داخل تنه درخت
+        if tether.reel_pull_remaining > 0.0 && curr_dist > tether.reel_target_radius + 0.05 {
+            let dir = to_anchor / curr_dist.max(0.0001);
+            let pull_step = (26.0 * dt).min((curr_dist - tether.reel_target_radius).max(0.0));
+            desired_delta.x += dir.x * pull_step;
+            desired_delta.z += dir.y * pull_step;
+            world.move_vel_xz = Vec2::ZERO;
+        }
+
+        // ۲. مهار شدن در شعاع مجاز زنجیر + اعمال فشار برای پاره کردن زنجیر
+        let next_xz = Vec2::new(soldier_pos.x + desired_delta.x, soldier_pos.z + desired_delta.z);
+        let anchor_xz = Vec2::new(tether.anchor_pos.x, tether.anchor_pos.z);
+        let offset = next_xz - anchor_xz;
+        let next_dist = offset.length();
+        if next_dist > tether.max_radius && next_dist > 0.0001 {
+            let outward = offset / next_dist;
+            let clamped_xz = anchor_xz + outward * tether.max_radius;
+            desired_delta.x = clamped_xz.x - soldier_pos.x;
+            desired_delta.z = clamped_xz.y - soldier_pos.z;
+
+            // حذف مؤلفه سرعت رو به بیرون تا حرکت لرزش نداشته باشد
+            let out_v = world.move_vel_xz.dot(outward);
+            if out_v > 0.0 {
+                world.move_vel_xz -= outward * out_v;
+            }
+
+            // کشیدن مداوم یا دش کردن خلاف جهت زنجیر باعث فرسایش و پاره شدن زنجیر می‌شود
+            let pulling_out = is_escaping
+                || (is_moving && Vec2::new(move_input.x, move_input.z).normalize_or_zero().dot(outward) > 0.25);
+            if pulling_out {
+                let strain_dps = if is_escaping { 135.0 } else { 46.0 };
+                tether.hp = (tether.hp - strain_dps * dt).max(0.0);
+                if tether.hp <= 0.0 {
+                    snapped_pos = Some(soldier_pos + Vec3::Y * 2.1);
+                }
+            }
+        }
+    }
+    if let Some(pos) = snapped_pos {
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos,
+            text: "CHAIN SNAPPED!".to_string(),
+            color_rgb: (1.0, 0.78, 0.28),
+        });
+    }
+    desired_delta
+}
+
+#[derive(Clone, Debug)]
 pub struct ActiveGrenadeZone {
     pub id: u64,
     pub kind: GrenadeZoneKind,
@@ -12242,6 +12433,7 @@ impl PlayerSlotState {
             || self.grenade_slow_remaining > 0.0
             || self.stamina_drain_debuff_remaining > 0.0
             || self.disarm_remaining > 0.0
+            || self.root_remaining > 0.0
             || self.fire_grenade_burn_active
             || self.vortex_pull_active
             || self.bio_nano_anti_heal_active
@@ -12285,6 +12477,9 @@ impl PlayerSlotState {
         if self.disarm_remaining > 0.0 { count += 1; }
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
+        if self.root_remaining > 0.0 { count += 1; }
+        self.root_remaining = 0.0;
+        self.root_total = 0.0;
         if self.fire_grenade_burn_active { count += 1; }
         self.fire_grenade_burn_active = false;
         if self.vortex_pull_active { count += 1; }
@@ -12722,6 +12917,8 @@ impl AuthoritativeWorldState {
             stamina_drain_regen_penalty: 0.0,
             disarm_remaining: 0.0,
             disarm_total: 0.0,
+            root_remaining: 0.0,
+            root_total: 0.0,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             bio_nano_heal_active: false,
@@ -12930,6 +13127,7 @@ impl AuthoritativeWorldState {
             grenade_zones: Vec::new(),
             chrono_echoes: Vec::new(),
             chrono_rewind_cooldowns: HashMap::new(),
+            harpoon_tethers: Vec::new(),
             grenade_zones_snapshot: Vec::new(),
             electric_beams_snapshot: Vec::new(),
             pending_fx: Vec::new(),
@@ -13169,6 +13367,8 @@ impl AuthoritativeWorldState {
         self.stamina_drain_regen_penalty = 0.0;
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
+        self.root_remaining = 0.0;
+        self.root_total = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
@@ -13360,6 +13560,8 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.stamina_drain_regen_penalty, &mut p.stamina_drain_regen_penalty);
         std::mem::swap(&mut self.disarm_remaining, &mut p.disarm_remaining);
         std::mem::swap(&mut self.disarm_total, &mut p.disarm_total);
+        std::mem::swap(&mut self.root_remaining, &mut p.root_remaining);
+        std::mem::swap(&mut self.root_total, &mut p.root_total);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
@@ -13953,6 +14155,8 @@ impl AuthoritativeWorldState {
                 stamina_drain_regen_penalty: 0.0,
                 disarm_remaining: 0.0,
                 disarm_total: 0.0,
+                root_remaining: 0.0,
+                root_total: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14247,6 +14451,8 @@ impl AuthoritativeWorldState {
                 stamina_drain_regen_penalty: 0.0,
                 disarm_remaining: 0.0,
                 disarm_total: 0.0,
+                root_remaining: 0.0,
+                root_total: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14698,7 +14904,11 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
-            GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::HarpoonTether => {
+                let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
+                gz.owner_team == viewer_team || is_pos_vis(gz.pos) || is_pos_vis(victim_pos)
+            }
             GrenadeZoneKind::TectonicWall => {
                 let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                 let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
@@ -14852,9 +15062,15 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
                     GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
-                    GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho => {
+                    GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire => {
                         gz.owner_team == viewer_team
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                    }
+                    GrenadeZoneKind::HarpoonTether => {
+                        let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
+                        gz.owner_team == viewer_team
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos)
+                            || self.fog_of_war.is_world_pos_visible(config, victim_pos)
                     }
                     GrenadeZoneKind::TectonicWall => {
                         let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
@@ -15150,6 +15366,7 @@ impl AuthoritativeWorldState {
                 let c_vis_h = resolve_creep_stats(config, c.creep_type_id.as_deref()).hitbox_height;
                 let is_vis = c.team == self.hero_team
                     || reveal_all
+                    || c.revealed_remaining > 0.0
                     || (self.is_creep_los_visible_to_team(viewer_team, c.id)
                         && self.fog_of_war.is_world_entity_visible(config, c.pos, c_vis_h));
                 if !is_vis {
@@ -15484,6 +15701,8 @@ impl AuthoritativeWorldState {
         self.stamina_drain_regen_penalty = 0.0;
         self.disarm_remaining = 0.0;
         self.disarm_total = 0.0;
+        self.root_remaining = 0.0;
+        self.root_total = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_heal_active = false;
@@ -16100,6 +16319,34 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.disarm_remaining.max(0.0),
                             total_secs: self.disarm_total.max(0.1),
                             color_rgb: items_cfg.stat_limits.disarm_debuff_bar_color_rgb,
+                        });
+                    }
+                    if self.root_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "tripwire_root".to_string(),
+                            item_id: String::new(),
+                            label: "LASER TRIPWIRE ROOT".to_string(),
+                            short_tag: "ROOT".to_string(),
+                            details: vec!["-Immobilized (Can Still Shoot)".to_string()],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.root_remaining.max(0.0),
+                            total_secs: self.root_total.max(0.1),
+                            color_rgb: (1.0, 0.28, 0.18),
+                        });
+                    }
+                    if let Some(tether) = self.harpoon_tethers.iter().find(|t| t.victim_slot == self.active_slot && t.remaining_secs > 0.0 && t.hp > 0.0) {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "harpoon_tether".to_string(),
+                            item_id: String::new(),
+                            label: "HARPOON TETHERED".to_string(),
+                            short_tag: "TETH".to_string(),
+                            details: vec!["-Leashed to Anchor (Pull Out or Shoot Anchor to Break)".to_string()],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: tether.remaining_secs.max(0.0),
+                            total_secs: tether.total_duration.max(0.1),
+                            color_rgb: (1.0, 0.58, 0.16),
                         });
                     }
                     if self.fire_grenade_burn_active {
@@ -17280,6 +17527,8 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.stamina_drain_regen_penalty = 0.0;
     world.disarm_remaining = 0.0;
     world.disarm_total = 0.0;
+    world.root_remaining = 0.0;
+    world.root_total = 0.0;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.bio_nano_heal_active = false;
@@ -18141,6 +18390,8 @@ fn shared_drive_single_player(
             world.stamina_drain_regen_penalty = 0.0;
             world.disarm_remaining = 0.0;
             world.disarm_total = 0.0;
+            world.root_remaining = 0.0;
+            world.root_total = 0.0;
             world.fire_grenade_burn_active = false;
             world.vortex_pull_active = false;
             world.bio_nano_heal_active = false;
@@ -18830,7 +19081,15 @@ fn shared_drive_single_player(
         }
 
         // ۶. بردار حرکت ۸ جهته و انتخاب انیمیشن پایین‌تنه
-        let flat_input = if input.move_input.is_finite() {
+        let is_rooted = world.root_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0;
+        let flat_input = if is_rooted {
+            world.move_vel_xz = Vec2::ZERO;
+            world.kinetic_dash_remaining = 0.0;
+            if world.traversal.is_active {
+                world.traversal.is_active = false;
+            }
+            Vec3::ZERO
+        } else if input.move_input.is_finite() {
             Vec3::new(input.move_input.x, 0.0, input.move_input.z)
         } else {
             Vec3::ZERO
@@ -18860,16 +19119,20 @@ fn shared_drive_single_player(
         }
 
         // ۷. سیستم کوهنوردی از کوه‌های قابل صعود دره + پرش، غلت و عبور از مانع
-        let is_wall_climbing = step_wall_climb_custom(
-            world,
-            input,
-            config,
-            soldier_tf,
-            controller,
-            dt,
-            &mut stamina_drained_this_tick,
-        );
-        if !is_wall_climbing {
+        let is_wall_climbing = if is_rooted {
+            false
+        } else {
+            step_wall_climb_custom(
+                world,
+                input,
+                config,
+                soldier_tf,
+                controller,
+                dt,
+                &mut stamina_drained_this_tick,
+            )
+        };
+        if !is_wall_climbing && !is_rooted {
         step_traversal_custom(
             world,
             input,
@@ -19028,15 +19291,13 @@ fn shared_drive_single_player(
                         }
                     }
                 }
-                if world.is_moving {
-                    let desired_delta =
-                        world.move_input.normalize() * water_speed * dt + flow_drift + vortex_pull;
-                    controller.translation =
-                        Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
+                let raw_water_delta = if world.is_moving {
+                    world.move_input.normalize() * water_speed * dt + flow_drift + vortex_pull
                 } else {
-                    let idle_delta = flow_drift + vortex_pull;
-                    controller.translation = Some(Vec3::new(idle_delta.x, grav_y, idle_delta.z));
-                }
+                    flow_drift + vortex_pull
+                };
+                let final_water_delta = apply_harpoon_tether_constraint(world, raw_water_delta, dt);
+                controller.translation = Some(Vec3::new(final_water_delta.x, grav_y, final_water_delta.z));
             }
         } else if !world.traversal.is_active && world.wall_climb_mountain_index.is_none() {
             let grav_y = config.physics.character_gravity_step_y * dt;
@@ -19045,8 +19306,9 @@ fn shared_drive_single_player(
                 world.kinetic_dash_remaining = (world.kinetic_dash_remaining - dt).max(0.0);
                 let dash_speed = items_cfg.kinetic_dash.dash_distance
                     / items_cfg.kinetic_dash.dash_duration_secs.max(0.01);
-                let delta = world.kinetic_dash_dir * dash_speed * step_dt;
+                let raw_dash_delta = world.kinetic_dash_dir * dash_speed * step_dt;
                 world.current_move_speed = dash_speed;
+                let delta = apply_harpoon_tether_constraint(world, raw_dash_delta, dt);
                 controller.translation = Some(Vec3::new(delta.x, grav_y, delta.z));
             } else {
             let debuff_immune = world.bullet_immunity_remaining > 0.0;
@@ -19154,8 +19416,9 @@ fn shared_drive_single_player(
                 Vec2::ZERO
             };
             world.move_vel_xz = config.step_ground_momentum_xz(world.move_vel_xz, desired_vel_xz, dt);
-            let desired_delta =
+            let raw_land_delta =
                 Vec3::new(world.move_vel_xz.x, 0.0, world.move_vel_xz.y) * dt + vortex_pull;
+            let desired_delta = apply_harpoon_tether_constraint(world, raw_land_delta, dt);
             controller.translation = Some(Vec3::new(desired_delta.x, grav_y, desired_delta.z));
             }
         }
@@ -20433,6 +20696,12 @@ fn step_shooting_and_grenade_spawn(
             world.disarm_total = 0.0;
         }
     }
+    if world.root_remaining > 0.0 {
+        world.root_remaining = (world.root_remaining - dt).max(0.0);
+        if world.root_remaining <= 0.0 {
+            world.root_total = 0.0;
+        }
+    }
 
     if world.is_dead || world.traversal.is_active || world.current_locomotion == "swimming" {
         return;
@@ -20757,6 +21026,13 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_chrono_snap_detonate: active_w.on_hit_chrono_snap_detonate,
                     on_hit_chrono_rewind_secs: active_w.on_hit_chrono_rewind_secs,
                     on_hit_chrono_rewind_cooldown_secs: active_w.on_hit_chrono_rewind_cooldown_secs,
+                    harpoon_tether_duration_secs: active_w.harpoon_tether_duration_secs,
+                    harpoon_tether_max_radius: active_w.harpoon_tether_max_radius,
+                    harpoon_tree_search_radius: active_w.harpoon_tree_search_radius,
+                    harpoon_tether_hp: active_w.harpoon_tether_hp,
+                    on_hit_harpoon_reel_pull_ratio: active_w.on_hit_harpoon_reel_pull_ratio,
+                    on_hit_harpoon_reel_bonus_damage: active_w.on_hit_harpoon_reel_bonus_damage,
+                    on_hit_harpoon_reel_reveal_secs: active_w.on_hit_harpoon_reel_reveal_secs,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -22333,7 +22609,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
                     &physics_world,
@@ -22383,6 +22659,15 @@ fn shared_authoritative_react_system(
                         0.0,
                         0.0,
                     ),
+                    GrenadeKind::LaserTripwire => (
+                        GrenadeZoneKind::LaserTripwire,
+                        0.0,
+                        dmg.max(10.0),
+                        eff_strength.max(0.6),
+                        0.0,
+                        throw_yaw,
+                        eff_secondary_strength.max(2.0),
+                    ),
                     _ => unreachable!(),
                 };
                 if zone_kind == GrenadeZoneKind::TectonicWall {
@@ -22420,16 +22705,58 @@ fn shared_authoritative_react_system(
                         }
                     }
                 }
+                let (final_zone_pos, final_zone_radius, final_zone_height, final_zone_yaw, final_zone_max_hp) =
+                    if zone_kind == GrenadeZoneKind::LaserTripwire {
+                        // سقف ۲ تله همزمان برای هر بازیکن (قدیمی‌ترین حذف می‌شود)
+                        {
+                            let o_slot = owner_slot;
+                            let existing_ids: Vec<u64> = world
+                                .grenade_zones
+                                .iter()
+                                .filter(|z| z.kind == GrenadeZoneKind::LaserTripwire && z.owner_slot == Some(o_slot) && z.remaining_secs > 0.0)
+                                .map(|z| z.id)
+                                .collect();
+                            if existing_ids.len() >= 2 {
+                                let oldest_id = existing_ids[0];
+                                world.grenade_zones.retain(|z| z.id != oldest_id);
+                            }
+                        }
+                        // محاسبه دو نقطه لنگر عمود بر زاویه پرتاب (خط صاف و تمیز در عرض مسیر)
+                        let right = Vec3::new(throw_yaw.cos(), 0.0, -throw_yaw.sin()).normalize_or_zero();
+                        let half_max = aoe_radius.clamp(2.0, 5.5);
+                        let default_half = (half_max * 0.78).max(1.8);
+                        let ray_origin = zone_pos + Vec3::Y * 0.85;
+                        let hit_pos = physics_world
+                            .cast_ray(ray_origin, right, half_max, world_collision_groups(), |_| true)
+                            .map(|(_, hit)| (hit.toi - 0.15).clamp(0.85, half_max))
+                            .unwrap_or(default_half);
+                        let hit_neg = physics_world
+                            .cast_ray(ray_origin, -right, half_max, world_collision_groups(), |_| true)
+                            .map(|(_, hit)| (hit.toi - 0.15).clamp(0.85, half_max))
+                            .unwrap_or(default_half);
+                        let mut pt_a = zone_pos - right * hit_neg;
+                        let mut pt_b = zone_pos + right * hit_pos;
+                        pt_a.y = sample_grenade_surface_y_at(&config, &physics_world, pt_a.x, pt_a.z, zone_pos.y, |_| true) + 0.55;
+                        pt_b.y = sample_grenade_surface_y_at(&config, &physics_world, pt_b.x, pt_b.z, zone_pos.y, |_| true) + 0.55;
+                        let mid = (pt_a + pt_b) * 0.5;
+                        let span_xz = Vec2::new(pt_b.x - pt_a.x, pt_b.z - pt_a.z);
+                        let half_len = (span_xz.length() * 0.5).max(0.85);
+                        let wire_yaw = span_xz.x.atan2(span_xz.y);
+                        let dy = pt_b.y - pt_a.y;
+                        (mid, half_len, dy, wire_yaw, 1.0)
+                    } else {
+                        (zone_pos, aoe_radius, zone_height, zone_yaw, zone_hp)
+                    };
                 world.grenade_zones.push(ActiveGrenadeZone {
                     id: zone_id,
                     kind: zone_kind,
-                    pos: zone_pos,
-                    radius: aoe_radius,
-                    height: zone_height,
+                    pos: final_zone_pos,
+                    radius: final_zone_radius,
+                    height: final_zone_height,
                     thickness: zone_thickness,
-                    yaw: zone_yaw,
+                    yaw: final_zone_yaw,
                     hp: zone_hp,
-                    max_hp: zone_hp,
+                    max_hp: final_zone_max_hp,
                     remaining_secs: eff_dur,
                     total_duration: eff_dur.max(0.1),
                     dps: zone_dps,
@@ -23733,6 +24060,113 @@ fn shared_authoritative_react_system(
                     });
                 }
             }
+            // زوبین لنگرانداز (Harpoon): اتصال دشمن به نزدیک‌ترین درخت یا مانع با زنجیر انرژی
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.harpoon_tether_duration_secs > 0.0
+                && world.players[enemy_idx].bullet_immunity_remaining <= 0.0
+            {
+                let v_slot = world.players[enemy_idx].slot_index;
+                let v_pos = world.players[enemy_idx].soldier_pos;
+                let v_rad = config.soldier.player_radius * world.players[enemy_idx].hero_scale;
+                let (anchor_pos, anchor_min_dist, is_tree_anchor) = find_nearest_harpoon_anchor(
+                    &config,
+                    v_pos,
+                    bullet.harpoon_tree_search_radius,
+                    v_rad,
+                );
+                let init_dist = Vec2::new(v_pos.x - anchor_pos.x, v_pos.z - anchor_pos.z).length();
+                let max_radius = init_dist
+                    .max(bullet.harpoon_tether_max_radius)
+                    .min(bullet.harpoon_tree_search_radius + 0.5);
+                // حذف زنجیر قبلی روی همین هدف تا دو زنجیر هم‌زمان تداخل نکنند
+                world.harpoon_tethers.retain(|t| t.victim_slot != v_slot);
+                let t_id = world.next_entity_id;
+                world.next_entity_id += 1;
+                world.harpoon_tethers.push(ActiveHarpoonTether {
+                    id: t_id,
+                    victim_slot: v_slot,
+                    anchor_pos,
+                    anchor_min_dist,
+                    max_radius,
+                    hp: bullet.harpoon_tether_hp.max(40.0),
+                    max_hp: bullet.harpoon_tether_hp.max(40.0),
+                    remaining_secs: bullet.harpoon_tether_duration_secs,
+                    total_duration: bullet.harpoon_tether_duration_secs,
+                    reel_pull_remaining: 0.0,
+                    reel_target_radius: anchor_min_dist,
+                    owner_slot: bullet.owner_slot,
+                    owner_team: bullet.owner_team,
+                    is_tree_anchor,
+                });
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: v_pos + Vec3::Y * 2.25,
+                    text: if is_tree_anchor { "TREE TETHERED!".to_string() } else { "TETHERED!".to_string() },
+                    color_rgb: (1.0, 0.62, 0.18),
+                });
+            }
+            // پیستول کشش و ردیاب (Snap-Reel): کشیدن شدید هدفِ زنجیرشده به سمت درخت/لنگر + ردیابی در مه
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && (bullet.on_hit_harpoon_reel_pull_ratio > 0.0 || bullet.on_hit_harpoon_reel_reveal_secs > 0.0)
+            {
+                let v_slot = world.players[enemy_idx].slot_index;
+                let v_pos = world.players[enemy_idx].soldier_pos;
+                let immune = world.players[enemy_idx].bullet_immunity_remaining > 0.0;
+                let mut reeled = false;
+                if !immune {
+                    if let Some(tether) = world
+                        .harpoon_tethers
+                        .iter_mut()
+                        .find(|t| t.victim_slot == v_slot && t.remaining_secs > 0.0 && t.hp > 0.0)
+                    {
+                        let curr_d = Vec2::new(v_pos.x - tether.anchor_pos.x, v_pos.z - tether.anchor_pos.z).length();
+                        let pull_ratio = bullet.on_hit_harpoon_reel_pull_ratio.clamp(0.15, 0.92);
+                        let target_r = (curr_d * (1.0 - pull_ratio)).max(tether.anchor_min_dist);
+                        tether.reel_target_radius = target_r;
+                        tether.reel_pull_remaining = 0.28;
+                        tether.max_radius = (target_r + 1.35).min(tether.max_radius).max(tether.anchor_min_dist + 0.6);
+                        reeled = true;
+                    }
+                }
+                let reveal_secs = if reeled {
+                    bullet.on_hit_harpoon_reel_reveal_secs.max(2.5)
+                } else {
+                    (bullet.on_hit_harpoon_reel_reveal_secs * 0.5).max(1.5)
+                };
+                if !immune && reveal_secs > 0.0 {
+                    world.players[enemy_idx].target_tracked_remaining =
+                        world.players[enemy_idx].target_tracked_remaining.max(reveal_secs);
+                    if v_slot == world.active_slot {
+                        world.target_tracked_remaining = world.target_tracked_remaining.max(reveal_secs);
+                    }
+                }
+                if reeled {
+                    if bullet.on_hit_harpoon_reel_bonus_damage > 0.0 {
+                        let _ = apply_combat_damage_to_hero(
+                            &mut world,
+                            enemy_idx,
+                            bullet.owner_slot,
+                            None,
+                            None,
+                            bullet.on_hit_harpoon_reel_bonus_damage,
+                            0.0,
+                            false,
+                            true,
+                            false,
+                            false,
+                            impact_pos,
+                            &config,
+                            &items_cfg,
+                        );
+                    }
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: v_pos + Vec3::Y * 2.35,
+                        text: "REELED & TRACKED!".to_string(),
+                        color_rgb: (0.28, 0.95, 0.85),
+                    });
+                }
+            }
             world.pending_fx.push(GameplayFxEvent::BulletImpact {
                 impact_pos,
                 bullet_dir: step_dir,
@@ -23861,6 +24295,13 @@ fn shared_authoritative_react_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -24456,6 +24897,13 @@ fn shared_authoritative_react_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -24712,6 +25160,29 @@ fn shared_authoritative_react_system(
                         &mut chrono_detonations,
                     );
                 }
+                // شلیک به نقطه لنگر زنجیر هارپون (روی درخت یا زمین) می‌تواند زنجیر را پاره کند
+                if !world.harpoon_tethers.is_empty() {
+                    let mut snapped_anchor: Option<Vec3> = None;
+                    for t in &mut world.harpoon_tethers {
+                        if t.owner_team != bullet.owner_team
+                            && t.hp > 0.0
+                            && t.anchor_pos.distance_squared(impact_pos) <= 1.35 * 1.35
+                        {
+                            t.hp = (t.hp - bullet.damage.max(15.0)).max(0.0);
+                            if t.hp <= 0.0 {
+                                snapped_anchor = Some(t.anchor_pos + Vec3::Y * 1.4);
+                            }
+                            break;
+                        }
+                    }
+                    if let Some(sp) = snapped_anchor {
+                        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                            pos: sp,
+                            text: "CHAIN BROKEN!".to_string(),
+                            color_rgb: (1.0, 0.78, 0.28),
+                        });
+                    }
+                }
             }
             if let Some(&t_idx) = target_idx_by_entity.get(&hit_entity) {
                 let t_key = 4_000_000_u64 + t_idx as u64;
@@ -24910,6 +25381,13 @@ fn shared_authoritative_react_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -26217,6 +26695,244 @@ fn shared_authoritative_react_system(
         })
         .collect();
     world.grenade_zones = active_gzones;
+
+    // به‌روزرسانی تله‌های سیم لیزری (LaserTripwire): مسلح شدن، تشخیص عبور اولین دشمن (هیرو یا سرباز/کریپ)، Root + Reveal
+    let mut tripwire_hero_triggers: Vec<(usize, Option<usize>, TeamId, Vec3, f32, f32, f32)> = Vec::new();
+    let mut tripwire_creep_triggers: Vec<(usize, Option<usize>, TeamId, Vec3, f32, f32, f32)> = Vec::new();
+    {
+    let w_split = &mut *world;
+    for z in &mut w_split.grenade_zones {
+        if z.kind != GrenadeZoneKind::LaserTripwire || z.remaining_secs <= 0.0 {
+            continue;
+        }
+        z.thickness = (z.thickness + dt / 0.65).min(1.0);
+        if z.thickness < 1.0 {
+            continue;
+        }
+        let dir_xz = Vec3::new(z.yaw.sin(), 0.0, z.yaw.cos());
+        let half_v = Vec3::Y * (z.height * 0.5);
+        let pt_a = z.pos - dir_xz * z.radius - half_v;
+        let pt_b = z.pos + dir_xz * z.radius + half_v;
+        let ab_xz = Vec2::new(pt_b.x - pt_a.x, pt_b.z - pt_a.z);
+        let ab_len_sq = ab_xz.length_squared().max(0.0001);
+
+        let mut triggered_hero: Option<(usize, Vec3)> = None;
+        for (p_idx, p) in w_split.players.iter().enumerate() {
+            if p.is_dead || p.hero_team == z.owner_team || p.bullet_immunity_remaining > 0.0 {
+                continue;
+            }
+            let ap_xz = Vec2::new(p.soldier_pos.x - pt_a.x, p.soldier_pos.z - pt_a.z);
+            let t = (ap_xz.dot(ab_xz) / ab_len_sq).clamp(0.0, 1.0);
+            let closest_xz = Vec2::new(pt_a.x, pt_a.z) + ab_xz * t;
+            let dist_xz = (Vec2::new(p.soldier_pos.x, p.soldier_pos.z) - closest_xz).length();
+            let wire_y = pt_a.y + (pt_b.y - pt_a.y) * t;
+            if dist_xz <= 0.68 && (p.soldier_pos.y - (wire_y - 0.55)).abs() <= 1.85 {
+                triggered_hero = Some((p_idx, Vec3::new(closest_xz.x, wire_y, closest_xz.y)));
+                break;
+            }
+        }
+        if let Some((p_idx, hit_pt)) = triggered_hero {
+            tripwire_hero_triggers.push((
+                p_idx,
+                z.owner_slot,
+                z.owner_team,
+                hit_pt,
+                z.dps,
+                z.secondary_strength,
+                z.hp,
+            ));
+            z.remaining_secs = 0.0;
+            continue;
+        }
+
+        // بررسی عبور سربازها (Creeps) دشمن یا خنثی
+        let mut triggered_creep: Option<(usize, Vec3)> = None;
+        for (c_idx, c) in w_split.creeps.iter().enumerate() {
+            if c.is_dead || c.team == z.owner_team {
+                continue;
+            }
+            let ap_xz = Vec2::new(c.pos.x - pt_a.x, c.pos.z - pt_a.z);
+            let t = (ap_xz.dot(ab_xz) / ab_len_sq).clamp(0.0, 1.0);
+            let closest_xz = Vec2::new(pt_a.x, pt_a.z) + ab_xz * t;
+            let dist_xz = (Vec2::new(c.pos.x, c.pos.z) - closest_xz).length();
+            let wire_y = pt_a.y + (pt_b.y - pt_a.y) * t;
+            if dist_xz <= 0.85 && (c.pos.y - (wire_y - 0.55)).abs() <= 2.25 {
+                triggered_creep = Some((c_idx, Vec3::new(closest_xz.x, wire_y, closest_xz.y)));
+                break;
+            }
+        }
+        if let Some((c_idx, hit_pt)) = triggered_creep {
+            tripwire_creep_triggers.push((
+                c_idx,
+                z.owner_slot,
+                z.owner_team,
+                hit_pt,
+                z.dps,
+                z.secondary_strength,
+                z.hp,
+            ));
+            z.remaining_secs = 0.0;
+        }
+    }
+    }
+    for (p_idx, owner_slot, _owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_hero_triggers {
+        let v_slot = world.players[p_idx].slot_index;
+        let v_pos = world.players[p_idx].soldier_pos;
+        world.players[p_idx].root_remaining = world.players[p_idx].root_remaining.max(root_secs);
+        world.players[p_idx].root_total = world.players[p_idx].root_total.max(root_secs);
+        world.players[p_idx].target_tracked_remaining = world.players[p_idx].target_tracked_remaining.max(reveal_secs);
+        if v_slot == world.active_slot {
+            world.root_remaining = world.root_remaining.max(root_secs);
+            world.root_total = world.root_total.max(root_secs);
+            world.target_tracked_remaining = world.target_tracked_remaining.max(reveal_secs);
+        }
+        if dmg > 0.0 {
+            let _ = apply_combat_damage_to_hero(
+                &mut world,
+                p_idx,
+                owner_slot,
+                None,
+                None,
+                dmg,
+                0.0,
+                false,
+                true,
+                false,
+                false,
+                hit_pt,
+                &config,
+                &items_cfg,
+            );
+        }
+        world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+            pos: hit_pt,
+            aoe_radius: 2.2,
+            grenade_kind: GrenadeKind::LaserTripwire,
+            in_water: false,
+            water_y: hit_pt.y,
+            trauma_add: config.combat.shot_fire_trauma_add * 0.9,
+            trauma_max: config.combat.shot_fire_trauma_max,
+            weapon_source: None,
+        });
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos: v_pos + Vec3::Y * 2.3,
+            text: format!("TRIPWIRE ROOT {:.1}s!", root_secs),
+            color_rgb: (1.0, 0.30, 0.20),
+        });
+    }
+    for (c_idx, owner_slot, _owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_creep_triggers {
+        if c_idx >= world.creeps.len() || world.creeps[c_idx].is_dead {
+            continue;
+        }
+        let c_pos = world.creeps[c_idx].pos;
+        world.creeps[c_idx].root_remaining = world.creeps[c_idx].root_remaining.max(root_secs);
+        world.creeps[c_idx].revealed_remaining = world.creeps[c_idx].revealed_remaining.max(reveal_secs);
+        if dmg > 0.0 {
+            let c_stats = resolve_creep_stats(&config, world.creeps[c_idx].creep_type_id.as_deref());
+            let (_, _, armor_bonus, _, _) = lane_creep_buffs(
+                &config,
+                &world.barracks,
+                world.creeps[c_idx].team,
+                world.creeps[c_idx].lane,
+                world.creeps[c_idx].camp_index.is_none(),
+            );
+            let (_, time_armor_bonus, _, _) = lane_creep_time_scaling(
+                &config,
+                world.match_elapsed_secs,
+                world.creeps[c_idx].camp_index.is_none(),
+            );
+            let (eff_dmg, _) = apply_creep_combat_effects(
+                &mut world,
+                owner_slot,
+                true,
+                dmg,
+                dota2_armor_multiplier(c_stats.armor + time_armor_bonus + armor_bonus),
+                1.0,
+                false,
+                c_pos,
+                &items_cfg,
+            );
+            world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+            aggro_creep_and_camp_on_hit(&mut world, c_idx, owner_slot, &config);
+            if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
+                world.creeps[c_idx].is_dead = true;
+                world.creeps[c_idx].anim_state = CreepAnimState::Die;
+                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
+                let gold_bounty = lane_creep_gold_bounty(
+                    &config,
+                    world.match_elapsed_secs,
+                    world.creeps[c_idx].camp_index.is_none(),
+                    c_stats.gold_bounty,
+                );
+                let xp_bounty = c_stats.xp_bounty;
+                if let Some(o_slot) = owner_slot {
+                    let w_inner = &mut *world;
+                    if let Some(killer) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                        killer.last_hits += 1;
+                        killer.hero_gold += gold_bounty;
+                        if killer.soldier_pos.distance(c_pos) <= killer.hero_xp_gain_radius {
+                            grant_xp_to_player_slot(killer, xp_bounty, &config, &items_cfg, &mut w_inner.pending_private_fx);
+                        }
+                    }
+                }
+            }
+        }
+        world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+            pos: hit_pt,
+            aoe_radius: 2.2,
+            grenade_kind: GrenadeKind::LaserTripwire,
+            in_water: false,
+            water_y: hit_pt.y,
+            trauma_add: config.combat.shot_fire_trauma_add * 0.65,
+            trauma_max: config.combat.shot_fire_trauma_max,
+            weapon_source: None,
+        });
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos: c_pos + Vec3::Y * 1.9,
+            text: format!("TRIPWIRE ROOT {:.1}s!", root_secs),
+            color_rgb: (1.0, 0.30, 0.20),
+        });
+    }
+
+    // به‌روزرسانی زنجیرهای لنگرانداز (Harpoon Tethers) و ارسال اسنپ‌شات آن‌ها برای رندر کلاینت
+    if !world.harpoon_tethers.is_empty() {
+        let mut kept_tethers: Vec<ActiveHarpoonTether> = Vec::with_capacity(world.harpoon_tethers.len());
+        let tethers = std::mem::take(&mut world.harpoon_tethers);
+        for mut t in tethers {
+            t.remaining_secs -= dt;
+            t.reel_pull_remaining = (t.reel_pull_remaining - dt).max(0.0);
+            let victim_opt = world.players.iter().find(|p| p.slot_index == t.victim_slot);
+            let Some(victim) = victim_opt else { continue; };
+            if victim.is_dead || victim.bullet_immunity_remaining > 0.0 || t.remaining_secs <= 0.0 || t.hp <= 0.0 {
+                continue;
+            }
+            let victim_chest = victim.soldier_pos + Vec3::Y * 1.1;
+            let diff = victim_chest - t.anchor_pos;
+            let horiz = Vec2::new(diff.x, diff.z).length();
+            // در صورت تلپورت (TP/فواره) زنجیر فوراً قطع می‌شود
+            if horiz > 22.0 {
+                continue;
+            }
+            let yaw = diff.x.atan2(diff.z);
+            world.grenade_zones_snapshot.push(GrenadeZoneSnapshot {
+                id: t.id,
+                kind: GrenadeZoneKind::HarpoonTether,
+                pos: t.anchor_pos,
+                radius: horiz,
+                height: diff.y,
+                thickness: t.max_radius,
+                yaw,
+                hp: t.hp,
+                max_hp: t.max_hp,
+                remaining_secs: t.remaining_secs,
+                total_duration: t.total_duration,
+                owner_team: t.owner_team,
+            });
+            kept_tethers.push(t);
+        }
+        world.harpoon_tethers = kept_tethers;
+    }
 
     // به‌روزرسانی کول‌داون بازگشت زمان پیستول Chrono-Snap
     world.chrono_rewind_cooldowns.retain(|_, rem| {
@@ -27860,6 +28576,8 @@ fn step_lane_creeps_system(
                         dragon_attack_elapsed_secs: 0.0,
                         dragon_attack_fired: false,
                         dragon_attack_target: None,
+                        root_remaining: 0.0,
+                        revealed_remaining: 0.0,
                     });
                 }
             }
@@ -27965,6 +28683,8 @@ fn step_lane_creeps_system(
                     dragon_attack_elapsed_secs: 0.0,
                     dragon_attack_fired: false,
                     dragon_attack_target: None,
+                        root_remaining: 0.0,
+                        revealed_remaining: 0.0,
                 });
             }
         }
@@ -28100,6 +28820,8 @@ fn step_lane_creeps_system(
         world.creeps[idx].fire_anim_timer = (world.creeps[idx].fire_anim_timer - dt).max(0.0);
         world.creeps[idx].hero_block_hesitation_timer =
             (world.creeps[idx].hero_block_hesitation_timer - dt).max(0.0);
+        world.creeps[idx].root_remaining = (world.creeps[idx].root_remaining - dt).max(0.0);
+        world.creeps[idx].revealed_remaining = (world.creeps[idx].revealed_remaining - dt).max(0.0);
         world.creeps[idx].hero_block_cooldown_timer =
             (world.creeps[idx].hero_block_cooldown_timer - dt).max(0.0);
         world.creeps[idx].hero_aggro_remaining_secs =
@@ -28611,6 +29333,13 @@ fn step_lane_creeps_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -28753,6 +29482,13 @@ fn step_lane_creeps_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -28770,6 +29506,8 @@ fn step_lane_creeps_system(
                         trauma_max: config.combat.shot_fire_trauma_max,
                     });
                 }
+            } else if world.creeps[idx].root_remaining > 0.0 {
+                moved = false;
             } else {
                 let step_dist = c_stats.move_speed
                     * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team)
@@ -28808,7 +29546,7 @@ fn step_lane_creeps_system(
         } else if is_neutral {
             // سرباز کمپ اگر دشمنی نباشد به جایگاه کمپ خودش برمی‌گردد و منتظر می‌ماند
             let to_home = Vec3::new(my_home.x - my_pos.x, 0.0, my_home.z - my_pos.z);
-            if to_home.length() > 0.35 {
+            if to_home.length() > 0.35 && world.creeps[idx].root_remaining <= 0.0 {
                 let dir = to_home.normalize();
                 let step_dist = c_stats.move_speed
                     * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team)
@@ -29067,7 +29805,7 @@ fn step_lane_creeps_system(
                         world.creeps[idx].hero_block_steer_side = 0.0;
                     }
 
-                    if blocked_hesitating {
+                    if blocked_hesitating || world.creeps[idx].root_remaining > 0.0 {
                         world.creeps[idx].facing_dir = dir;
                         moved = false;
                     } else {
@@ -29235,7 +29973,7 @@ fn step_lane_creeps_system(
                     let f = Vec2::new(world.creeps[idx].facing_dir.x, world.creeps[idx].facing_dir.z);
                     let t1 = Vec2::new(-push.y, push.x);
                     let tangent = if t1.dot(f) >= 0.0 { t1 } else { -t1 };
-                    let slide = tangent * c_stats.move_speed * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team) * dt * 0.85;
+                    let slide = if world.creeps[idx].root_remaining > 0.0 { Vec2::ZERO } else { tangent * c_stats.move_speed * creep_toxic_slow_at(&world.toxic_pools, world.creeps[idx].pos, world.creeps[idx].team) * dt * 0.85 };
                     let (sx, sz, _) = move_creep_xz_with_river_barrier(
                         config,
                     &dynamic_walls,
@@ -29831,6 +30569,13 @@ fn step_turrets_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -29970,6 +30715,13 @@ fn step_turrets_system(
                         on_hit_chrono_snap_detonate: false,
                         on_hit_chrono_rewind_secs: 0.0,
                         on_hit_chrono_rewind_cooldown_secs: 0.0,
+                        harpoon_tether_duration_secs: 0.0,
+                        harpoon_tether_max_radius: 0.0,
+                        harpoon_tree_search_radius: 0.0,
+                        harpoon_tether_hp: 0.0,
+                        on_hit_harpoon_reel_pull_ratio: 0.0,
+                        on_hit_harpoon_reel_bonus_damage: 0.0,
+                        on_hit_harpoon_reel_reveal_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,

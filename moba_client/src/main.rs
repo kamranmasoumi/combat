@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -3463,6 +3463,8 @@ enum GrenadeZoneVisualHandle {
     BioNano(Handle<BioNanoZoneMaterial>),
     StasisDome(Handle<StasisDomeMaterial>),
     ChronoEcho(Handle<ChronoEchoMaterial>),
+    HarpoonTether(Handle<HarpoonTetherMaterial>),
+    LaserTripwire(Handle<LaserTripwireMaterial>),
 }
 
 #[derive(Component)]
@@ -3481,6 +3483,8 @@ struct GrenadeZoneMaterials<'w> {
     bionano_mats: ResMut<'w, Assets<BioNanoZoneMaterial>>,
     stasis_mats: ResMut<'w, Assets<StasisDomeMaterial>>,
     chrono_echo_mats: ResMut<'w, Assets<ChronoEchoMaterial>>,
+    harpoon_tether_mats: ResMut<'w, Assets<HarpoonTetherMaterial>>,
+    laser_tripwire_mats: ResMut<'w, Assets<LaserTripwireMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -3537,6 +3541,7 @@ fn sync_grenade_zones_visual_system(
     config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
     render_state: Res<ClientRenderState>,
+    hero_snap: Res<LatestHeroSnapshot>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut zone_mats: GrenadeZoneMaterials,
@@ -3640,6 +3645,41 @@ fn sync_grenade_zones_visual_system(
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
                         mat.uniforms.params.z = stacks_norm;
+                    }
+                }
+                GrenadeZoneVisualHandle::HarpoonTether(mat_h) => {
+                    let victim_pos = snap.pos + Vec3::new(snap.yaw.sin() * snap.radius, snap.height, snap.yaw.cos() * snap.radius);
+                    let diff = victim_pos - snap.pos;
+                    let len = diff.length().max(0.15);
+                    let dir = diff / len;
+                    let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+                    let tension = (snap.radius / snap.thickness.max(0.5)).clamp(0.0, 1.0);
+                    let hp_ratio = (snap.hp / snap.max_hp.max(1.0)).clamp(0.0, 1.0);
+                    let beam_r = 0.085 + tension * 0.045;
+                    tf.translation = (snap.pos + victim_pos) * 0.5;
+                    tf.rotation = rot;
+                    tf.scale = Vec3::new(beam_r, len, beam_r);
+                    if let Some(mut mat) = zone_mats.harpoon_tether_mats.get_mut(mat_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, tension, hp_ratio, (frac * 5.0).clamp(0.0, 1.0));
+                    }
+                }
+                GrenadeZoneVisualHandle::LaserTripwire(mat_h) => {
+                    let dir_xz = Vec3::new(snap.yaw.sin(), 0.0, snap.yaw.cos());
+                    let half_v = Vec3::Y * (snap.height * 0.5);
+                    let pt_a = snap.pos - dir_xz * snap.radius - half_v;
+                    let pt_b = snap.pos + dir_xz * snap.radius + half_v;
+                    let diff = pt_b - pt_a;
+                    let len = diff.length().max(0.2);
+                    let dir = diff / len;
+                    let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+                    let arming = snap.thickness.clamp(0.0, 1.0);
+                    let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                    let beam_r = if arming >= 0.99 { 0.042 } else { 0.028 };
+                    tf.translation = (pt_a + pt_b) * 0.5;
+                    tf.rotation = rot;
+                    tf.scale = Vec3::new(beam_r, len, beam_r);
+                    if let Some(mut mat) = zone_mats.laser_tripwire_mats.get_mut(mat_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, arming, is_ally, (frac * 8.0).clamp(0.0, 1.0));
                     }
                 }
             }
@@ -3885,6 +3925,87 @@ fn sync_grenade_zones_visual_system(
                         color: Color::srgb(0.30, 0.92, 1.0),
                         intensity: 110_000.0,
                         range: 6.5,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::HarpoonTether => {
+                let victim_pos = snap.pos + Vec3::new(snap.yaw.sin() * snap.radius, snap.height, snap.yaw.cos() * snap.radius);
+                let diff = victim_pos - snap.pos;
+                let len = diff.length().max(0.15);
+                let dir = diff / len;
+                let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+                let tension = (snap.radius / snap.thickness.max(0.5)).clamp(0.0, 1.0);
+                let hp_ratio = (snap.hp / snap.max_hp.max(1.0)).clamp(0.0, 1.0);
+                let mat_h = zone_mats.harpoon_tether_mats.add(HarpoonTetherMaterial {
+                    uniforms: HarpoonTetherUniforms {
+                        params: Vec4::new(t_secs, tension, hp_ratio, 1.0),
+                        color_a: Vec4::new(1.0, 0.54, 0.12, 1.0),
+                        color_b: Vec4::new(0.28, 0.96, 0.92, 1.0),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::HarpoonTether(mat_h.clone()),
+                    Mesh3d(meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(14))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation((snap.pos + victim_pos) * 0.5)
+                        .with_rotation(rot)
+                        .with_scale(Vec3::new(0.095, len, 0.095)),
+                    PointLight {
+                        color: Color::srgb(1.0, 0.62, 0.22),
+                        intensity: 90_000.0,
+                        range: 5.5,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::LaserTripwire => {
+                let dir_xz = Vec3::new(snap.yaw.sin(), 0.0, snap.yaw.cos());
+                let half_v = Vec3::Y * (snap.height * 0.5);
+                let pt_a = snap.pos - dir_xz * snap.radius - half_v;
+                let pt_b = snap.pos + dir_xz * snap.radius + half_v;
+                let diff = pt_b - pt_a;
+                let len = diff.length().max(0.2);
+                let dir = diff / len;
+                let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+                let is_ally = snap.owner_team == hero_snap.0.team;
+                let (col_a, col_b, light_col) = if is_ally {
+                    (
+                        Vec4::new(0.10, 0.92, 0.84, 1.0),
+                        Vec4::new(0.75, 1.0, 0.98, 1.0),
+                        Color::srgb(0.18, 0.95, 0.88),
+                    )
+                } else {
+                    (
+                        Vec4::new(1.0, 0.18, 0.12, 1.0),
+                        Vec4::new(1.0, 0.72, 0.38, 1.0),
+                        Color::srgb(1.0, 0.24, 0.14),
+                    )
+                };
+                let mat_h = zone_mats.laser_tripwire_mats.add(LaserTripwireMaterial {
+                    uniforms: LaserTripwireUniforms {
+                        params: Vec4::new(t_secs, snap.thickness.clamp(0.0, 1.0), if is_ally { 1.0 } else { 0.0 }, 1.0),
+                        color_a: col_a,
+                        color_b: col_b,
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::LaserTripwire(mat_h.clone()),
+                    Mesh3d(meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(12))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation((pt_a + pt_b) * 0.5)
+                        .with_rotation(rot)
+                        .with_scale(Vec3::new(0.040, len, 0.040)),
+                    PointLight {
+                        color: light_col,
+                        intensity: 75_000.0,
+                        range: 4.5,
                         shadow_maps_enabled: false,
                         ..default()
                     },
@@ -12086,6 +12207,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::FractureBoulder => ("RCK", Color::srgb(0.96, 0.68, 0.26)),
         WeaponKind::DualImpactDart => ("BIO", Color::srgb(0.18, 0.96, 0.68)),
         WeaponKind::DelayRift => ("CHR", Color::srgb(0.24, 0.90, 1.0)),
+        WeaponKind::Harpoon => ("HRP", Color::srgb(1.0, 0.58, 0.16)),
     }
 }
 
@@ -13160,6 +13282,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::FractureBoulder => "TANK  |  BOULDER",
         WeaponKind::DualImpactDart => "SUPPORT  |  BIO DART",
         WeaponKind::DelayRift => "CONTROLLER  |  DELAY-RIFT",
+        WeaponKind::Harpoon => "AMBUSHER  |  HARPOON TRAPPER",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -13332,6 +13455,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
                 w.damage, w.chrono_echo_delay_secs, w.chrono_echo_base_damage, w.chrono_echo_max_stacks, w.chrono_echo_stack_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
+        WeaponKind::Harpoon => (
+            "ANCHOR HARPOON".to_string(),
+            format!(
+                "Fires a heavy spear ({:.0} dmg) that tethers enemy Heroes to the nearest tree/anchor for {:.1}s (max {:.1}m leash, {:.0} chain HP).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.harpoon_tether_duration_secs, w.harpoon_tether_max_radius, w.harpoon_tether_hp, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
         WeaponKind::Pistol => (
             "STANDARD SIDEARM".to_string(),
             format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
@@ -13384,6 +13514,17 @@ fn describe_custom_pistol_ability(
                 p.on_hit_stamina_drain, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
             ),
             format!("Lvl 1 -> 25: -{:.0} -> -{:.0} Stamina/Hit (Cap {:.0})", p.on_hit_stamina_drain, l25, p.on_hit_stamina_drain_max),
+        )
+    } else if p.on_hit_harpoon_reel_pull_ratio > 0.0 || p.on_hit_harpoon_reel_reveal_secs > 0.0 {
+        (
+            "REL",
+            "SNAP-REEL TRACKER",
+            "Yanks tethered enemies to anchor & reveals through Fog",
+            format!(
+                "Hitting a tethered enemy violently reels them {:.0}% closer to their anchor (+{:.0} bonus dmg) & reveals for {:.1}s.\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_harpoon_reel_pull_ratio * 100.0, p.on_hit_harpoon_reel_bonus_damage, p.on_hit_harpoon_reel_reveal_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Pull: {:.0}% | Bonus: +{:.0} dmg | Reveal: {:.1}s", p.on_hit_harpoon_reel_pull_ratio * 100.0, p.on_hit_harpoon_reel_bonus_damage, p.on_hit_harpoon_reel_reveal_secs),
         )
     } else if p.on_hit_chrono_snap_detonate || p.on_hit_chrono_rewind_secs > 0.0 {
         (
@@ -14228,6 +14369,7 @@ fn match_overlay_ui_system(
                     GrenadeKind::TectonicWall => format!("Raises a {:.0} HP stone barrier ({:.1}m wide) for {:.1}s.", h.grenade.effect_strength, h.grenade.aoe_radius * 2.0, h.grenade.effect_duration_secs),
                     GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s.", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs),
                     GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
+                    GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser wire across chokes/stairs for {:.0}s. First enemy Hero crossing takes {:.0} dmg, is Rooted for {:.1}s & Revealed for {:.1}s.", h.grenade.effect_duration_secs, h.grenade.damage, h.grenade.effect_strength, h.grenade.secondary_effect_strength),
                 };
 
                 let env_tooltip_body = format!(

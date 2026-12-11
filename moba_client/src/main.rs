@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -3465,6 +3465,8 @@ enum GrenadeZoneVisualHandle {
     ChronoEcho(Handle<ChronoEchoMaterial>),
     HarpoonTether(Handle<HarpoonTetherMaterial>),
     LaserTripwire(Handle<LaserTripwireMaterial>),
+    SwarmColony(Handle<SwarmColonyMaterial>),
+    HoloDecoy(Handle<HoloDecoyMaterial>),
 }
 
 #[derive(Component)]
@@ -3485,6 +3487,8 @@ struct GrenadeZoneMaterials<'w> {
     chrono_echo_mats: ResMut<'w, Assets<ChronoEchoMaterial>>,
     harpoon_tether_mats: ResMut<'w, Assets<HarpoonTetherMaterial>>,
     laser_tripwire_mats: ResMut<'w, Assets<LaserTripwireMaterial>>,
+    swarm_colony_mats: ResMut<'w, Assets<SwarmColonyMaterial>>,
+    holo_decoy_mats: ResMut<'w, Assets<HoloDecoyMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -3680,6 +3684,26 @@ fn sync_grenade_zones_visual_system(
                     tf.scale = Vec3::new(beam_r, len, beam_r);
                     if let Some(mut mat) = zone_mats.laser_tripwire_mats.get_mut(mat_h) {
                         mat.uniforms.params = Vec4::new(t_secs, arming, is_ally, (frac * 8.0).clamp(0.0, 1.0));
+                    }
+                }
+                GrenadeZoneVisualHandle::SwarmColony(mat_h) => {
+                    let stacks_norm = (snap.hp / snap.max_hp.max(1.0)).clamp(0.25, 1.0);
+                    let pulse = 1.0 + 0.08 * (t_secs * (6.0 + stacks_norm * 8.0) + snap.id as f32).sin();
+                    tf.translation = snap.pos;
+                    tf.rotation = Quat::from_rotation_y(t_secs * (1.8 + stacks_norm * 2.2));
+                    tf.scale = Vec3::splat(snap.radius * pulse);
+                    if let Some(mut mat) = zone_mats.swarm_colony_mats.get_mut(mat_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, stacks_norm, 1.0);
+                    }
+                }
+                GrenadeZoneVisualHandle::HoloDecoy(mat_h) => {
+                    let bob = (t_secs * 11.0 + snap.id as f32).sin().abs() * 0.14;
+                    let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                    tf.translation = snap.pos + Vec3::Y * (0.95 + bob);
+                    tf.rotation = Quat::from_rotation_y(snap.yaw);
+                    tf.scale = Vec3::new(0.46, 0.95, 0.46);
+                    if let Some(mut mat) = zone_mats.holo_decoy_mats.get_mut(mat_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, is_ally, 1.0);
                     }
                 }
             }
@@ -4006,6 +4030,71 @@ fn sync_grenade_zones_visual_system(
                         color: light_col,
                         intensity: 75_000.0,
                         range: 4.5,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::SwarmColony => {
+                let stacks_norm = (snap.hp / snap.max_hp.max(1.0)).clamp(0.25, 1.0);
+                let mat_h = zone_mats.swarm_colony_mats.add(SwarmColonyMaterial {
+                    uniforms: SwarmColonyUniforms {
+                        params: Vec4::new(t_secs, 1.0, stacks_norm, 1.0),
+                        color_a: Vec4::new(0.68, 0.14, 0.96, 1.0),
+                        color_b: Vec4::new(0.46, 1.0, 0.22, 1.0),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::SwarmColony(mat_h.clone()),
+                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(20, 12))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos).with_scale(Vec3::splat(snap.radius)),
+                    PointLight {
+                        color: Color::srgb(0.55, 1.0, 0.30),
+                        intensity: 70_000.0,
+                        range: 4.5,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::HoloDecoy => {
+                let is_ally = snap.owner_team == hero_snap.0.team;
+                let (col_a, col_b, light_col) = if is_ally {
+                    (
+                        Vec4::new(0.18, 0.90, 1.0, 1.0),
+                        Vec4::new(0.76, 0.28, 1.0, 1.0),
+                        Color::srgb(0.24, 0.92, 1.0),
+                    )
+                } else {
+                    (
+                        Vec4::new(0.92, 0.32, 0.26, 1.0),
+                        Vec4::new(1.0, 0.65, 0.24, 1.0),
+                        Color::srgb(1.0, 0.38, 0.24),
+                    )
+                };
+                let mat_h = zone_mats.holo_decoy_mats.add(HoloDecoyMaterial {
+                    uniforms: HoloDecoyUniforms {
+                        params: Vec4::new(t_secs, 1.0, if is_ally { 1.0 } else { 0.0 }, 1.0),
+                        color_a: col_a,
+                        color_b: col_b,
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::HoloDecoy(mat_h.clone()),
+                    Mesh3d(meshes.add(Capsule3d::new(0.85, 1.1).mesh().rings(10))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.95)
+                        .with_rotation(Quat::from_rotation_y(snap.yaw))
+                        .with_scale(Vec3::new(0.46, 0.95, 0.46)),
+                    PointLight {
+                        color: light_col,
+                        intensity: 85_000.0,
+                        range: 5.0,
                         shadow_maps_enabled: false,
                         ..default()
                     },
@@ -12208,6 +12297,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::DualImpactDart => ("BIO", Color::srgb(0.18, 0.96, 0.68)),
         WeaponKind::DelayRift => ("CHR", Color::srgb(0.24, 0.90, 1.0)),
         WeaponKind::Harpoon => ("HRP", Color::srgb(1.0, 0.58, 0.16)),
+        WeaponKind::SwarmPod => ("SWM", Color::srgb(0.56, 1.0, 0.28)),
     }
 }
 
@@ -13283,6 +13373,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::DualImpactDart => "SUPPORT  |  BIO DART",
         WeaponKind::DelayRift => "CONTROLLER  |  DELAY-RIFT",
         WeaponKind::Harpoon => "AMBUSHER  |  HARPOON TRAPPER",
+        WeaponKind::SwarmPod => "DISRUPTOR  |  SWARM HACKER",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -13462,6 +13553,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
                 w.damage, w.harpoon_tether_duration_secs, w.harpoon_tether_max_radius, w.harpoon_tether_hp, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
+        WeaponKind::SwarmPod => (
+            "SWARM POD RIFLE".to_string(),
+            format!(
+                "Attaches a Nano-Swarm Colony ({:.0} DPS for {:.1}s, stacks x{}) to enemy Heroes & Creeps. On host death, the colony chain-jumps to the nearest enemy within {:.0}m!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.swarm_dps, w.swarm_duration_secs, w.swarm_max_stacks, w.swarm_jump_radius, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
         WeaponKind::Pistol => (
             "STANDARD SIDEARM".to_string(),
             format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
@@ -13514,6 +13612,17 @@ fn describe_custom_pistol_ability(
                 p.on_hit_stamina_drain, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
             ),
             format!("Lvl 1 -> 25: -{:.0} -> -{:.0} Stamina/Hit (Cap {:.0})", p.on_hit_stamina_drain, l25, p.on_hit_stamina_drain_max),
+        )
+    } else if p.on_hit_override_jitter_secs > 0.0 || p.on_hit_override_creep_hp_ratio > 0.0 {
+        (
+            "HCK",
+            "OVERRIDE DART",
+            "Scrambles swarmed Hero aim & hacks low-HP enemy Creeps",
+            format!(
+                "On swarmed enemy Heroes: scrambles weapon aim (+/-{:.0} deg) for {:.1}s. On enemy Creeps below {:.0}% HP: hacks & converts them to your team!\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.on_hit_override_jitter_deg, p.on_hit_override_jitter_secs, p.on_hit_override_creep_hp_ratio * 100.0, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Aim Hack: {:.1}s | Creep Hack: <= {:.0}% HP", p.on_hit_override_jitter_secs, p.on_hit_override_creep_hp_ratio * 100.0),
         )
     } else if p.on_hit_harpoon_reel_pull_ratio > 0.0 || p.on_hit_harpoon_reel_reveal_secs > 0.0 {
         (
@@ -14369,7 +14478,8 @@ fn match_overlay_ui_system(
                     GrenadeKind::TectonicWall => format!("Raises a {:.0} HP stone barrier ({:.1}m wide) for {:.1}s.", h.grenade.effect_strength, h.grenade.aoe_radius * 2.0, h.grenade.effect_duration_secs),
                     GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s.", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs),
                     GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
-                    GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser wire across chokes/stairs for {:.0}s. First enemy Hero crossing takes {:.0} dmg, is Rooted for {:.1}s & Revealed for {:.1}s.", h.grenade.effect_duration_secs, h.grenade.damage, h.grenade.effect_strength, h.grenade.secondary_effect_strength),
+                    GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser wire across chokes/stairs for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted for {:.1}s & Revealed for {:.1}s.", h.grenade.effect_duration_secs, h.grenade.damage, h.grenade.effect_strength, h.grenade.secondary_effect_strength),
+                    GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion for {:.1}s with 50% HP, Armor & Damage that accurately shoots enemy Heroes (looks identical to enemies, blue tint for allies; reveals & swarms attackers for {:.1}s).", h.grenade.effect_duration_secs, h.grenade.secondary_effect_strength),
                 };
 
                 let env_tooltip_body = format!(
@@ -23800,6 +23910,7 @@ fn sync_invisibility_visual_system(
     children_q: Query<&Children>,
     mesh_mat_q: Query<(&MeshMaterial3d<StandardMaterial>, Option<&OriginalHeroMaterial>)>,
     mut cached_water_mat: Local<Option<Handle<StandardMaterial>>>,
+    mut cached_illusion_blue_mat: Local<Option<Handle<StandardMaterial>>>,
 ) {
     if !match_flow.is_in_game() {
         return;
@@ -23822,11 +23933,26 @@ fn sync_invisibility_visual_system(
         })
         .clone();
 
-    let apply_or_restore = |commands: &mut Commands, root_ent: Entity, invisible: bool| {
+    let illusion_blue_mat = cached_illusion_blue_mat
+        .get_or_insert_with(|| {
+            std_mats.add(StandardMaterial {
+                base_color: Color::srgba(0.18, 0.56, 1.0, 0.86),
+                emissive: LinearRgba::rgb(0.08, 0.40, 1.15),
+                metallic: 0.15,
+                perceptual_roughness: 0.35,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })
+        })
+        .clone();
+
+    // override_mode: 0 = عادی، 1 = نامرئی (water_mat)، 2 = ایلوژن خودی (رنگ آبی)
+    let apply_or_restore = |commands: &mut Commands, root_ent: Entity, override_mode: u8| {
         for desc in children_q.iter_descendants(root_ent) {
             if let Ok((cur_mat, orig_opt)) = mesh_mat_q.get(desc) {
-                if invisible {
-                    if cur_mat.0 != water_mat {
+                if override_mode != 0 {
+                    let target_mat = if override_mode == 1 { &water_mat } else { &illusion_blue_mat };
+                    if cur_mat.0 != *target_mat {
                         if orig_opt.is_none() {
                             commands
                                 .entity(desc)
@@ -23834,7 +23960,7 @@ fn sync_invisibility_visual_system(
                         }
                         commands
                             .entity(desc)
-                            .insert(MeshMaterial3d(water_mat.clone()));
+                            .insert(MeshMaterial3d(target_mat.clone()));
                     }
                 } else if let Some(orig) = orig_opt {
                     if cur_mat.0 != orig.0 {
@@ -23848,16 +23974,25 @@ fn sync_invisibility_visual_system(
     };
 
     if let Ok(local_ent) = soldier_q.single() {
-        apply_or_restore(&mut commands, local_ent, hero_hud.0.is_invisible);
+        apply_or_restore(&mut commands, local_ent, if hero_hud.0.is_invisible { 1 } else { 0 });
     }
 
     for (rem_ent, rem_vis) in &remote_q {
-        let is_invis = remote_players
+        let mode = remote_players
             .0
             .iter()
             .find(|rp| rp.slot_index == rem_vis.slot_index)
-            .is_some_and(|rp| rp.is_invisible);
-        apply_or_restore(&mut commands, rem_ent, is_invis);
+            .map(|rp| {
+                if rp.is_invisible {
+                    1
+                } else if rp.is_illusion && rp.team == hero_hud.0.team {
+                    2
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0);
+        apply_or_restore(&mut commands, rem_ent, mode);
     }
 }
 

@@ -1663,6 +1663,16 @@ impl GameConfig {
                     hero.id
                 );
             }
+            if hero.weapon.weapon_kind == WeaponKind::SwarmPod {
+                assert!(
+                    hero.weapon.swarm_dps > 0.0
+                        && hero.weapon.swarm_duration_secs > 0.0
+                        && hero.weapon.swarm_max_stacks >= 1
+                        && hero.weapon.swarm_jump_radius > 0.5,
+                    "سلاح SwarmPod هیرو '{}' باید مقادیر مثبت برای کلونی ریزربات داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1723,6 +1733,9 @@ impl GameConfig {
                 }
                 GrenadeKind::LaserTripwire => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.secondary_effect_strength > 0.0, "نارنجک LaserTripwire هیرو '{}' باید مقادیر مثبت برای مدت تله، زمان Root و زمان Reveal داشته باشد", hero.id);
+                }
+                GrenadeKind::HoloDecoy => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.secondary_effect_strength > 0.0, "نارنجک HoloDecoy هیرو '{}' باید مقادیر مثبت برای مدت هولوگرام، سرعت دویدن و زمان Reveal داشته باشد", hero.id);
                 }
             }
             assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
@@ -3412,6 +3425,7 @@ pub enum WeaponKind {
     DualImpactDart,
     DelayRift,
     Harpoon,
+    SwarmPod,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3558,6 +3572,22 @@ pub struct HeroWeaponDef {
     pub on_hit_harpoon_reel_bonus_damage: f32,
     #[serde(default)]
     pub on_hit_harpoon_reel_reveal_secs: f32,
+    #[serde(default)]
+    pub swarm_dps: f32,
+    #[serde(default)]
+    pub swarm_duration_secs: f32,
+    #[serde(default)]
+    pub swarm_max_stacks: u32,
+    #[serde(default)]
+    pub swarm_jump_radius: f32,
+    #[serde(default)]
+    pub swarm_max_jumps: u32,
+    #[serde(default)]
+    pub on_hit_override_jitter_secs: f32,
+    #[serde(default)]
+    pub on_hit_override_jitter_deg: f32,
+    #[serde(default)]
+    pub on_hit_override_creep_hp_ratio: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3593,6 +3623,7 @@ pub enum GrenadeKind {
     BioNano,
     StasisDome,
     LaserTripwire,
+    HoloDecoy,
 }
 
 impl GrenadeKind {
@@ -3611,6 +3642,7 @@ impl GrenadeKind {
             GrenadeKind::BioNano => "Bio-Nano Grenade",
             GrenadeKind::StasisDome => "Stasis Dome Grenade",
             GrenadeKind::LaserTripwire => "Laser Tripwire",
+            GrenadeKind::HoloDecoy => "Holo-Decoy",
         }
     }
 
@@ -3629,6 +3661,7 @@ impl GrenadeKind {
             GrenadeKind::BioNano => "BIO",
             GrenadeKind::StasisDome => "TIME",
             GrenadeKind::LaserTripwire => "WIRE",
+            GrenadeKind::HoloDecoy => "HOLO",
         }
     }
 }
@@ -3645,6 +3678,8 @@ pub enum GrenadeZoneKind {
     ChronoEcho,
     HarpoonTether,
     LaserTripwire,
+    SwarmColony,
+    HoloDecoy,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -6576,6 +6611,8 @@ pub struct RemotePlayerSnapshot {
     pub is_reincarnating: bool,
     pub reincarnation_remaining_secs: f32,
     pub is_visible: bool,
+    #[serde(default)]
+    pub is_illusion: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -9607,6 +9644,14 @@ pub struct PhysicsBullet {
     pub on_hit_harpoon_reel_pull_ratio: f32,
     pub on_hit_harpoon_reel_bonus_damage: f32,
     pub on_hit_harpoon_reel_reveal_secs: f32,
+    pub swarm_dps: f32,
+    pub swarm_duration_secs: f32,
+    pub swarm_max_stacks: u32,
+    pub swarm_jump_radius: f32,
+    pub swarm_max_jumps: u32,
+    pub on_hit_override_jitter_secs: f32,
+    pub on_hit_override_jitter_deg: f32,
+    pub on_hit_override_creep_hp_ratio: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -11715,6 +11760,9 @@ pub struct PlayerSlotState {
     pub disarm_total: f32,
     pub root_remaining: f32,
     pub root_total: f32,
+    pub aim_jitter_remaining: f32,
+    pub aim_jitter_total: f32,
+    pub aim_jitter_deg: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -11963,6 +12011,9 @@ pub struct AuthoritativeWorldState {
     pub disarm_total: f32,
     pub root_remaining: f32,
     pub root_total: f32,
+    pub aim_jitter_remaining: f32,
+    pub aim_jitter_total: f32,
+    pub aim_jitter_deg: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12099,6 +12150,8 @@ pub struct AuthoritativeWorldState {
     pub chrono_echoes: Vec<ActiveChronoEcho>,
     pub chrono_rewind_cooldowns: HashMap<usize, f32>,
     pub harpoon_tethers: Vec<ActiveHarpoonTether>,
+    pub swarm_colonies: Vec<ActiveSwarmColony>,
+    pub hero_illusions: Vec<ActiveHeroIllusion>,
     pub electric_beams_snapshot: Vec<ElectricBeamSnapshot>,
     pub pending_fx: Vec<GameplayFxEvent>,
     /// رویدادهای خصوصی که فقط برای اسلات مشخص‌شده ارسال می‌شوند (LastHitGold، HeroLeveledUp)
@@ -12390,6 +12443,175 @@ pub fn apply_harpoon_tether_constraint(
     desired_delta
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SwarmHost {
+    Hero(usize),
+    Creep(u64),
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveSwarmColony {
+    pub id: u64,
+    pub host: SwarmHost,
+    pub last_pos: Vec3,
+    pub stacks: u32,
+    pub max_stacks: u32,
+    pub dps: f32,
+    pub remaining_secs: f32,
+    pub total_duration: f32,
+    pub jump_radius: f32,
+    pub jumps_remaining: u32,
+    pub owner_slot: Option<usize>,
+    pub owner_team: TeamId,
+}
+
+pub fn plant_or_stack_swarm_colony(
+    world: &mut AuthoritativeWorldState,
+    host: SwarmHost,
+    pos: Vec3,
+    owner_slot: Option<usize>,
+    owner_team: TeamId,
+    dps: f32,
+    duration: f32,
+    max_stacks: u32,
+    jump_radius: f32,
+    max_jumps: u32,
+) {
+    if let Some(existing) = world
+        .swarm_colonies
+        .iter_mut()
+        .find(|c| c.host == host && c.owner_team == owner_team)
+    {
+        existing.stacks = (existing.stacks + 1).min(max_stacks.max(1));
+        existing.remaining_secs = duration.max(existing.remaining_secs);
+        existing.total_duration = duration.max(0.5);
+        existing.dps = existing.dps.max(dps);
+        existing.last_pos = pos;
+        existing.jumps_remaining = existing.jumps_remaining.max(max_jumps);
+        return;
+    }
+    let id = world.next_entity_id;
+    world.next_entity_id += 1;
+    world.swarm_colonies.push(ActiveSwarmColony {
+        id,
+        host,
+        last_pos: pos,
+        stacks: 1,
+        max_stacks: max_stacks.max(1),
+        dps,
+        remaining_secs: duration,
+        total_duration: duration.max(0.5),
+        jump_radius,
+        jumps_remaining: max_jumps,
+        owner_slot,
+        owner_team,
+    });
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveHeroIllusion {
+    pub id: u64,
+    pub slot_index: usize,
+    pub owner_slot: Option<usize>,
+    pub hero_index: usize,
+    pub team: TeamId,
+    pub hero_id: String,
+    pub display_name: String,
+    pub model_path: String,
+    pub hero_scale: f32,
+    pub weapon_kind: WeaponKind,
+    pub level: u32,
+    pub pos: Vec3,
+    pub vertical_vel: f32,
+    pub vision_range: f32,
+    pub facing_dir: Vec3,
+    pub current_locomotion: String,
+    pub firing_anim_remaining: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub armor: f32,
+    pub move_speed: f32,
+    pub weapon_damage: f32,
+    pub fire_rate_secs: f32,
+    pub fire_cooldown: f32,
+    pub projectile_speed: f32,
+    pub max_range: f32,
+    pub swarm_dps: f32,
+    pub swarm_duration_secs: f32,
+    pub swarm_max_stacks: u32,
+    pub swarm_jump_radius: f32,
+    pub swarm_max_jumps: u32,
+    pub remaining_secs: f32,
+    pub total_duration: f32,
+    pub reveal_secs: f32,
+    pub baited_slots: Vec<usize>,
+}
+
+impl ActiveHeroIllusion {
+    pub fn to_remote_snapshot(&self) -> RemotePlayerSnapshot {
+        RemotePlayerSnapshot {
+            slot_index: self.slot_index,
+            team: self.team,
+            hero_id: self.hero_id.clone(),
+            display_name: self.display_name.clone(),
+            model_path: self.model_path.clone(),
+            hero_scale: self.hero_scale,
+            weapon_kind: self.weapon_kind,
+            pos: self.pos,
+            facing_dir: self.facing_dir,
+            current_locomotion: self.current_locomotion.clone(),
+            traversal_anim: None,
+            upper_anim: if self.firing_anim_remaining > 0.0 {
+                Some("firing_rifle".to_string())
+            } else {
+                None
+            },
+            death_anim: "death_1".to_string(),
+            is_dead: false,
+            hp: self.hp.max(0.0),
+            max_hp: self.max_hp.max(1.0),
+            stamina: 100.0,
+            max_stamina: 100.0,
+            active_weapon: ActiveWeaponSlot::Primary,
+            ammo_in_mag: 14,
+            magazine_size: 14,
+            grenade_charges: 0,
+            grenade_max_charges: 1,
+            grenade_throw_duration_secs: 1.5,
+            level: self.level,
+            armor: self.armor,
+            move_speed: self.move_speed,
+            vision_range: self.vision_range,
+            weapon_damage: self.weapon_damage,
+            fire_rate_secs: self.fire_rate_secs,
+            weapon_max_range: self.max_range,
+            inventory: Vec::new(),
+            tp_slot: None,
+            is_invisible: false,
+            is_reflect_armor_active: false,
+            is_bullet_immune: false,
+            is_cryo_debuffed: false,
+            is_null_muted: false,
+            is_sonar_revealed: false,
+            is_target_tracked: false,
+            vision_steal_debuff_stacks: 0,
+            vision_steal_buff_stacks: 0,
+            blast_mark_stacks: 0,
+            pistol_slow_stacks: 0,
+            static_conduit_stacks: 0,
+            cauterize_stacks: 0,
+            momentum_buff_stacks: 0,
+            magnetic_lock_stacks: 0,
+            magnetic_owned_max_stacks: 0,
+            tremor_stacks: 0,
+            is_reincarnating: false,
+            reincarnation_remaining_secs: 0.0,
+            is_visible: true,
+            is_illusion: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ActiveGrenadeZone {
     pub id: u64,
@@ -12434,6 +12656,7 @@ impl PlayerSlotState {
             || self.stamina_drain_debuff_remaining > 0.0
             || self.disarm_remaining > 0.0
             || self.root_remaining > 0.0
+            || self.aim_jitter_remaining > 0.0
             || self.fire_grenade_burn_active
             || self.vortex_pull_active
             || self.bio_nano_anti_heal_active
@@ -12480,6 +12703,10 @@ impl PlayerSlotState {
         if self.root_remaining > 0.0 { count += 1; }
         self.root_remaining = 0.0;
         self.root_total = 0.0;
+        if self.aim_jitter_remaining > 0.0 { count += 1; }
+        self.aim_jitter_remaining = 0.0;
+        self.aim_jitter_total = 0.0;
+        self.aim_jitter_deg = 0.0;
         if self.fire_grenade_burn_active { count += 1; }
         self.fire_grenade_burn_active = false;
         if self.vortex_pull_active { count += 1; }
@@ -12919,6 +13146,9 @@ impl AuthoritativeWorldState {
             disarm_total: 0.0,
             root_remaining: 0.0,
             root_total: 0.0,
+            aim_jitter_remaining: 0.0,
+            aim_jitter_total: 0.0,
+            aim_jitter_deg: 0.0,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             bio_nano_heal_active: false,
@@ -13128,6 +13358,8 @@ impl AuthoritativeWorldState {
             chrono_echoes: Vec::new(),
             chrono_rewind_cooldowns: HashMap::new(),
             harpoon_tethers: Vec::new(),
+            swarm_colonies: Vec::new(),
+            hero_illusions: Vec::new(),
             grenade_zones_snapshot: Vec::new(),
             electric_beams_snapshot: Vec::new(),
             pending_fx: Vec::new(),
@@ -13369,6 +13601,9 @@ impl AuthoritativeWorldState {
         self.disarm_total = 0.0;
         self.root_remaining = 0.0;
         self.root_total = 0.0;
+        self.aim_jitter_remaining = 0.0;
+        self.aim_jitter_total = 0.0;
+        self.aim_jitter_deg = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
@@ -13562,6 +13797,9 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.disarm_total, &mut p.disarm_total);
         std::mem::swap(&mut self.root_remaining, &mut p.root_remaining);
         std::mem::swap(&mut self.root_total, &mut p.root_total);
+        std::mem::swap(&mut self.aim_jitter_remaining, &mut p.aim_jitter_remaining);
+        std::mem::swap(&mut self.aim_jitter_total, &mut p.aim_jitter_total);
+        std::mem::swap(&mut self.aim_jitter_deg, &mut p.aim_jitter_deg);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
@@ -14157,6 +14395,9 @@ impl AuthoritativeWorldState {
                 disarm_total: 0.0,
                 root_remaining: 0.0,
                 root_total: 0.0,
+                aim_jitter_remaining: 0.0,
+                aim_jitter_total: 0.0,
+                aim_jitter_deg: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14453,6 +14694,9 @@ impl AuthoritativeWorldState {
                 disarm_total: 0.0,
                 root_remaining: 0.0,
                 root_total: 0.0,
+                aim_jitter_remaining: 0.0,
+                aim_jitter_total: 0.0,
+                aim_jitter_deg: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -14755,8 +14999,14 @@ impl AuthoritativeWorldState {
                     is_reincarnating: p.is_dead && p.is_reincarnating,
                     reincarnation_remaining_secs: if p.is_dead && p.is_reincarnating { p.respawn_remaining.max(0.0) } else { 0.0 },
                     is_visible: true,
+                    is_illusion: false,
                 });
                 snap.other_players.sort_by_key(|rp| rp.slot_index);
+            }
+        }
+        for ill in &self.hero_illusions {
+            if ill.remaining_secs > 0.0 && ill.hp > 0.0 {
+                snap.other_players.push(ill.to_remote_snapshot());
             }
         }
 
@@ -14904,7 +15154,7 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
-            GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire | GrenadeZoneKind::SwarmColony | GrenadeZoneKind::HoloDecoy => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
             GrenadeZoneKind::HarpoonTether => {
                 let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
                 gz.owner_team == viewer_team || is_pos_vis(gz.pos) || is_pos_vis(victim_pos)
@@ -15062,7 +15312,7 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
                     GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
-                    GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire => {
+                    GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho | GrenadeZoneKind::LaserTripwire | GrenadeZoneKind::SwarmColony | GrenadeZoneKind::HoloDecoy => {
                         gz.owner_team == viewer_team
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos)
                     }
@@ -15313,7 +15563,19 @@ impl AuthoritativeWorldState {
                 is_reincarnating: p.is_dead && p.is_reincarnating,
                 reincarnation_remaining_secs: if p.is_dead && p.is_reincarnating { p.respawn_remaining.max(0.0) } else { 0.0 },
                 is_visible: true,
+                is_illusion: false,
             });
+        }
+        for ill in &self.hero_illusions {
+            if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 {
+                continue;
+            }
+            let vis = reveal_all
+                || ill.team == viewer_team
+                || self.fog_of_war.is_world_entity_visible(config, ill.pos, 1.8 * ill.hero_scale);
+            if vis {
+                others.push(ill.to_remote_snapshot());
+            }
         }
         snap.dawn_total_kills = pre_swap_dawn_kills;
         snap.dusk_total_kills = pre_swap_dusk_kills;
@@ -15703,6 +15965,9 @@ impl AuthoritativeWorldState {
         self.disarm_total = 0.0;
         self.root_remaining = 0.0;
         self.root_total = 0.0;
+        self.aim_jitter_remaining = 0.0;
+        self.aim_jitter_total = 0.0;
+        self.aim_jitter_deg = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_heal_active = false;
@@ -16333,6 +16598,20 @@ impl AuthoritativeWorldState {
                             remaining_secs: self.root_remaining.max(0.0),
                             total_secs: self.root_total.max(0.1),
                             color_rgb: (1.0, 0.28, 0.18),
+                        });
+                    }
+                    if self.aim_jitter_remaining > 0.0 {
+                        buffs.push(ActiveBuffSnapshot {
+                            id: "override_jitter".to_string(),
+                            item_id: String::new(),
+                            label: "OPTICS HACKED".to_string(),
+                            short_tag: "HACK".to_string(),
+                            details: vec!["-Severe Weapon Aim Scatter".to_string()],
+                            is_debuff: true,
+                            is_timed: true,
+                            remaining_secs: self.aim_jitter_remaining.max(0.0),
+                            total_secs: self.aim_jitter_total.max(0.1),
+                            color_rgb: (0.86, 0.22, 1.0),
                         });
                     }
                     if let Some(tether) = self.harpoon_tethers.iter().find(|t| t.victim_slot == self.active_slot && t.remaining_secs > 0.0 && t.hp > 0.0) {
@@ -17529,6 +17808,9 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.disarm_total = 0.0;
     world.root_remaining = 0.0;
     world.root_total = 0.0;
+    world.aim_jitter_remaining = 0.0;
+    world.aim_jitter_total = 0.0;
+    world.aim_jitter_deg = 0.0;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.bio_nano_heal_active = false;
@@ -18392,6 +18674,9 @@ fn shared_drive_single_player(
             world.disarm_total = 0.0;
             world.root_remaining = 0.0;
             world.root_total = 0.0;
+            world.aim_jitter_remaining = 0.0;
+            world.aim_jitter_total = 0.0;
+            world.aim_jitter_deg = 0.0;
             world.fire_grenade_burn_active = false;
             world.vortex_pull_active = false;
             world.bio_nano_heal_active = false;
@@ -20702,6 +20987,13 @@ fn step_shooting_and_grenade_spawn(
             world.root_total = 0.0;
         }
     }
+    if world.aim_jitter_remaining > 0.0 {
+        world.aim_jitter_remaining = (world.aim_jitter_remaining - dt).max(0.0);
+        if world.aim_jitter_remaining <= 0.0 {
+            world.aim_jitter_total = 0.0;
+            world.aim_jitter_deg = 0.0;
+        }
+    }
 
     if world.is_dead || world.traversal.is_active || world.current_locomotion == "swimming" {
         return;
@@ -20885,7 +21177,12 @@ fn step_shooting_and_grenade_spawn(
         } else {
             1.0
         };
-        let spread_rad = active_w.spread_rad * crouch_accuracy_mult;
+        let jitter_rad = if world.aim_jitter_remaining > 0.0 && world.bullet_immunity_remaining <= 0.0 {
+            world.aim_jitter_deg.clamp(4.0, 35.0).to_radians() * 2.0
+        } else {
+            0.0
+        };
+        let spread_rad = active_w.spread_rad * crouch_accuracy_mult + jitter_rad;
         let proj_speed = active_w.projectile_speed;
         let dmg = active_w.damage / (pellets as f32);
         let max_range = active_w.max_range;
@@ -21033,6 +21330,14 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_harpoon_reel_pull_ratio: active_w.on_hit_harpoon_reel_pull_ratio,
                     on_hit_harpoon_reel_bonus_damage: active_w.on_hit_harpoon_reel_bonus_damage,
                     on_hit_harpoon_reel_reveal_secs: active_w.on_hit_harpoon_reel_reveal_secs,
+                    swarm_dps: active_w.swarm_dps,
+                    swarm_duration_secs: active_w.swarm_duration_secs,
+                    swarm_max_stacks: active_w.swarm_max_stacks,
+                    swarm_jump_radius: active_w.swarm_jump_radius,
+                    swarm_max_jumps: active_w.swarm_max_jumps,
+                    on_hit_override_jitter_secs: active_w.on_hit_override_jitter_secs,
+                    on_hit_override_jitter_deg: active_w.on_hit_override_jitter_deg,
+                    on_hit_override_creep_hp_ratio: active_w.on_hit_override_creep_hp_ratio,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -22609,7 +22914,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
                     &physics_world,
@@ -22667,6 +22972,15 @@ fn shared_authoritative_react_system(
                         0.0,
                         throw_yaw,
                         eff_secondary_strength.max(2.0),
+                    ),
+                    GrenadeKind::HoloDecoy => (
+                        GrenadeZoneKind::HoloDecoy,
+                        1.85,
+                        0.45, // تایمر شلیک نمایشی هولوگرام
+                        eff_secondary_strength.max(3.0), // مدت Reveal تیرانداز فریب‌خورده
+                        eff_strength.clamp(3.0, 8.5), // سرعت دویدن هولوگرام
+                        throw_yaw,
+                        1.0,
                     ),
                     _ => unreachable!(),
                 };
@@ -22747,6 +23061,73 @@ fn shared_authoritative_react_system(
                     } else {
                         (zone_pos, aoe_radius, zone_height, zone_yaw, zone_hp)
                     };
+                if zone_kind == GrenadeZoneKind::HoloDecoy {
+                    // ساخت ایلوژن واقعی با دقیقاً ۵۰٪ مشخصات و دمیج هیروی اصلی (سقف ۱ ایلوژن فعال برای هر بازیکن)
+                    world.hero_illusions.retain(|ill| ill.owner_slot != Some(owner_slot));
+                    let center_y_off = config.physics.soldier_capsule_center_y;
+                    let (safe_center, _) = physics_world.move_character_capsule(
+                        zone_pos + Vec3::Y * center_y_off,
+                        Vec3::ZERO,
+                        &config,
+                    );
+                    let safe_spawn_pos = Vec3::new(safe_center.x, safe_center.y - center_y_off, safe_center.z);
+                    let elapsed_now = world.match_elapsed_secs;
+                    let weather_now = world.current_weather;
+                    let pending_illusion = world.players.iter().find(|p| p.slot_index == owner_slot).map(|owner| {
+                        let hero_cfg = config.active_hero(owner.hero_index);
+                        let eff_max_hp = (owner.hero_max_hp * 0.50).max(50.0);
+                        let eff_armor = owner.effective_armor() * 0.50;
+                        let eff_dmg = (owner.effective_weapon_damage(&items_cfg) * 0.50).max(4.0);
+                        let eff_rof = owner.effective_fire_rate_secs(&items_cfg).max(0.18);
+                        let eff_spd = owner.effective_move_speed(&config, &items_cfg).max(config.soldier.run_speed * 0.85);
+                        let eff_vis = config.hero_final_vision_range(hero_cfg, elapsed_now, weather_now, 1.0, 0.0);
+                        let dir = Vec3::new(throw_yaw.sin(), 0.0, throw_yaw.cos()).normalize_or_zero();
+                        ActiveHeroIllusion {
+                            id: 0,
+                            slot_index: 0,
+                            owner_slot: Some(owner_slot),
+                            hero_index: owner.hero_index,
+                            team: owner.hero_team,
+                            hero_id: owner.hero_id.clone(),
+                            display_name: owner.hero_display_name.clone(),
+                            model_path: hero_cfg.model_path.clone(),
+                            hero_scale: owner.hero_scale,
+                            weapon_kind: owner.hero_weapon.weapon_kind,
+                            level: owner.hero_level,
+                            pos: safe_spawn_pos,
+                            vertical_vel: 0.0,
+                            vision_range: eff_vis,
+                            facing_dir: if dir.length_squared() > 0.01 { dir } else { Vec3::Z },
+                            current_locomotion: "run_forward".to_string(),
+                            firing_anim_remaining: 0.0,
+                            hp: eff_max_hp,
+                            max_hp: eff_max_hp,
+                            armor: eff_armor,
+                            move_speed: eff_spd,
+                            weapon_damage: eff_dmg,
+                            fire_rate_secs: eff_rof,
+                            fire_cooldown: 0.25,
+                            projectile_speed: owner.hero_weapon.projectile_speed.max(30.0),
+                            max_range: owner.hero_weapon.max_range.max(14.0),
+                            swarm_dps: owner.hero_weapon.swarm_dps * 0.50,
+                            swarm_duration_secs: owner.hero_weapon.swarm_duration_secs,
+                            swarm_max_stacks: owner.hero_weapon.swarm_max_stacks,
+                            swarm_jump_radius: owner.hero_weapon.swarm_jump_radius,
+                            swarm_max_jumps: owner.hero_weapon.swarm_max_jumps,
+                            remaining_secs: eff_dur.max(2.0),
+                            total_duration: eff_dur.max(2.0),
+                            reveal_secs: eff_secondary_strength.max(3.0),
+                            baited_slots: Vec::new(),
+                        }
+                    });
+                    if let Some(mut ill) = pending_illusion {
+                        let ill_id = world.next_entity_id;
+                        world.next_entity_id += 1;
+                        ill.id = ill_id;
+                        ill.slot_index = 10_000usize + ((ill_id as usize) % 40_000);
+                        world.hero_illusions.push(ill);
+                    }
+                } else {
                 world.grenade_zones.push(ActiveGrenadeZone {
                     id: zone_id,
                     kind: zone_kind,
@@ -22764,6 +23145,7 @@ fn shared_authoritative_react_system(
                     owner_slot: Some(owner_slot),
                     owner_team,
                 });
+                }
                 world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
                     pos: zone_pos,
                     aoe_radius,
@@ -22967,6 +23349,103 @@ fn shared_authoritative_react_system(
         let step_dir = step_vec.normalize_or_zero();
         let new_pos = old_pos + step_vec;
         bullet.remaining_range -= step_dist;
+
+        // برخورد تیر دشمن با ایلوژن هیرو (ActiveHeroIllusion): کاهش ۵۰٪ جان ایلوژن + لو دادن و کلونی روی تیرانداز
+        if bullet.damage > 0.0 && step_dist > f32::EPSILON && !world.hero_illusions.is_empty() {
+            let mut hit_ill: Option<(usize, Vec3)> = None;
+            for (i_idx, ill) in world.hero_illusions.iter().enumerate() {
+                if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 || ill.team == bullet.owner_team {
+                    continue;
+                }
+                let center = ill.pos + Vec3::Y * (0.95 * ill.hero_scale);
+                let to_c = center - old_pos;
+                let proj = to_c.dot(step_dir).clamp(0.0, step_dist);
+                let closest = old_pos + step_dir * proj;
+                let dxz = Vec2::new(closest.x - center.x, closest.z - center.z).length();
+                if dxz <= 0.68 * ill.hero_scale + config.combat.bullet_hit_forgiveness_radius
+                    && (closest.y - center.y).abs() <= 1.10 * ill.hero_scale
+                {
+                    hit_ill = Some((i_idx, closest));
+                    break;
+                }
+            }
+            if let Some((i_idx, hit_pt)) = hit_ill {
+                let armor_mult = dota2_armor_multiplier(world.hero_illusions[i_idx].armor);
+                let dealt = (bullet.damage * armor_mult).max(1.0);
+                world.hero_illusions[i_idx].hp = (world.hero_illusions[i_idx].hp - dealt).max(0.0);
+                let destroyed = world.hero_illusions[i_idx].hp <= 0.0;
+                let ill_pos = world.hero_illusions[i_idx].pos;
+                let ill_owner_slot = world.hero_illusions[i_idx].owner_slot;
+                let ill_team = world.hero_illusions[i_idx].team;
+                let reveal_secs = world.hero_illusions[i_idx].reveal_secs;
+                let should_bait = if let Some(s_slot) = bullet.owner_slot {
+                    if !world.hero_illusions[i_idx].baited_slots.contains(&s_slot) {
+                        world.hero_illusions[i_idx].baited_slots.push(s_slot);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                    start: old_pos,
+                    end: hit_pt,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                world.pending_fx.push(GameplayFxEvent::DamageNumber {
+                    pos: hit_pt + Vec3::Y * 0.6,
+                    amount: dealt,
+                    is_crit: false,
+                });
+                if should_bait {
+                    if let Some(shooter_slot) = bullet.owner_slot {
+                        if let Some(s_idx) = world.players.iter().position(|p| p.slot_index == shooter_slot && !p.is_dead) {
+                            let s_pos = world.players[s_idx].soldier_pos;
+                            if world.players[s_idx].bullet_immunity_remaining <= 0.0 {
+                                world.players[s_idx].target_tracked_remaining =
+                                    world.players[s_idx].target_tracked_remaining.max(reveal_secs);
+                                if shooter_slot == world.active_slot {
+                                    world.target_tracked_remaining = world.target_tracked_remaining.max(reveal_secs);
+                                }
+                                plant_or_stack_swarm_colony(
+                                    &mut world,
+                                    SwarmHost::Hero(shooter_slot),
+                                    s_pos + Vec3::Y * 1.05,
+                                    ill_owner_slot,
+                                    ill_team,
+                                    12.0,
+                                    3.0,
+                                    3,
+                                    9.0,
+                                    3,
+                                );
+                                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                                    pos: s_pos + Vec3::Y * 2.35,
+                                    text: "ILLUSION BAITED!".to_string(),
+                                    color_rgb: (0.28, 0.85, 1.0),
+                                });
+                            }
+                        }
+                    }
+                }
+                if destroyed {
+                    world.hero_illusions[i_idx].remaining_secs = 0.0;
+                    world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+                        pos: ill_pos + Vec3::Y * 0.95,
+                        aoe_radius: 2.2,
+                        grenade_kind: GrenadeKind::HoloDecoy,
+                        in_water: false,
+                        water_y: ill_pos.y,
+                        trauma_add: config.combat.shot_fire_trauma_add * 0.7,
+                        trauma_max: config.combat.shot_fire_trauma_max,
+                        weapon_source: None,
+                    });
+                }
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
 
         // Mid-air grenade interception: hero primary & pistol bullets can shoot down enemy grenades!
         if bullet.owner_slot.is_some() && step_dist > f32::EPSILON {
@@ -24167,6 +24646,61 @@ fn shared_authoritative_react_system(
                     });
                 }
             }
+            // تفنگ کلونی ریزربات (Swarm Pod): چسباندن/استک کردن کلونی روی هیروی دشمن
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.swarm_dps > 0.0
+                && bullet.swarm_duration_secs > 0.0
+                && world.players[enemy_idx].bullet_immunity_remaining <= 0.0
+            {
+                let v_slot = world.players[enemy_idx].slot_index;
+                let v_pos = world.players[enemy_idx].soldier_pos;
+                plant_or_stack_swarm_colony(
+                    &mut world,
+                    SwarmHost::Hero(v_slot),
+                    v_pos + Vec3::Y * 1.05,
+                    bullet.owner_slot,
+                    bullet.owner_team,
+                    bullet.swarm_dps,
+                    bullet.swarm_duration_secs,
+                    bullet.swarm_max_stacks,
+                    bullet.swarm_jump_radius,
+                    bullet.swarm_max_jumps,
+                );
+            }
+            // پیستول دارت هک (Override Dart): روی هیروی آلوده به کلونی باعث انحراف و لرزش شدید تیراندازی می‌شود
+            if dealt_dmg > 0.0
+                && !enemy_killed
+                && bullet.on_hit_override_jitter_secs > 0.0
+                && world.players[enemy_idx].bullet_immunity_remaining <= 0.0
+            {
+                let v_slot = world.players[enemy_idx].slot_index;
+                let has_swarm = world
+                    .swarm_colonies
+                    .iter()
+                    .any(|c| c.host == SwarmHost::Hero(v_slot) && c.owner_team == bullet.owner_team && c.remaining_secs > 0.0);
+                if has_swarm {
+                    let j_secs = bullet.on_hit_override_jitter_secs;
+                    let j_deg = bullet.on_hit_override_jitter_deg.clamp(6.0, 32.0);
+                    world.players[enemy_idx].aim_jitter_remaining =
+                        world.players[enemy_idx].aim_jitter_remaining.max(j_secs);
+                    world.players[enemy_idx].aim_jitter_total =
+                        world.players[enemy_idx].aim_jitter_total.max(j_secs);
+                    world.players[enemy_idx].aim_jitter_deg =
+                        world.players[enemy_idx].aim_jitter_deg.max(j_deg);
+                    if v_slot == world.active_slot {
+                        world.aim_jitter_remaining = world.aim_jitter_remaining.max(j_secs);
+                        world.aim_jitter_total = world.aim_jitter_total.max(j_secs);
+                        world.aim_jitter_deg = world.aim_jitter_deg.max(j_deg);
+                    }
+                    let j_pos = world.players[enemy_idx].soldier_pos + Vec3::Y * 2.35;
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: j_pos,
+                        text: format!("AIM HACKED {:.1}s!", j_secs),
+                        color_rgb: (0.86, 0.24, 1.0),
+                    });
+                }
+            }
             world.pending_fx.push(GameplayFxEvent::BulletImpact {
                 impact_pos,
                 bullet_dir: step_dir,
@@ -24302,6 +24836,14 @@ fn shared_authoritative_react_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -24654,6 +25196,42 @@ fn shared_authoritative_react_system(
                 c_hit_pos,
                 &items_cfg,
             );
+            // پیستول دارت هک (Override Dart): تبدیل سرباز دشمن کم‌جان به تیم خودی (به‌جز روشان)
+            let is_roshan_c = world.creeps[c_idx].creep_type_id.as_deref()
+                == Some(config.neutral_camps.roshan_dragon.creep_type_id.as_str());
+            let post_hit_ratio = ((world.creeps[c_idx].hp - effective_dmg).max(0.0))
+                / world.creeps[c_idx].max_hp.max(1.0);
+            if is_enemy_c
+                && !is_roshan_c
+                && bullet.on_hit_override_creep_hp_ratio > 0.0
+                && post_hit_ratio <= bullet.on_hit_override_creep_hp_ratio
+            {
+                let cid = world.creeps[c_idx].id;
+                let c_pos = world.creeps[c_idx].pos;
+                world.creeps[c_idx].team = bullet.owner_team;
+                world.creeps[c_idx].hp = (world.creeps[c_idx].hp.max(1.0) + world.creeps[c_idx].max_hp * 0.35)
+                    .min(world.creeps[c_idx].max_hp);
+                world.creeps[c_idx].camp_index = None;
+                world.creeps[c_idx].is_aggroed = false;
+                world.creeps[c_idx].is_returning_home = false;
+                world.creeps[c_idx].aggro_target_slot = None;
+                world.creeps[c_idx].hero_aggro_target_slot = None;
+                world.creeps[c_idx].hero_aggro_remaining_secs = 0.0;
+                // حذف کلونی خودی روی سرباز هک‌شده تا توسط کلونی خودمان کشته نشود
+                world.swarm_colonies.retain(|c| !(c.host == SwarmHost::Creep(cid) && c.owner_team == bullet.owner_team));
+                world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
+                    start: old_pos,
+                    end: impact_pos,
+                    vfx_source: bullet.vfx_source.clone(),
+                });
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: c_pos + Vec3::Y * 2.1,
+                    text: "UNIT HACKED!".to_string(),
+                    color_rgb: (0.28, 1.0, 0.55),
+                });
+                commands.entity(entity).despawn();
+                continue;
+            }
             world.creeps[c_idx].hp = (world.creeps[c_idx].hp - effective_dmg).max(0.0);
             aggro_creep_and_camp_on_hit(&mut world, c_idx, bullet.owner_slot, &config);
 
@@ -24782,6 +25360,21 @@ fn shared_authoritative_react_system(
                         &mut chrono_detonations,
                     );
                 }
+                if is_enemy_c && !creep_killed && bullet.swarm_dps > 0.0 && bullet.swarm_duration_secs > 0.0 {
+                    let swarm_c_pos = world.creeps[c_idx].pos + Vec3::Y * 0.95;
+                    plant_or_stack_swarm_colony(
+                        &mut world,
+                        SwarmHost::Creep(cid),
+                        swarm_c_pos,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.swarm_dps,
+                        bullet.swarm_duration_secs,
+                        bullet.swarm_max_stacks,
+                        bullet.swarm_jump_radius,
+                        bullet.swarm_max_jumps,
+                    );
+                }
             }
             world.pending_fx.push(GameplayFxEvent::BulletImpact {
                 impact_pos,
@@ -24904,6 +25497,14 @@ fn shared_authoritative_react_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -25388,6 +25989,14 @@ fn shared_authoritative_react_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -26895,6 +27504,464 @@ fn shared_authoritative_react_system(
         });
     }
 
+    // هوش مصنوعی ایلوژن‌های هیرو (ActiveHeroIllusion): تعقیب و تیراندازی دقیق به هیروهای دشمن با ۵۰٪ دمیج
+    if !world.hero_illusions.is_empty() {
+        let mut illusions = std::mem::take(&mut world.hero_illusions);
+        let mut kept_illusions: Vec<ActiveHeroIllusion> = Vec::with_capacity(illusions.len());
+        let mut expired_illusions: Vec<Vec3> = Vec::new();
+        let mut ill_shots: Vec<(Vec3, Vec3, f32, f32, f32, Option<usize>, TeamId, String, WeaponKind, f32, f32, u32, f32, u32)> = Vec::new();
+
+        for mut ill in illusions.drain(..) {
+            ill.remaining_secs -= dt;
+            ill.fire_cooldown = (ill.fire_cooldown - dt).max(0.0);
+            ill.firing_anim_remaining = (ill.firing_anim_remaining - dt).max(0.0);
+            if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 {
+                expired_illusions.push(ill.pos + Vec3::Y * 0.95);
+                continue;
+            }
+
+            // اولویت ۱: نزدیک‌ترین هیروی دشمن زنده در شعاع ۲۸ متر (اولویت هدف‌گیری دقیق هیروهای دشمن)
+            let mut best_target: Option<(f32, Vec3)> = None;
+            for p in &world.players {
+                if p.is_dead || p.hero_team == ill.team || p.invisibility_remaining > 0.0 {
+                    continue;
+                }
+                let d_sq = p.soldier_pos.distance_squared(ill.pos);
+                if d_sq <= 28.0 * 28.0 && best_target.map_or(true, |(bd, _)| d_sq < bd) {
+                    best_target = Some((d_sq, p.soldier_pos + Vec3::Y * 1.15));
+                }
+            }
+            // اولویت ۲: اگر هیروی دشمن نزدیک نبود، نزدیک‌ترین سرباز دشمن در شعاع ۱۸ متر
+            if best_target.is_none() {
+                for c in &world.creeps {
+                    if c.is_dead || c.team == ill.team {
+                        continue;
+                    }
+                    let d_sq = c.pos.distance_squared(ill.pos);
+                    if d_sq <= 18.0 * 18.0 && best_target.map_or(true, |(bd, _)| d_sq < bd) {
+                        best_target = Some((d_sq, c.pos + Vec3::Y * 0.95));
+                    }
+                }
+            }
+
+            // به‌روزرسانی دقیق برد دید ایلوژن مطابق هیروی اصلی (روز/شب + آب‌وهوا)
+            let ill_hero_cfg = config.active_hero(ill.hero_index);
+            ill.vision_range = config.hero_final_vision_range(
+                ill_hero_cfg,
+                world.match_elapsed_secs,
+                world.current_weather,
+                1.0,
+                0.0,
+            );
+
+            let mut wants_move = false;
+            let mut desired_xz = Vec3::ZERO;
+            if let Some((d_sq, t_pos)) = best_target {
+                let dist = d_sq.sqrt();
+                let to_t_xz = Vec3::new(t_pos.x - ill.pos.x, 0.0, t_pos.z - ill.pos.z);
+                if to_t_xz.length_squared() > 0.01 {
+                    ill.facing_dir = to_t_xz.normalize();
+                }
+                // نزدیک شدن به هدف اگر خارج از ۷۲٪ برد سلاح باشد
+                if dist > ill.max_range * 0.72 {
+                    wants_move = true;
+                    desired_xz = ill.facing_dir * (ill.move_speed * dt);
+                }
+
+                // شلیک دقیق گلوله واقعی با ۵۰٪ دمیج و ویژگی‌های هیروی اصلی
+                if dist <= ill.max_range && ill.fire_cooldown <= 0.0 {
+                    let muzzle = ill.pos + Vec3::Y * (1.28 * ill.hero_scale) + ill.facing_dir * 0.55;
+                    let aim_dir = (t_pos - muzzle).normalize_or_zero();
+                    if aim_dir.length_squared() > 0.01 {
+                        ill.fire_cooldown = ill.fire_rate_secs;
+                        ill.firing_anim_remaining = 0.25;
+                        ill_shots.push((
+                            muzzle,
+                            aim_dir,
+                            ill.projectile_speed,
+                            ill.weapon_damage,
+                            ill.max_range,
+                            ill.owner_slot,
+                            ill.team,
+                            ill.hero_id.clone(),
+                            ill.weapon_kind,
+                            ill.swarm_dps,
+                            ill.swarm_duration_secs,
+                            ill.swarm_max_stacks,
+                            ill.swarm_jump_radius,
+                            ill.swarm_max_jumps,
+                        ));
+                    }
+                }
+            } else {
+                // بدون هدف در دید: دویدن طبیعی به سمت جلو با فیزیک کامل هیرو
+                wants_move = true;
+                desired_xz = ill.facing_dir * (ill.move_speed * dt);
+            }
+
+            // اعمال دقیق فیزیک کپسول کاراکتر (مشابه هیروها: برخورد با تاور، درخت، دیوار، پل، پله، دره و گرانش)
+            let prev_pos = ill.pos;
+            let center_y_off = config.physics.soldier_capsule_center_y;
+            ill.vertical_vel = (ill.vertical_vel + config.physics.gravity_y * dt).max(-35.0);
+            let cur_center = ill.pos + Vec3::Y * center_y_off;
+            let desired_delta = Vec3::new(desired_xz.x, ill.vertical_vel * dt, desired_xz.z);
+            let (new_center, grounded) =
+                physics_world.move_character_capsule(cur_center, desired_delta, &config);
+            let mut next_pos = Vec3::new(new_center.x, new_center.y - center_y_off, new_center.z);
+            let half_x = (config.map.map_dimensions.0 * 0.5 - config.soldier.player_radius - 0.5).max(1.0);
+            let half_z = (config.map.map_dimensions.1 * 0.5 - config.soldier.player_radius - 0.5).max(1.0);
+            next_pos.x = next_pos.x.clamp(-half_x, half_x);
+            next_pos.z = next_pos.z.clamp(-half_z, half_z);
+            ill.pos = next_pos;
+            if grounded {
+                ill.vertical_vel = 0.0;
+            }
+
+            let moved_xz = Vec2::new(ill.pos.x - prev_pos.x, ill.pos.z - prev_pos.z).length();
+            let is_moving = wants_move && moved_xz > (ill.move_speed * dt * 0.15).max(0.004);
+            let in_deep_water = sample_water_surface_at(&config, ill.pos)
+                .is_some_and(|(wy, _)| (wy - ill.pos.y) >= 0.85);
+            ill.current_locomotion = if in_deep_water {
+                if is_moving {
+                    "swimming".to_string()
+                } else {
+                    "treading_water".to_string()
+                }
+            } else if is_moving {
+                "run_forward".to_string()
+            } else {
+                "idle".to_string()
+            };
+
+            kept_illusions.push(ill);
+        }
+
+        world.hero_illusions = kept_illusions;
+
+        for exp_pos in expired_illusions {
+            world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+                pos: exp_pos,
+                aoe_radius: 2.0,
+                grenade_kind: GrenadeKind::HoloDecoy,
+                in_water: false,
+                water_y: exp_pos.y,
+                trauma_add: 0.0,
+                trauma_max: config.combat.shot_fire_trauma_max,
+                weapon_source: None,
+            });
+        }
+
+        for (muzzle, aim_dir, speed, dmg, max_range, owner_slot, team, hero_id, w_kind, sw_dps, sw_dur, sw_stacks, sw_jr, sw_jm) in ill_shots {
+            let bid = world.next_entity_id;
+            world.next_entity_id += 1;
+            commands.spawn((
+                PhysicsBullet {
+                    id: bid,
+                    homing_target: None,
+                    owner_slot,
+                    owner_creep_id: None,
+                    owner_turret_index: None,
+                    owner_team: team,
+                    vfx_source: BulletVfxSource::Hero {
+                        hero_id,
+                        weapon_kind: w_kind,
+                    },
+                    velocity: aim_dir * speed,
+                    damage: dmg,
+                    remaining_range: max_range,
+                    gravity: 0.0,
+                    aoe_radius: 0.0,
+                    toxic_pool_duration_secs: 0.0,
+                    toxic_pool_dps: 0.0,
+                    toxic_slow_ratio: 0.0,
+                    piercing: false,
+                    remaining_bounces: 0,
+                    bounce_damage_bonus_pct: 0.0,
+                    water_skip_range_bonus: 0.0,
+                    water_skipped: false,
+                    shrapnel_count: 0,
+                    shrapnel_damage_ratio: 0.0,
+                    shrapnel_range: 0.0,
+                    shrapnel_spread_rad: 0.0,
+                    on_hit_self_armor_bonus: 0.0,
+                    on_hit_self_armor_duration_secs: 0.0,
+                    ally_heal_amount: 0.0,
+                    ally_heal_creep_ratio: 0.0,
+                    on_hit_reveal_duration_secs: 0.0,
+                    on_hit_vision_steal_per_stack: 0.0,
+                    on_hit_vision_steal_max_stacks: 0,
+                    on_hit_vision_steal_duration_secs: 0.0,
+                    on_hit_stamina_drain: 0.0,
+                    on_hit_blast_mark_damage_per_stack: 0.0,
+                    on_hit_blast_mark_max_stacks: 0,
+                    on_hit_blast_mark_duration_secs: 0.0,
+                    on_hit_blast_mark_detonate_radius: 0.0,
+                    on_hit_slow_per_stack: 0.0,
+                    on_hit_slow_max_total_ratio: 0.0,
+                    on_hit_slow_max_stacks: 0,
+                    on_hit_slow_duration_secs: 0.0,
+                    on_hit_static_bonus_dps_pct_per_stack: 0.0,
+                    on_hit_static_bonus_dps_pct_max_total: 0.0,
+                    on_hit_static_chain_ratio_per_stack: 0.0,
+                    on_hit_static_chain_ratio_max_total: 0.0,
+                    on_hit_static_chain_radius: 0.0,
+                    on_hit_static_chain_max_targets: 0,
+                    on_hit_static_max_stacks: 0,
+                    on_hit_static_duration_secs: 0.0,
+                    on_hit_cauterize_per_stack: 0.0,
+                    on_hit_cauterize_max_total_ratio: 0.0,
+                    on_hit_cauterize_max_stacks: 0,
+                    on_hit_cauterize_duration_secs: 0.0,
+                    on_hit_burning_fuel_siphon: 0.0,
+                    on_hit_momentum_move_speed_pct_per_stack: 0.0,
+                    on_hit_momentum_move_speed_pct_max_total: 0.0,
+                    on_hit_momentum_primary_dmg_pct_per_stack: 0.0,
+                    on_hit_momentum_primary_dmg_pct_max_total: 0.0,
+                    on_hit_momentum_max_stacks: 0,
+                    on_hit_momentum_duration_secs: 0.0,
+                    on_hit_magnetic_bounce_dmg_pct_per_stack: 0.0,
+                    on_hit_magnetic_bounce_dmg_pct_max_total: 0.0,
+                    on_hit_magnetic_seek_radius: 0.0,
+                    on_hit_magnetic_max_stacks: 0,
+                    on_hit_magnetic_duration_secs: 0.0,
+                    on_hit_tremor_dmg_reduction_per_stack: 0.0,
+                    on_hit_tremor_dmg_reduction_max_total: 0.0,
+                    on_hit_tremor_max_stacks: 0,
+                    on_hit_tremor_duration_secs: 0.0,
+                    on_hit_triage_heal: 0.0,
+                    on_hit_triage_stamina_restore: 0.0,
+                    on_hit_triage_cooldown_secs: 0.0,
+                    on_hit_triage_enemy_cd_refund_secs: 0.0,
+                    chrono_echo_delay_secs: 0.0,
+                    chrono_echo_base_damage: 0.0,
+                    chrono_echo_stack_bonus_pct: 0.0,
+                    chrono_echo_max_stacks: 0,
+                    chrono_echo_aoe_radius: 0.0,
+                    on_hit_chrono_snap_detonate: false,
+                    on_hit_chrono_rewind_secs: 0.0,
+                    on_hit_chrono_rewind_cooldown_secs: 0.0,
+                    harpoon_tether_duration_secs: 0.0,
+                    harpoon_tether_max_radius: 0.0,
+                    harpoon_tree_search_radius: 0.0,
+                    harpoon_tether_hp: 0.0,
+                    on_hit_harpoon_reel_pull_ratio: 0.0,
+                    on_hit_harpoon_reel_bonus_damage: 0.0,
+                    on_hit_harpoon_reel_reveal_secs: 0.0,
+                    swarm_dps: sw_dps,
+                    swarm_duration_secs: sw_dur,
+                    swarm_max_stacks: sw_stacks,
+                    swarm_jump_radius: sw_jr,
+                    swarm_max_jumps: sw_jm,
+                    on_hit_override_jitter_secs: 0.0,
+                    on_hit_override_jitter_deg: 0.0,
+                    on_hit_override_creep_hp_ratio: 0.0,
+                    bounces_done: 0,
+                    is_shrapnel: false,
+                    magnetic_charge_stacks: 0,
+                    magnetic_charge_ratio: 0.0,
+                    hit_entity_keys: Vec::new(),
+                    fired_with_vertical_aim: true,
+                },
+                Transform::from_translation(muzzle),
+            ));
+        }
+    }
+
+    // به‌روزرسانی کلونی‌های ریزربات (Swarm Colonies): دمیج تدریجی و پرش زنجیره‌ای هنگام مرگ هدف
+    if !world.swarm_colonies.is_empty() {
+        let mut colonies = std::mem::take(&mut world.swarm_colonies);
+        let mut kept_colonies: Vec<ActiveSwarmColony> = Vec::with_capacity(colonies.len());
+        let mut pending_jumps: Vec<(Vec3, Option<usize>, TeamId, u32, u32, f32, f32, f32, u32, SwarmHost)> = Vec::new();
+        for mut col in colonies.drain(..) {
+            col.remaining_secs -= dt;
+            if col.remaining_secs <= 0.0 {
+                continue;
+            }
+            let mult = 1.0 + (col.stacks.saturating_sub(1) as f32) * 0.45;
+            let tick_dmg = col.dps * mult * dt;
+            let mut host_dead = false;
+            match col.host {
+                SwarmHost::Hero(v_slot) => {
+                    if let Some(p_idx) = world.players.iter().position(|p| p.slot_index == v_slot) {
+                        if world.players[p_idx].is_dead {
+                            host_dead = true;
+                        } else if world.players[p_idx].bullet_immunity_remaining > 0.0 {
+                            continue;
+                        } else {
+                            col.last_pos = world.players[p_idx].soldier_pos + Vec3::Y * 1.05;
+                            let _ = apply_combat_damage_to_hero(
+                                &mut world,
+                                p_idx,
+                                col.owner_slot,
+                                None,
+                                None,
+                                tick_dmg,
+                                0.0,
+                                false,
+                                true,
+                                false,
+                                false,
+                                col.last_pos,
+                                &config,
+                                &items_cfg,
+                            );
+                            if world.players[p_idx].is_dead {
+                                host_dead = true;
+                            }
+                        }
+                    } else {
+                        host_dead = true;
+                    }
+                }
+                SwarmHost::Creep(cid) => {
+                    if let Some(c_idx) = world.creeps.iter().position(|c| c.id == cid) {
+                        if world.creeps[c_idx].is_dead {
+                            host_dead = true;
+                        } else if world.creeps[c_idx].team == col.owner_team {
+                            continue;
+                        } else {
+                            let c_pos = world.creeps[c_idx].pos;
+                            col.last_pos = c_pos + Vec3::Y * 0.95;
+                            let c_stats = resolve_creep_stats(&config, world.creeps[c_idx].creep_type_id.as_deref());
+                            let (_, _, armor_bonus, _, _) = lane_creep_buffs(
+                                &config,
+                                &world.barracks,
+                                world.creeps[c_idx].team,
+                                world.creeps[c_idx].lane,
+                                world.creeps[c_idx].camp_index.is_none(),
+                            );
+                            let (_, time_armor_bonus, _, _) = lane_creep_time_scaling(
+                                &config,
+                                world.match_elapsed_secs,
+                                world.creeps[c_idx].camp_index.is_none(),
+                            );
+                            let (eff_dmg, _) = apply_creep_combat_effects(
+                                &mut world,
+                                col.owner_slot,
+                                true,
+                                tick_dmg,
+                                dota2_armor_multiplier(c_stats.armor + time_armor_bonus + armor_bonus),
+                                1.0,
+                                false,
+                                c_pos,
+                                &items_cfg,
+                            );
+                            world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+                            if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
+                                world.creeps[c_idx].is_dead = true;
+                                world.creeps[c_idx].anim_state = CreepAnimState::Die;
+                                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+                                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
+                                let gold_bounty = lane_creep_gold_bounty(
+                                    &config,
+                                    world.match_elapsed_secs,
+                                    world.creeps[c_idx].camp_index.is_none(),
+                                    c_stats.gold_bounty,
+                                );
+                                let xp_bounty = c_stats.xp_bounty;
+                                if let Some(o_slot) = col.owner_slot {
+                                    let w_inner = &mut *world;
+                                    if let Some(killer) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                                        killer.last_hits += 1;
+                                        killer.hero_gold += gold_bounty;
+                                        if killer.soldier_pos.distance(c_pos) <= killer.hero_xp_gain_radius {
+                                            grant_xp_to_player_slot(killer, xp_bounty, &config, &items_cfg, &mut w_inner.pending_private_fx);
+                                        }
+                                    }
+                                }
+                                host_dead = true;
+                            }
+                        }
+                    } else {
+                        host_dead = true;
+                    }
+                }
+            }
+            if host_dead {
+                if col.jumps_remaining > 0 {
+                    pending_jumps.push((
+                        col.last_pos,
+                        col.owner_slot,
+                        col.owner_team,
+                        col.stacks,
+                        col.max_stacks,
+                        col.dps,
+                        col.total_duration,
+                        col.jump_radius,
+                        col.jumps_remaining - 1,
+                        col.host,
+                    ));
+                }
+            } else {
+                world.grenade_zones_snapshot.push(GrenadeZoneSnapshot {
+                    id: col.id,
+                    kind: GrenadeZoneKind::SwarmColony,
+                    pos: col.last_pos,
+                    radius: 0.78 + (col.stacks as f32 / col.max_stacks.max(1) as f32) * 0.42,
+                    height: 1.0,
+                    thickness: 0.0,
+                    yaw: 0.0,
+                    hp: col.stacks as f32,
+                    max_hp: col.max_stacks as f32,
+                    remaining_secs: col.remaining_secs,
+                    total_duration: col.total_duration,
+                    owner_team: col.owner_team,
+                });
+                kept_colonies.push(col);
+            }
+        }
+        world.swarm_colonies = kept_colonies;
+
+        // پرش زنجیره‌ای کلونی به نزدیک‌ترین هیرو یا سرباز دشمن پس از مرگ میزبان
+        for (origin, owner_slot, owner_team, stacks, max_stacks, dps, total_dur, jump_r, jumps_left, dead_host) in pending_jumps {
+            let max_d_sq = jump_r * jump_r;
+            let mut best_next: Option<(f32, SwarmHost, Vec3)> = None;
+            for p in &world.players {
+                if p.is_dead || p.hero_team == owner_team || p.bullet_immunity_remaining > 0.0 {
+                    continue;
+                }
+                let cand = SwarmHost::Hero(p.slot_index);
+                if cand == dead_host { continue; }
+                let d_sq = p.soldier_pos.distance_squared(origin);
+                if d_sq <= max_d_sq && best_next.map_or(true, |(bd, _, _)| d_sq < bd) {
+                    best_next = Some((d_sq, cand, p.soldier_pos + Vec3::Y * 1.05));
+                }
+            }
+            for c in &world.creeps {
+                if c.is_dead || c.team == owner_team {
+                    continue;
+                }
+                let cand = SwarmHost::Creep(c.id);
+                if cand == dead_host { continue; }
+                let d_sq = c.pos.distance_squared(origin);
+                if d_sq <= max_d_sq && best_next.map_or(true, |(bd, _, _)| d_sq < bd) {
+                    best_next = Some((d_sq, cand, c.pos + Vec3::Y * 0.95));
+                }
+            }
+            if let Some((_, next_host, next_pos)) = best_next {
+                for _ in 0..stacks.max(1) {
+                    plant_or_stack_swarm_colony(
+                        &mut world,
+                        next_host,
+                        next_pos,
+                        owner_slot,
+                        owner_team,
+                        dps,
+                        total_dur,
+                        max_stacks,
+                        jump_r,
+                        jumps_left,
+                    );
+                }
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: next_pos + Vec3::Y * 1.25,
+                    text: "SWARM SPREAD!".to_string(),
+                    color_rgb: (0.48, 1.0, 0.25),
+                });
+            }
+        }
+    }
+
     // به‌روزرسانی زنجیرهای لنگرانداز (Harpoon Tethers) و ارسال اسنپ‌شات آن‌ها برای رندر کلاینت
     if !world.harpoon_tethers.is_empty() {
         let mut kept_tethers: Vec<ActiveHarpoonTether> = Vec::with_capacity(world.harpoon_tethers.len());
@@ -27124,6 +28191,29 @@ fn shared_authoritative_react_system(
             )
         })
         .collect();
+    let mut all_hero_vision = all_hero_vision;
+    for ill in &world.hero_illusions {
+        if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 {
+            continue;
+        }
+        let h = config.active_hero(ill.hero_index);
+        let ill_vis = config.hero_final_vision_range(
+            h,
+            world.match_elapsed_secs,
+            world.current_weather,
+            1.0,
+            0.0,
+        );
+        all_hero_vision.push((
+            ill.slot_index,
+            ill.team,
+            ill.pos,
+            Stance::Run,
+            ill.hero_scale,
+            ill_vis,
+            h.high_ground_vision_bonus,
+        ));
+    }
     let attack_revealed_enemies: Vec<(TeamId, Vec3, Stance, f32, bool, bool)> = world
         .players
         .iter()
@@ -27511,6 +28601,21 @@ fn recompute_team_3d_los_visibility(
                 TeamId::Dusk => dusk_obs.push(item),
                 TeamId::Neutral => {}
             }
+        }
+    }
+
+    for ill in &world.hero_illusions {
+        if ill.remaining_secs <= 0.0 || ill.hp <= 0.0 {
+            continue;
+        }
+        let h = config.active_hero(ill.hero_index);
+        let eye = SharedFogOfWar::hero_eye_height(config, Stance::Run, ill.hero_scale);
+        let rng = config.hero_final_vision_range(h, elapsed, weather, 1.0, 0.0);
+        let item = (ill.pos, eye, rng, h.high_ground_vision_bonus, 0.0);
+        match ill.team {
+            TeamId::Dawn => dawn_obs.push(item),
+            TeamId::Dusk => dusk_obs.push(item),
+            TeamId::Neutral => {}
         }
     }
 
@@ -29340,6 +30445,14 @@ fn step_lane_creeps_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -29489,6 +30602,14 @@ fn step_lane_creeps_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -30576,6 +31697,14 @@ fn step_turrets_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -30722,6 +31851,14 @@ fn step_turrets_system(
                         on_hit_harpoon_reel_pull_ratio: 0.0,
                         on_hit_harpoon_reel_bonus_damage: 0.0,
                         on_hit_harpoon_reel_reveal_secs: 0.0,
+                        swarm_dps: 0.0,
+                        swarm_duration_secs: 0.0,
+                        swarm_max_stacks: 0,
+                        swarm_jump_radius: 0.0,
+                        swarm_max_jumps: 0,
+                        on_hit_override_jitter_secs: 0.0,
+                        on_hit_override_jitter_deg: 0.0,
+                        on_hit_override_creep_hp_ratio: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,

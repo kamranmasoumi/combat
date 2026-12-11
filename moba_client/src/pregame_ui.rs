@@ -9122,7 +9122,7 @@ fn demo_hero_category(wk: WeaponKind) -> usize {
         WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
         WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
         WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
-        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::Pistol => 3,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::Pistol => 3,
     }
 }
 
@@ -9140,6 +9140,7 @@ fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static 
         WeaponKind::DualImpactDart => ("SUPPORT  |  MEDIC", 3, "BIO DART"),
         WeaponKind::DelayRift => ("CONTROLLER  |  TIME RIFT", 3, "DELAY-RIFT"),
         WeaponKind::Harpoon => ("AMBUSHER  |  TRAPPER", 3, "HARPOON"),
+        WeaponKind::SwarmPod => ("DISRUPTOR  |  SWARM HACKER", 3, "SWARM POD"),
         WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
     }
 }
@@ -9241,6 +9242,13 @@ fn demo_primary_summary(h: &HeroDef) -> (String, String) {
             format!(
                 "Fires a heavy spear ({:.0} dmg) that tethers enemy Heroes to the nearest tree/anchor for {:.1}s (max {:.1}m leash, {:.0} chain HP).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Snap-Reel Pistol to yank tethered enemies back to the anchor.",
                 w.damage, w.harpoon_tether_duration_secs, w.harpoon_tether_max_radius, w.harpoon_tether_hp, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::SwarmPod => (
+            "SWARM POD RIFLE".to_string(),
+            format!(
+                "Attaches a Nano-Swarm Colony ({:.0} DPS for {:.1}s, stacks x{}) to enemy Heroes & Creeps. On host death, the colony chain-jumps to the nearest enemy within {:.0}m!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Override Dart to scramble Hero aim or hack low-HP enemy Creeps.",
+                w.swarm_dps, w.swarm_duration_secs, w.swarm_max_stacks, w.swarm_jump_radius, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -9347,6 +9355,13 @@ fn demo_pistol_summary(h: &HeroDef) -> (&'static str, &'static str, String, Stri
             format!("Heavy rounds weaken enemy Outgoing Damage per hit (up to x{}, {:.1}s).", p.on_hit_tremor_max_stacks, p.on_hit_tremor_duration_secs),
             format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Enemy Outgoing Dmg", l1, l25),
         )
+    } else if p.on_hit_override_jitter_secs > 0.0 || p.on_hit_override_creep_hp_ratio > 0.0 {
+        (
+            "HCK",
+            "OVERRIDE DART",
+            format!("Scrambles swarmed Hero aim (+/-{:.0} deg, {:.1}s) & hacks enemy Creeps <= {:.0}% HP to your team!", p.on_hit_override_jitter_deg, p.on_hit_override_jitter_secs, p.on_hit_override_creep_hp_ratio * 100.0),
+            format!("Aim Hack: {:.1}s | Creep Convert: <= {:.0}% HP", p.on_hit_override_jitter_secs, p.on_hit_override_creep_hp_ratio * 100.0),
+        )
     } else if p.on_hit_harpoon_reel_pull_ratio > 0.0 || p.on_hit_harpoon_reel_reveal_secs > 0.0 {
         (
             "REL",
@@ -9393,7 +9408,8 @@ fn demo_grenade_summary(h: &HeroDef) -> String {
         GrenadeKind::TectonicWall => format!("Raises a {:.0} HP destructible stone wall ({:.1}m wide) for {:.1}s.", g.effect_strength, g.aoe_radius * 2.0, g.effect_duration_secs),
         GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s ({:.1}m AoE).", g.effect_strength, g.secondary_effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
         GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", g.effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
-        GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser tripwire for {:.0}s. First enemy Hero crossing takes {:.0} dmg, is Rooted ({:.1}s) & Revealed ({:.1}s).", g.effect_duration_secs, g.damage, g.effect_strength, g.secondary_effect_strength),
+        GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser tripwire for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted ({:.1}s) & Revealed ({:.1}s).", g.effect_duration_secs, g.damage, g.effect_strength, g.secondary_effect_strength),
+        GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion ({:.1}s) with 50% HP/Armor/Damage that accurately shoots enemy Heroes (identical to enemies, blue to allies; reveals & swarms attackers for {:.1}s).", g.effect_duration_secs, g.secondary_effect_strength),
     }
 }
 

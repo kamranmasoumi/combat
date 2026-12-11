@@ -783,6 +783,7 @@ fn process_audio_events_system(
                         GrenadeKind::BioNano => (&a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
                         GrenadeKind::StasisDome => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
                         GrenadeKind::LaserTripwire => (&a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
+                        GrenadeKind::HoloDecoy => (&a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
                     };
                     play_spatial_sound(
                         &mut commands,
@@ -1839,6 +1840,8 @@ fn update_grenade_zone_loops_system(
                 GrenadeZoneKind::ChronoEcho => a.grenade_vortex_loop_volume * 0.45,
                 GrenadeZoneKind::HarpoonTether => a.grenade_vortex_loop_volume * 0.50,
                 GrenadeZoneKind::LaserTripwire => a.grenade_vision_loop_volume * 0.35,
+                GrenadeZoneKind::SwarmColony => a.grenade_bionano_loop_volume * 0.45,
+                GrenadeZoneKind::HoloDecoy => a.grenade_vision_loop_volume * 0.40,
             };
             let dist = ctx.listener_pos.distance(z_pos);
             let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
@@ -1863,6 +1866,8 @@ fn update_grenade_zone_loops_system(
             GrenadeZoneKind::ChronoEcho => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.45),
             GrenadeZoneKind::HarpoonTether => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.50),
             GrenadeZoneKind::LaserTripwire => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.35),
+            GrenadeZoneKind::SwarmColony => (&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume * 0.45),
+            GrenadeZoneKind::HoloDecoy => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.40),
         };
         if let Some(handle) = cache.get_or_load(path, &asset_server) {
             let dist = ctx.listener_pos.distance(z_pos);

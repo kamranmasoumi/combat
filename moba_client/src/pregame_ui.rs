@@ -9122,7 +9122,7 @@ fn demo_hero_category(wk: WeaponKind) -> usize {
         WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
         WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
         WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
-        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::Pistol => 3,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Pistol => 3,
     }
 }
 
@@ -9138,6 +9138,7 @@ fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static 
         WeaponKind::RicochetRail => ("TACTICIAN  |  RICOCHET", 3, "RICOCHET RAIL"),
         WeaponKind::FractureBoulder => ("TANK  |  FRONTLINE", 2, "BOULDER"),
         WeaponKind::DualImpactDart => ("SUPPORT  |  MEDIC", 3, "BIO DART"),
+        WeaponKind::DelayRift => ("CONTROLLER  |  TIME RIFT", 3, "DELAY-RIFT"),
         WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
     }
 }
@@ -9225,6 +9226,13 @@ fn demo_primary_summary(h: &HeroDef) -> (String, String) {
             format!(
                 "Damages enemies ({:.0} dmg) OR heals injured allies (+{:.0} HP, {:.0}% on creeps).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
                 w.damage, w.ally_heal_amount, w.ally_heal_creep_ratio * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::DelayRift => (
+            "DELAY-RIFT CARBINE".to_string(),
+            format!(
+                "Light impact ({:.0} dmg) plants a Temporal Echo that bursts after {:.1}s ({:.0} base AoE dmg, stacks up to x{} for +{:.0}%/stack).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nSynergizes with Chrono-Snap Pistol for instant burst detonation.",
+                w.damage, w.chrono_echo_delay_secs, w.chrono_echo_base_damage, w.chrono_echo_max_stacks, w.chrono_echo_stack_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -9331,6 +9339,13 @@ fn demo_pistol_summary(h: &HeroDef) -> (&'static str, &'static str, String, Stri
             format!("Heavy rounds weaken enemy Outgoing Damage per hit (up to x{}, {:.1}s).", p.on_hit_tremor_max_stacks, p.on_hit_tremor_duration_secs),
             format!("Lvl 1 -> 25: -{:.0}% -> -{:.0}% Enemy Outgoing Dmg", l1, l25),
         )
+    } else if p.on_hit_chrono_snap_detonate || p.on_hit_chrono_rewind_secs > 0.0 {
+        (
+            "SNP",
+            "CHRONO-SNAP (REWIND)",
+            format!("Instantly detonates all active Delay-Rift Echoes on hit & rewinds enemy weapon reload/ammo by {:.1}s (CD {:.1}s).", p.on_hit_chrono_rewind_secs, p.on_hit_chrono_rewind_cooldown_secs),
+            format!("Instant Echo Detonation | -{:.1}s Reload/Ammo Rewind", p.on_hit_chrono_rewind_secs),
+        )
     } else if p.on_hit_triage_cooldown_secs > 0.0 {
         (
             "TRG",
@@ -9362,6 +9377,7 @@ fn demo_grenade_summary(h: &HeroDef) -> String {
         GrenadeKind::GravityVortex => format!("Pulls enemies inward at {:.1}m/s for {:.1}s ({:.1}m AoE).", g.effect_strength, g.effect_duration_secs, g.aoe_radius),
         GrenadeKind::TectonicWall => format!("Raises a {:.0} HP destructible stone wall ({:.1}m wide) for {:.1}s.", g.effect_strength, g.aoe_radius * 2.0, g.effect_duration_secs),
         GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s ({:.1}m AoE).", g.effect_strength, g.secondary_effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
+        GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", g.effect_strength * 100.0, g.effect_duration_secs, g.aoe_radius),
     }
 }
 

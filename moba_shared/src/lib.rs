@@ -1643,6 +1643,16 @@ impl GameConfig {
             if hero.weapon.weapon_kind == WeaponKind::DualImpactDart {
                 assert!(hero.weapon.damage > 0.0 && hero.weapon.ally_heal_amount > 0.0, "سلاح DualImpactDart هیرو '{}' باید damage و ally_heal_amount بزرگ‌تر از صفر داشته باشد", hero.id);
             }
+            if hero.weapon.weapon_kind == WeaponKind::DelayRift {
+                assert!(
+                    hero.weapon.chrono_echo_delay_secs > 0.0
+                        && hero.weapon.chrono_echo_base_damage > 0.0
+                        && hero.weapon.chrono_echo_max_stacks >= 1
+                        && hero.weapon.chrono_echo_aoe_radius > 0.0,
+                    "سلاح DelayRift هیرو '{}' باید مقادیر مثبت برای پژواک زمانی داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1698,7 +1708,7 @@ impl GameConfig {
                         hero.id
                     );
                 }
-                GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain => {
+                GrenadeKind::Slow | GrenadeKind::Sonic | GrenadeKind::StaminaDrain | GrenadeKind::StasisDome => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 1.0, "نارنجک {:?} هیرو '{}' باید duration > 0 و effect_strength بین 0 و 1 داشته باشد", hero.grenade.kind, hero.id);
                 }
             }
@@ -3387,6 +3397,7 @@ pub enum WeaponKind {
     RicochetRail,
     FractureBoulder,
     DualImpactDart,
+    DelayRift,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3503,6 +3514,22 @@ pub struct HeroWeaponDef {
     pub on_hit_triage_cooldown_secs: f32,
     pub on_hit_triage_cooldown_min_secs: f32,
     pub on_hit_triage_enemy_cd_refund_secs: f32,
+    #[serde(default)]
+    pub chrono_echo_delay_secs: f32,
+    #[serde(default)]
+    pub chrono_echo_base_damage: f32,
+    #[serde(default)]
+    pub chrono_echo_stack_bonus_pct: f32,
+    #[serde(default)]
+    pub chrono_echo_max_stacks: u32,
+    #[serde(default)]
+    pub chrono_echo_aoe_radius: f32,
+    #[serde(default)]
+    pub on_hit_chrono_snap_detonate: bool,
+    #[serde(default)]
+    pub on_hit_chrono_rewind_secs: f32,
+    #[serde(default)]
+    pub on_hit_chrono_rewind_cooldown_secs: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3536,6 +3563,7 @@ pub enum GrenadeKind {
     GravityVortex,
     TectonicWall,
     BioNano,
+    StasisDome,
 }
 
 impl GrenadeKind {
@@ -3552,6 +3580,7 @@ impl GrenadeKind {
             GrenadeKind::GravityVortex => "Gravity Vortex Grenade",
             GrenadeKind::TectonicWall => "Tectonic Wall Grenade",
             GrenadeKind::BioNano => "Bio-Nano Grenade",
+            GrenadeKind::StasisDome => "Stasis Dome Grenade",
         }
     }
 
@@ -3568,6 +3597,7 @@ impl GrenadeKind {
             GrenadeKind::GravityVortex => "VRTX",
             GrenadeKind::TectonicWall => "WALL",
             GrenadeKind::BioNano => "BIO",
+            GrenadeKind::StasisDome => "TIME",
         }
     }
 }
@@ -3580,6 +3610,8 @@ pub enum GrenadeZoneKind {
     GravityVortex,
     TectonicWall,
     BioNano,
+    StasisDome,
+    ChronoEcho,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -9527,6 +9559,14 @@ pub struct PhysicsBullet {
     pub on_hit_triage_stamina_restore: f32,
     pub on_hit_triage_cooldown_secs: f32,
     pub on_hit_triage_enemy_cd_refund_secs: f32,
+    pub chrono_echo_delay_secs: f32,
+    pub chrono_echo_base_damage: f32,
+    pub chrono_echo_stack_bonus_pct: f32,
+    pub chrono_echo_max_stacks: u32,
+    pub chrono_echo_aoe_radius: f32,
+    pub on_hit_chrono_snap_detonate: bool,
+    pub on_hit_chrono_rewind_secs: f32,
+    pub on_hit_chrono_rewind_cooldown_secs: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -12010,10 +12050,153 @@ pub struct AuthoritativeWorldState {
     pub toxic_pools_snapshot: Vec<ToxicPoolSnapshot>,
     pub grenade_zones: Vec<ActiveGrenadeZone>,
     pub grenade_zones_snapshot: Vec<GrenadeZoneSnapshot>,
+    pub chrono_echoes: Vec<ActiveChronoEcho>,
+    pub chrono_rewind_cooldowns: HashMap<usize, f32>,
     pub electric_beams_snapshot: Vec<ElectricBeamSnapshot>,
     pub pending_fx: Vec<GameplayFxEvent>,
     /// رویدادهای خصوصی که فقط برای اسلات مشخص‌شده ارسال می‌شوند (LastHitGold، HeroLeveledUp)
     pub pending_private_fx: Vec<(usize, GameplayFxEvent)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChronoEchoTarget {
+    Hero(usize),
+    Creep(u64),
+    Turret(usize),
+    Barracks(usize),
+    Ancient(usize),
+    World,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveChronoEcho {
+    pub id: u64,
+    pub target: ChronoEchoTarget,
+    pub pos: Vec3,
+    pub stacks: u32,
+    pub max_stacks: u32,
+    pub remaining_secs: f32,
+    pub total_delay: f32,
+    pub base_damage: f32,
+    pub stack_bonus_pct: f32,
+    pub aoe_radius: f32,
+    pub owner_slot: Option<usize>,
+    pub owner_team: TeamId,
+}
+
+impl ActiveChronoEcho {
+    pub fn compute_detonation_damage(&self) -> f32 {
+        let s = self.stacks.max(1) as f32;
+        self.base_damage * s * (1.0 + (s - 1.0) * self.stack_bonus_pct.max(0.0))
+    }
+}
+
+/// ضریب سرعت زمان برای گلوله‌ها و نارنجک‌های دشمن داخل گنبد سکون (Stasis Dome):
+/// تیرها و نارنجک‌های دشمن داخل گنبد به ۱۰٪ سرعت (یا مقدار تنظیم‌شده در کانفیگ) کاهش می‌یابند
+/// و پرتابه‌های تیم خودی بدون تغییر (1.0) عبور می‌کنند.
+pub fn stasis_dome_time_scale(
+    zones: &[ActiveGrenadeZone],
+    pos: Vec3,
+    projectile_owner_team: TeamId,
+) -> f32 {
+    let mut min_scale = 1.0_f32;
+    for z in zones {
+        if z.kind != GrenadeZoneKind::StasisDome
+            || z.remaining_secs <= 0.0
+            || z.owner_team == projectile_owner_team
+        {
+            continue;
+        }
+        let center = z.pos + Vec3::Y * 0.85;
+        if pos.distance_squared(center) <= z.radius * z.radius {
+            let s = z.dps.clamp(0.05, 0.50);
+            if s < min_scale {
+                min_scale = s;
+            }
+        }
+    }
+    min_scale
+}
+
+fn plant_or_stack_chrono_echo(
+    world: &mut AuthoritativeWorldState,
+    target: ChronoEchoTarget,
+    pos: Vec3,
+    owner_slot: Option<usize>,
+    owner_team: TeamId,
+    delay_secs: f32,
+    base_damage: f32,
+    stack_bonus_pct: f32,
+    max_stacks: u32,
+    aoe_radius: f32,
+) {
+    if delay_secs <= 0.0 || base_damage <= 0.0 || max_stacks == 0 {
+        return;
+    }
+    let existing = world.chrono_echoes.iter_mut().find(|e| {
+        if e.owner_team != owner_team {
+            return false;
+        }
+        match (e.target, target) {
+            (ChronoEchoTarget::World, ChronoEchoTarget::World) => e.pos.distance_squared(pos) <= 1.5 * 1.5,
+            (a, b) => a == b,
+        }
+    });
+    if let Some(echo) = existing {
+        echo.stacks = (echo.stacks + 1).min(max_stacks.max(1));
+        echo.max_stacks = echo.max_stacks.max(max_stacks);
+        echo.base_damage = echo.base_damage.max(base_damage);
+        echo.stack_bonus_pct = echo.stack_bonus_pct.max(stack_bonus_pct);
+        echo.aoe_radius = echo.aoe_radius.max(aoe_radius);
+        // هم‌زمان‌سازی ملایم پژواک‌ها هنگام تجمع استک‌ها (بدون تاخیر بی‌نهایت)
+        echo.remaining_secs = (echo.remaining_secs + 0.22).min(delay_secs);
+        if target != ChronoEchoTarget::World {
+            echo.pos = pos;
+        }
+    } else {
+        let eid = world.next_entity_id;
+        world.next_entity_id += 1;
+        world.chrono_echoes.push(ActiveChronoEcho {
+            id: eid,
+            target,
+            pos,
+            stacks: 1,
+            max_stacks: max_stacks.max(1),
+            remaining_secs: delay_secs,
+            total_delay: delay_secs,
+            base_damage,
+            stack_bonus_pct,
+            aoe_radius,
+            owner_slot,
+            owner_team,
+        });
+    }
+}
+
+fn collect_chrono_snap_detonations(
+    world: &mut AuthoritativeWorldState,
+    target: ChronoEchoTarget,
+    impact_pos: Vec3,
+    owner_team: TeamId,
+    out: &mut Vec<(Vec3, Option<usize>, TeamId, f32, f32, u32)>,
+) {
+    let mut remaining = Vec::with_capacity(world.chrono_echoes.len());
+    for echo in world.chrono_echoes.drain(..) {
+        let matched = echo.owner_team == owner_team
+            && match (echo.target, target) {
+                (ChronoEchoTarget::World, ChronoEchoTarget::World) => {
+                    echo.pos.distance_squared(impact_pos) <= (echo.aoe_radius.max(2.2)).powi(2)
+                }
+                (a, b) => a == b,
+            };
+        if matched {
+            let dmg = echo.compute_detonation_damage();
+            out.push((echo.pos, echo.owner_slot, echo.owner_team, dmg, echo.aoe_radius, echo.stacks));
+        } else {
+            remaining.push(echo);
+        }
+    }
+    world.chrono_echoes = remaining;
 }
 
 #[derive(Clone, Debug)]
@@ -12745,6 +12928,8 @@ impl AuthoritativeWorldState {
             soul_orbs: Vec::new(),
             toxic_pools_snapshot: Vec::new(),
             grenade_zones: Vec::new(),
+            chrono_echoes: Vec::new(),
+            chrono_rewind_cooldowns: HashMap::new(),
             grenade_zones_snapshot: Vec::new(),
             electric_beams_snapshot: Vec::new(),
             pending_fx: Vec::new(),
@@ -14513,7 +14698,7 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
             }
             GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => is_pos_vis(gz.pos),
-            GrenadeZoneKind::BioNano => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
+            GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
             GrenadeZoneKind::TectonicWall => {
                 let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                 let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
@@ -14667,7 +14852,7 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + Vec3::new(0.0, 0.0, -(gz.radius + 0.8)))
                     }
                     GrenadeZoneKind::Fire | GrenadeZoneKind::GravityVortex => self.fog_of_war.is_world_pos_visible(config, gz.pos),
-                    GrenadeZoneKind::BioNano => {
+                    GrenadeZoneKind::BioNano | GrenadeZoneKind::StasisDome | GrenadeZoneKind::ChronoEcho => {
                         gz.owner_team == viewer_team
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos)
                     }
@@ -17303,6 +17488,7 @@ fn step_custom_physics_simulation_system(
     time: Res<Time<Fixed>>,
     config: Res<GameConfig>,
     physics_world: Res<CustomPhysicsWorld>,
+    world: Option<Res<AuthoritativeWorldState>>,
     mut soldier_query: Query<
         (&mut Transform, &mut CustomCharacterController),
         (With<PhysicsSoldier>, Without<DynamicBodyProps>),
@@ -17348,22 +17534,27 @@ fn step_custom_physics_simulation_system(
                 continue;
             }
 
-            vel.linear += gravity * props.gravity_scale * sub_dt;
-            let lin_damp = (1.0 - props.linear_damping * sub_dt).clamp(0.0, 1.0);
-            let ang_damp = (1.0 - props.angular_damping * sub_dt).clamp(0.0, 1.0);
+            let g_time_scale = match (&grenade_opt, &world) {
+                (Some(g), Some(w)) => stasis_dome_time_scale(&w.grenade_zones, tf.translation, g.owner_team),
+                _ => 1.0,
+            };
+            let eff_sub_dt = sub_dt * g_time_scale;
+            vel.linear += gravity * props.gravity_scale * eff_sub_dt;
+            let lin_damp = (1.0 - props.linear_damping * eff_sub_dt).clamp(0.0, 1.0);
+            let ang_damp = (1.0 - props.angular_damping * eff_sub_dt).clamp(0.0, 1.0);
             vel.linear *= lin_damp;
             vel.angular *= ang_damp;
 
             let ang_speed = vel.angular.length();
             if ang_speed > 1e-5 {
                 let axis = vel.angular / ang_speed;
-                let dq = Quat::from_axis_angle(axis, ang_speed * sub_dt);
+                let dq = Quat::from_axis_angle(axis, ang_speed * eff_sub_dt);
                 tf.rotation = (dq * tf.rotation).normalize();
             }
 
             let radius = collider.effective_ball_radius();
             let prev_pos = tf.translation;
-            let step_vec = vel.linear * sub_dt;
+            let step_vec = vel.linear * eff_sub_dt;
             let step_len = step_vec.length();
             let is_grenade = grenade_opt.is_some();
 
@@ -20558,6 +20749,14 @@ fn step_shooting_and_grenade_spawn(
                     on_hit_triage_stamina_restore: active_w.on_hit_triage_stamina_restore,
                     on_hit_triage_cooldown_secs: active_w.on_hit_triage_cooldown_secs,
                     on_hit_triage_enemy_cd_refund_secs: active_w.on_hit_triage_enemy_cd_refund_secs,
+                    chrono_echo_delay_secs: active_w.chrono_echo_delay_secs,
+                    chrono_echo_base_damage: active_w.chrono_echo_base_damage,
+                    chrono_echo_stack_bonus_pct: active_w.chrono_echo_stack_bonus_pct,
+                    chrono_echo_max_stacks: active_w.chrono_echo_max_stacks,
+                    chrono_echo_aoe_radius: active_w.chrono_echo_aoe_radius,
+                    on_hit_chrono_snap_detonate: active_w.on_hit_chrono_snap_detonate,
+                    on_hit_chrono_rewind_secs: active_w.on_hit_chrono_rewind_secs,
+                    on_hit_chrono_rewind_cooldown_secs: active_w.on_hit_chrono_rewind_cooldown_secs,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -22081,7 +22280,8 @@ fn shared_authoritative_react_system(
             commands.entity(entity).despawn();
             continue;
         }
-        grenade.remaining_fuse -= dt;
+        let g_time_scale = stasis_dome_time_scale(&world.grenade_zones, tf.translation, grenade.owner_team);
+        grenade.remaining_fuse -= dt * g_time_scale;
         if grenade.impacted_pos.is_some() || grenade.remaining_fuse <= 0.0 {
             let detonate_pos = grenade.impacted_pos.unwrap_or(tf.translation);
             exploded_grenades.push((
@@ -22107,8 +22307,8 @@ fn shared_authoritative_react_system(
                 visual_scale: grenade.visual_scale,
                 translation: tf.translation,
                 rotation: tf.rotation,
-                linear_velocity: vel.linear,
-                angular_velocity: vel.angular,
+                linear_velocity: vel.linear * g_time_scale,
+                angular_velocity: vel.angular * g_time_scale,
             });
         }
     }
@@ -22133,7 +22333,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
                     &physics_world,
@@ -22170,6 +22370,15 @@ fn shared_authoritative_react_system(
                         config.combat.bio_nano_zone_vertical_tolerance,
                         eff_strength,
                         eff_secondary_strength,
+                        0.0,
+                        0.0,
+                        0.0,
+                    ),
+                    GrenadeKind::StasisDome => (
+                        GrenadeZoneKind::StasisDome,
+                        aoe_radius * 1.15,
+                        eff_strength.clamp(0.05, 0.50),
+                        0.0,
                         0.0,
                         0.0,
                         0.0,
@@ -22349,14 +22558,17 @@ fn shared_authoritative_react_system(
     }
 
     let mut aoe_bullet_explosions: Vec<(Vec3, Option<usize>, TeamId, f32, f32, BulletVfxSource)> = Vec::new();
+    let mut chrono_detonations: Vec<(Vec3, Option<usize>, TeamId, f32, f32, u32)> = Vec::new();
     let mut spawned_toxic_pools: Vec<ActiveToxicPool> = Vec::new();
     world.bullets_snapshot.clear();
     let bullet_query_groups = CollisionGroups::new(GROUP_SOLDIER, GROUP_WORLD);
 
     for (entity, mut bullet, mut tf) in &mut bullet_query {
         let old_pos = tf.translation;
+        let bullet_time_scale = stasis_dome_time_scale(&world.grenade_zones, old_pos, bullet.owner_team);
+        let bullet_dt = dt * bullet_time_scale;
         if bullet.gravity > 0.0 {
-            bullet.velocity.y -= bullet.gravity * dt;
+            bullet.velocity.y -= bullet.gravity * bullet_dt;
         } else if let Some(h_target) = bullet.homing_target {
             if !bullet.hit_entity_keys.is_empty() {
                 bullet.homing_target = None;
@@ -22423,7 +22635,7 @@ fn shared_authoritative_react_system(
             }
             }
         }
-        let step_vec = bullet.velocity * dt;
+        let step_vec = bullet.velocity * bullet_dt;
         let step_dist = step_vec.length();
         let step_dir = step_vec.normalize_or_zero();
         let new_pos = old_pos + step_vec;
@@ -23448,6 +23660,79 @@ fn shared_authoritative_react_system(
                 end: impact_pos,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 {
+                let echo_target = if enemy_killed {
+                    ChronoEchoTarget::World
+                } else {
+                    ChronoEchoTarget::Hero(enemy_idx)
+                };
+                plant_or_stack_chrono_echo(
+                    &mut world,
+                    echo_target,
+                    impact_pos,
+                    bullet.owner_slot,
+                    bullet.owner_team,
+                    bullet.chrono_echo_delay_secs,
+                    bullet.chrono_echo_base_damage,
+                    bullet.chrono_echo_stack_bonus_pct,
+                    bullet.chrono_echo_max_stacks,
+                    bullet.chrono_echo_aoe_radius,
+                );
+            }
+            if bullet.on_hit_chrono_snap_detonate {
+                collect_chrono_snap_detonations(
+                    &mut world,
+                    ChronoEchoTarget::Hero(enemy_idx),
+                    impact_pos,
+                    bullet.owner_team,
+                    &mut chrono_detonations,
+                );
+            }
+            if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_chrono_rewind_secs > 0.0 {
+                let v_slot = world.players[enemy_idx].slot_index;
+                let cd_rem = world.chrono_rewind_cooldowns.get(&v_slot).copied().unwrap_or(0.0);
+                if cd_rem <= 0.0 {
+                    let cd_set = bullet.on_hit_chrono_rewind_cooldown_secs.max(0.5);
+                    world.chrono_rewind_cooldowns.insert(v_slot, cd_set);
+                    let rewind_s = bullet.on_hit_chrono_rewind_secs;
+                    let (new_reload, new_ammo, new_beam, popup_txt) = {
+                        let victim = &mut world.players[enemy_idx];
+                        let v_w = if victim.active_weapon == ActiveWeaponSlot::Pistol {
+                            victim.hero_pistol
+                        } else {
+                            victim.hero_weapon
+                        };
+                        if let Some(rem) = victim.reload_remaining {
+                            let pushed = (rem + rewind_s).min(v_w.reload_duration_secs.max(rem));
+                            victim.reload_remaining = Some(pushed);
+                            (victim.reload_remaining, victim.ammo_in_mag, victim.beam_charge, format!("REWIND +{:.1}s RELOAD!", rewind_s))
+                        } else if v_w.beam_drain_per_sec > 0.0 {
+                            let drain = v_w.beam_drain_per_sec * rewind_s;
+                            victim.beam_charge = (victim.beam_charge - drain).max(0.0);
+                            victim.ammo_in_mag = victim.beam_charge.ceil() as u32;
+                            (victim.reload_remaining, victim.ammo_in_mag, victim.beam_charge, "TIME REWIND!".to_string())
+                        } else {
+                            let drain_ammo = ((rewind_s / v_w.fire_rate_secs.max(0.08)).round() as u32)
+                                .clamp(1, (v_w.magazine_size / 2).max(1));
+                            victim.ammo_in_mag = victim.ammo_in_mag.saturating_sub(drain_ammo);
+                            if victim.ammo_in_mag == 0 {
+                                victim.reload_remaining = Some(v_w.reload_duration_secs);
+                            }
+                            (victim.reload_remaining, victim.ammo_in_mag, victim.beam_charge, format!("REWIND -{} AMMO!", drain_ammo))
+                        }
+                    };
+                    if v_slot == world.active_slot {
+                        world.reload_remaining = new_reload;
+                        world.ammo_in_mag = new_ammo;
+                        world.beam_charge = new_beam;
+                    }
+                    world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                        pos: impact_pos + Vec3::Y * 2.25,
+                        text: popup_txt,
+                        color_rgb: (0.28, 0.92, 1.0),
+                    });
+                }
+            }
             world.pending_fx.push(GameplayFxEvent::BulletImpact {
                 impact_pos,
                 bullet_dir: step_dir,
@@ -23568,6 +23853,14 @@ fn shared_authoritative_react_system(
                             on_hit_triage_stamina_restore: 0.0,
                             on_hit_triage_cooldown_secs: 0.0,
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -23629,7 +23922,7 @@ fn shared_authoritative_react_system(
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
                     translation: tf.translation,
-                    velocity: bullet.velocity,
+                    velocity: bullet.velocity * bullet_time_scale,
                     vfx_source: bullet.vfx_source.clone(),
                     scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
                         magnetic_charge_ratio: bullet.magnetic_charge_ratio,
@@ -23790,7 +24083,7 @@ fn shared_authoritative_react_system(
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
                     translation: tf.translation,
-                    velocity: bullet.velocity,
+                    velocity: bullet.velocity * bullet_time_scale,
                     vfx_source: bullet.vfx_source.clone(),
                     scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
                         magnetic_charge_ratio: bullet.magnetic_charge_ratio,
@@ -24018,6 +24311,37 @@ fn shared_authoritative_react_system(
                 end: impact_pos,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            {
+                let cid = world.creeps[c_idx].id;
+                if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 {
+                    let echo_target = if creep_killed {
+                        ChronoEchoTarget::World
+                    } else {
+                        ChronoEchoTarget::Creep(cid)
+                    };
+                    plant_or_stack_chrono_echo(
+                        &mut world,
+                        echo_target,
+                        impact_pos,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.chrono_echo_delay_secs,
+                        bullet.chrono_echo_base_damage,
+                        bullet.chrono_echo_stack_bonus_pct,
+                        bullet.chrono_echo_max_stacks,
+                        bullet.chrono_echo_aoe_radius,
+                    );
+                }
+                if bullet.on_hit_chrono_snap_detonate {
+                    collect_chrono_snap_detonations(
+                        &mut world,
+                        ChronoEchoTarget::Creep(cid),
+                        impact_pos,
+                        bullet.owner_team,
+                        &mut chrono_detonations,
+                    );
+                }
+            }
             world.pending_fx.push(GameplayFxEvent::BulletImpact {
                 impact_pos,
                 bullet_dir: step_dir,
@@ -24124,6 +24448,14 @@ fn shared_authoritative_react_system(
                             on_hit_triage_stamina_restore: 0.0,
                             on_hit_triage_cooldown_secs: 0.0,
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -24185,7 +24517,7 @@ fn shared_authoritative_react_system(
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
                     translation: tf.translation,
-                    velocity: bullet.velocity,
+                    velocity: bullet.velocity * bullet_time_scale,
                     vfx_source: bullet.vfx_source.clone(),
                     scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
                         magnetic_charge_ratio: bullet.magnetic_charge_ratio,
@@ -24239,6 +24571,29 @@ fn shared_authoritative_react_system(
                 }
             } else if let Some(&tur_idx) = turret_idx_by_entity.get(&hit_entity) {
                 impact_surface = ImpactSurface::Turret;
+                if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 {
+                    plant_or_stack_chrono_echo(
+                        &mut world,
+                        ChronoEchoTarget::Turret(tur_idx),
+                        impact_pos,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.chrono_echo_delay_secs,
+                        bullet.chrono_echo_base_damage,
+                        bullet.chrono_echo_stack_bonus_pct,
+                        bullet.chrono_echo_max_stacks,
+                        bullet.chrono_echo_aoe_radius,
+                    );
+                }
+                if bullet.on_hit_chrono_snap_detonate {
+                    collect_chrono_snap_detonations(
+                        &mut world,
+                        ChronoEchoTarget::Turret(tur_idx),
+                        impact_pos,
+                        bullet.owner_team,
+                        &mut chrono_detonations,
+                    );
+                }
                 if bullet.aoe_radius <= 0.0 {
                     let (_, destroyed) = apply_damage_to_turret(
                         &mut commands,
@@ -24256,6 +24611,29 @@ fn shared_authoritative_react_system(
                 }
             } else if let Some(&bar_idx) = barracks_idx_by_entity.get(&hit_entity) {
                 impact_surface = ImpactSurface::Building;
+                if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 {
+                    plant_or_stack_chrono_echo(
+                        &mut world,
+                        ChronoEchoTarget::Barracks(bar_idx),
+                        impact_pos,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.chrono_echo_delay_secs,
+                        bullet.chrono_echo_base_damage,
+                        bullet.chrono_echo_stack_bonus_pct,
+                        bullet.chrono_echo_max_stacks,
+                        bullet.chrono_echo_aoe_radius,
+                    );
+                }
+                if bullet.on_hit_chrono_snap_detonate {
+                    collect_chrono_snap_detonations(
+                        &mut world,
+                        ChronoEchoTarget::Barracks(bar_idx),
+                        impact_pos,
+                        bullet.owner_team,
+                        &mut chrono_detonations,
+                    );
+                }
                 if bullet.aoe_radius <= 0.0 {
                     let (_, destroyed) = apply_damage_to_barracks(
                         &mut commands,
@@ -24273,6 +24651,29 @@ fn shared_authoritative_react_system(
                 }
             } else if let Some(&anc_idx) = ancient_idx_by_entity.get(&hit_entity) {
                 impact_surface = ImpactSurface::Building;
+                if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 {
+                    plant_or_stack_chrono_echo(
+                        &mut world,
+                        ChronoEchoTarget::Ancient(anc_idx),
+                        impact_pos,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.chrono_echo_delay_secs,
+                        bullet.chrono_echo_base_damage,
+                        bullet.chrono_echo_stack_bonus_pct,
+                        bullet.chrono_echo_max_stacks,
+                        bullet.chrono_echo_aoe_radius,
+                    );
+                }
+                if bullet.on_hit_chrono_snap_detonate {
+                    collect_chrono_snap_detonations(
+                        &mut world,
+                        ChronoEchoTarget::Ancient(anc_idx),
+                        impact_pos,
+                        bullet.owner_team,
+                        &mut chrono_detonations,
+                    );
+                }
                 if bullet.aoe_radius <= 0.0 {
                     let (_, destroyed) = apply_damage_to_ancient(
                         &mut commands,
@@ -24287,7 +24688,32 @@ fn shared_authoritative_react_system(
                     );
                     target_destroyed = destroyed;
                 }
-            } else if let Some(&t_idx) = target_idx_by_entity.get(&hit_entity) {
+            } else {
+                if bullet.chrono_echo_delay_secs > 0.0 && bullet.chrono_echo_base_damage > 0.0 && !target_idx_by_entity.contains_key(&hit_entity) {
+                    plant_or_stack_chrono_echo(
+                        &mut world,
+                        ChronoEchoTarget::World,
+                        impact_pos + hit_normal.normalize_or_zero() * 0.20,
+                        bullet.owner_slot,
+                        bullet.owner_team,
+                        bullet.chrono_echo_delay_secs,
+                        bullet.chrono_echo_base_damage,
+                        bullet.chrono_echo_stack_bonus_pct,
+                        bullet.chrono_echo_max_stacks,
+                        bullet.chrono_echo_aoe_radius,
+                    );
+                }
+                if bullet.on_hit_chrono_snap_detonate && !target_idx_by_entity.contains_key(&hit_entity) {
+                    collect_chrono_snap_detonations(
+                        &mut world,
+                        ChronoEchoTarget::World,
+                        impact_pos,
+                        bullet.owner_team,
+                        &mut chrono_detonations,
+                    );
+                }
+            }
+            if let Some(&t_idx) = target_idx_by_entity.get(&hit_entity) {
                 let t_key = 4_000_000_u64 + t_idx as u64;
                 if bullet.piercing && bullet.hit_entity_keys.contains(&t_key) {
                     tf.translation = new_pos;
@@ -24476,6 +24902,14 @@ fn shared_authoritative_react_system(
                                 on_hit_triage_stamina_restore: 0.0,
                                 on_hit_triage_cooldown_secs: 0.0,
                                 on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -24493,7 +24927,7 @@ fn shared_authoritative_react_system(
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
                     translation: tf.translation,
-                    velocity: bullet.velocity,
+                    velocity: bullet.velocity * bullet_time_scale,
                     vfx_source: bullet.vfx_source.clone(),
                     scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
                         magnetic_charge_ratio: bullet.magnetic_charge_ratio,
@@ -24684,13 +25118,47 @@ fn shared_authoritative_react_system(
                 world.bullets_snapshot.push(BulletSnapshot {
                     id: bullet.id,
                     translation: tf.translation,
-                    velocity: bullet.velocity,
+                    velocity: bullet.velocity * bullet_time_scale,
                     vfx_source: bullet.vfx_source.clone(),
                     scale_mult: (if bullet.is_shrapnel { 0.46 } else { 1.0 }) * (1.0 + bullet.magnetic_charge_stacks as f32 * config.fx.magnetic_lock_vfx.bullet_scale_per_stack),
                         magnetic_charge_ratio: bullet.magnetic_charge_ratio,
                 });
             }
         }
+    }
+
+    for (pos, owner_slot, owner_team, dmg, aoe_radius, stacks) in chrono_detonations {
+        apply_aoe_explosion(
+            &mut commands,
+            &config,
+            &items_cfg,
+            &mut world,
+            &target_entity_by_idx,
+            &turret_entity_by_idx,
+            &barracks_entity_by_idx,
+            &ancient_entity_by_idx,
+            pos,
+            owner_slot,
+            owner_team,
+            dmg,
+            aoe_radius,
+            None,
+        );
+        world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+            pos,
+            aoe_radius,
+            grenade_kind: GrenadeKind::StasisDome,
+            in_water: false,
+            water_y: pos.y,
+            trauma_add: config.combat.shot_fire_trauma_add * (0.8 + stacks as f32 * 0.25),
+            trauma_max: config.combat.shot_fire_trauma_max,
+            weapon_source: None,
+        });
+        world.pending_fx.push(GameplayFxEvent::CombatPopup {
+            pos: pos + Vec3::Y * 1.9,
+            text: format!("SNAP ECHO x{} ({:.0})!", stacks, dmg),
+            color_rgb: (0.35, 0.95, 1.0),
+        });
     }
 
     for (pos, owner_slot, owner_team, dmg, aoe_radius, vfx_source) in aoe_bullet_explosions {
@@ -25749,6 +26217,119 @@ fn shared_authoritative_react_system(
         })
         .collect();
     world.grenade_zones = active_gzones;
+
+    // به‌روزرسانی کول‌داون بازگشت زمان پیستول Chrono-Snap
+    world.chrono_rewind_cooldowns.retain(|_, rem| {
+        *rem -= dt;
+        *rem > 0.0
+    });
+
+    // به‌روزرسانی پژواک‌های زمانی (Delay-Rift Echoes): پیگیری هدف، انفجار خودکار پس از پایان تایمر یا مرگ هدف
+    if !world.chrono_echoes.is_empty() {
+        let mut echoes = std::mem::take(&mut world.chrono_echoes);
+        let mut expired_echoes: Vec<(Vec3, Option<usize>, TeamId, f32, f32, u32)> = Vec::new();
+        let mut kept_echoes: Vec<ActiveChronoEcho> = Vec::with_capacity(echoes.len());
+        for mut echo in echoes.drain(..) {
+            echo.remaining_secs -= dt;
+            let mut target_dead = false;
+            match echo.target {
+                ChronoEchoTarget::Hero(p_idx) => {
+                    if let Some(p) = world.players.get(p_idx) {
+                        if p.is_dead {
+                            target_dead = true;
+                        } else {
+                            echo.pos = p.soldier_pos + Vec3::Y * 1.15;
+                        }
+                    } else {
+                        target_dead = true;
+                    }
+                }
+                ChronoEchoTarget::Creep(cid) => {
+                    if let Some(c) = world.creeps.iter().find(|c| c.id == cid) {
+                        if c.is_dead {
+                            target_dead = true;
+                        } else {
+                            echo.pos = c.pos + Vec3::Y * 0.95;
+                        }
+                    } else {
+                        target_dead = true;
+                    }
+                }
+                ChronoEchoTarget::Turret(idx) => {
+                    if let Some(t) = world.turrets.get(idx) {
+                        if t.is_dead { target_dead = true; }
+                    } else { target_dead = true; }
+                }
+                ChronoEchoTarget::Barracks(idx) => {
+                    if let Some(b) = world.barracks.get(idx) {
+                        if b.is_dead { target_dead = true; }
+                    } else { target_dead = true; }
+                }
+                ChronoEchoTarget::Ancient(idx) => {
+                    if let Some(a) = world.ancients.get(idx) {
+                        if a.is_dead { target_dead = true; }
+                    } else { target_dead = true; }
+                }
+                ChronoEchoTarget::World => {}
+            }
+            if echo.remaining_secs <= 0.0 || target_dead {
+                let dmg = echo.compute_detonation_damage();
+                expired_echoes.push((echo.pos, echo.owner_slot, echo.owner_team, dmg, echo.aoe_radius, echo.stacks));
+            } else {
+                world.grenade_zones_snapshot.push(GrenadeZoneSnapshot {
+                    id: echo.id,
+                    kind: GrenadeZoneKind::ChronoEcho,
+                    pos: echo.pos,
+                    radius: echo.aoe_radius,
+                    height: 1.0,
+                    thickness: 0.0,
+                    yaw: 0.0,
+                    hp: echo.stacks as f32,
+                    max_hp: echo.max_stacks as f32,
+                    remaining_secs: echo.remaining_secs,
+                    total_duration: echo.total_delay,
+                    owner_team: echo.owner_team,
+                });
+                kept_echoes.push(echo);
+            }
+        }
+        world.chrono_echoes = kept_echoes;
+        for (pos, owner_slot, owner_team, dmg, aoe_radius, stacks) in expired_echoes {
+            apply_aoe_explosion(
+                &mut commands,
+                &config,
+                &items_cfg,
+                &mut world,
+                &target_entity_by_idx,
+                &turret_entity_by_idx,
+                &barracks_entity_by_idx,
+                &ancient_entity_by_idx,
+                pos,
+                owner_slot,
+                owner_team,
+                dmg,
+                aoe_radius,
+                None,
+            );
+            world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
+                pos,
+                aoe_radius,
+                grenade_kind: GrenadeKind::StasisDome,
+                in_water: false,
+                water_y: pos.y,
+                trauma_add: config.combat.shot_fire_trauma_add * (0.65 + stacks as f32 * 0.2),
+                trauma_max: config.combat.shot_fire_trauma_max,
+                weapon_source: None,
+            });
+            if stacks >= 2 {
+                world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                    pos: pos + Vec3::Y * 1.85,
+                    text: format!("ECHO x{} ({:.0})!", stacks, dmg),
+                    color_rgb: (0.45, 0.85, 1.0),
+                });
+            }
+        }
+    }
 
     for (idx, target) in world.targets.iter_mut().enumerate() {
         if target.is_dead {
@@ -28022,6 +28603,14 @@ fn step_lane_creeps_system(
                             on_hit_triage_stamina_restore: 0.0,
                             on_hit_triage_cooldown_secs: 0.0,
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -28156,6 +28745,14 @@ fn step_lane_creeps_system(
                             on_hit_triage_stamina_restore: 0.0,
                             on_hit_triage_cooldown_secs: 0.0,
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -29226,6 +29823,14 @@ fn step_turrets_system(
                         on_hit_triage_stamina_restore: 0.0,
                         on_hit_triage_cooldown_secs: 0.0,
                         on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -29357,6 +29962,14 @@ fn step_turrets_system(
                             on_hit_triage_stamina_restore: 0.0,
                             on_hit_triage_cooldown_secs: 0.0,
                             on_hit_triage_enemy_cd_refund_secs: 0.0,
+                        chrono_echo_delay_secs: 0.0,
+                        chrono_echo_base_damage: 0.0,
+                        chrono_echo_stack_bonus_pct: 0.0,
+                        chrono_echo_max_stacks: 0,
+                        chrono_echo_aoe_radius: 0.0,
+                        on_hit_chrono_snap_detonate: false,
+                        on_hit_chrono_rewind_secs: 0.0,
+                        on_hit_chrono_rewind_cooldown_secs: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,

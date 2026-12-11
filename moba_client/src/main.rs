@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -3461,6 +3461,8 @@ enum GrenadeZoneVisualHandle {
     GravityVortex(Handle<VortexZoneMaterial>),
     TectonicWall(Handle<TectonicWallMaterial>),
     BioNano(Handle<BioNanoZoneMaterial>),
+    StasisDome(Handle<StasisDomeMaterial>),
+    ChronoEcho(Handle<ChronoEchoMaterial>),
 }
 
 #[derive(Component)]
@@ -3477,6 +3479,8 @@ struct GrenadeZoneMaterials<'w> {
     vortex_mats: ResMut<'w, Assets<VortexZoneMaterial>>,
     wall_mats: ResMut<'w, Assets<TectonicWallMaterial>>,
     bionano_mats: ResMut<'w, Assets<BioNanoZoneMaterial>>,
+    stasis_mats: ResMut<'w, Assets<StasisDomeMaterial>>,
+    chrono_echo_mats: ResMut<'w, Assets<ChronoEchoMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -3614,6 +3618,28 @@ fn sync_grenade_zones_visual_system(
                     if let Some(mut mat) = zone_mats.bionano_mats.get_mut(mat_h) {
                         mat.uniforms.params.x = t_secs;
                         mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::StasisDome(mat_h) => {
+                    let breathe = 1.0 + 0.015 * (t_secs * 3.2 + snap.id as f32).sin();
+                    tf.translation = snap.pos + Vec3::Y * 0.85;
+                    tf.scale = Vec3::splat(snap.radius * breathe);
+                    if let Some(mut mat) = zone_mats.stasis_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                    }
+                }
+                GrenadeZoneVisualHandle::ChronoEcho(mat_h) => {
+                    let stacks_norm = (snap.hp / snap.max_hp.max(1.0)).clamp(0.15, 1.0);
+                    let urgency = (1.0 - frac).clamp(0.0, 1.0);
+                    let pulse = 1.0 + (0.08 + 0.16 * urgency) * (t_secs * (6.0 + 18.0 * urgency)).sin();
+                    let base_r = 0.58 + stacks_norm * 0.65;
+                    tf.translation = snap.pos;
+                    tf.scale = Vec3::splat(base_r * pulse);
+                    if let Some(mut mat) = zone_mats.chrono_echo_mats.get_mut(mat_h) {
+                        mat.uniforms.params.x = t_secs;
+                        mat.uniforms.params.y = frac;
+                        mat.uniforms.params.z = stacks_norm;
                     }
                 }
             }
@@ -3808,6 +3834,57 @@ fn sync_grenade_zones_visual_system(
                         color: Color::srgb(hc.0, hc.1, hc.2),
                         intensity: 175_000.0,
                         range: (snap.radius * 2.1).clamp(6.0, 18.0),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::StasisDome => {
+                let mat_h = zone_mats.stasis_mats.add(StasisDomeMaterial {
+                    uniforms: StasisDomeUniforms {
+                        core_color: Vec4::new(0.14, 0.86, 1.0, 1.0),
+                        rim_color: Vec4::new(0.62, 0.34, 1.0, 1.0),
+                        params: Vec4::new(t_secs, 1.0, seed, 2.6),
+                    },
+                });
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::StasisDome(mat_h.clone()),
+                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(36, 20))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos + Vec3::Y * 0.85)
+                        .with_scale(Vec3::splat(snap.radius)),
+                    PointLight {
+                        color: Color::srgb(0.22, 0.86, 1.0),
+                        intensity: 210_000.0,
+                        range: (snap.radius * 2.4).clamp(8.0, 22.0),
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    NotShadowCaster,
+                ));
+            }
+            GrenadeZoneKind::ChronoEcho => {
+                let stacks_norm = (snap.hp / snap.max_hp.max(1.0)).clamp(0.15, 1.0);
+                let mat_h = zone_mats.chrono_echo_mats.add(ChronoEchoMaterial {
+                    uniforms: ChronoEchoUniforms {
+                        core_color: Vec4::new(0.20, 0.92, 1.0, 1.0),
+                        accent_color: Vec4::new(1.0, 0.78, 0.24, 1.0),
+                        params: Vec4::new(t_secs, 1.0, stacks_norm, 3.2),
+                    },
+                });
+                let base_r = 0.58 + stacks_norm * 0.65;
+                commands.spawn((
+                    GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                    GrenadeZoneVisualHandle::ChronoEcho(mat_h.clone()),
+                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(24, 14))),
+                    MeshMaterial3d(mat_h),
+                    Transform::from_translation(snap.pos).with_scale(Vec3::splat(base_r)),
+                    PointLight {
+                        color: Color::srgb(0.30, 0.92, 1.0),
+                        intensity: 110_000.0,
+                        range: 6.5,
                         shadow_maps_enabled: false,
                         ..default()
                     },
@@ -12008,6 +12085,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::RicochetRail => ("RIC", Color::srgb(0.64, 0.30, 1.0)),
         WeaponKind::FractureBoulder => ("RCK", Color::srgb(0.96, 0.68, 0.26)),
         WeaponKind::DualImpactDart => ("BIO", Color::srgb(0.18, 0.96, 0.68)),
+        WeaponKind::DelayRift => ("CHR", Color::srgb(0.24, 0.90, 1.0)),
     }
 }
 
@@ -13081,6 +13159,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::RicochetRail => "TACTICIAN  |  RICOCHET RAIL",
         WeaponKind::FractureBoulder => "TANK  |  BOULDER",
         WeaponKind::DualImpactDart => "SUPPORT  |  BIO DART",
+        WeaponKind::DelayRift => "CONTROLLER  |  DELAY-RIFT",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -13246,6 +13325,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
                 w.damage, w.ally_heal_amount, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
+        WeaponKind::DelayRift => (
+            "DELAY-RIFT CARBINE".to_string(),
+            format!(
+                "Light impact ({:.0} dmg) plants a Temporal Echo that bursts after {:.1}s ({:.0} base AoE dmg, stacks x{} for +{:.0}%/stack).\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.chrono_echo_delay_secs, w.chrono_echo_base_damage, w.chrono_echo_max_stacks, w.chrono_echo_stack_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
         WeaponKind::Pistol => (
             "STANDARD SIDEARM".to_string(),
             format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
@@ -13298,6 +13384,17 @@ fn describe_custom_pistol_ability(
                 p.on_hit_stamina_drain, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
             ),
             format!("Lvl 1 -> 25: -{:.0} -> -{:.0} Stamina/Hit (Cap {:.0})", p.on_hit_stamina_drain, l25, p.on_hit_stamina_drain_max),
+        )
+    } else if p.on_hit_chrono_snap_detonate || p.on_hit_chrono_rewind_secs > 0.0 {
+        (
+            "CHRONO-SNAP PISTOL",
+            "SNAP",
+            "Detonates all Temporal Echoes immediately & rewinds enemy reload/ammo.",
+            format!(
+                "Instantly triggers all stacked Delay-Rift Echoes on hit & rewinds enemy weapon reload/ammo by {:.1}s (CD {:.1}s).\nDmg: {:.0} | Mag: {} | Rate: {:.2}s",
+                p.on_hit_chrono_rewind_secs, p.on_hit_chrono_rewind_cooldown_secs, p.damage, p.magazine_size, p.fire_rate_secs
+            ),
+            format!("Instant Echo Detonation | Rewind {:.1}s", p.on_hit_chrono_rewind_secs),
         )
     } else if p.on_hit_blast_mark_damage_per_stack > 0.0 {
         let l1_tot = p.on_hit_blast_mark_damage_per_stack * p.on_hit_blast_mark_max_stacks as f32;
@@ -14130,6 +14227,7 @@ fn match_overlay_ui_system(
                     GrenadeKind::GravityVortex => format!("Pulls enemies inward at {:.1}m/s for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
                     GrenadeKind::TectonicWall => format!("Raises a {:.0} HP stone barrier ({:.1}m wide) for {:.1}s.", h.grenade.effect_strength, h.grenade.aoe_radius * 2.0, h.grenade.effect_duration_secs),
                     GrenadeKind::BioNano => format!("Heals allies +{:.0} HP/s & applies -{:.0}% Anti-Heal to foes for {:.1}s.", h.grenade.effect_strength, h.grenade.secondary_effect_strength * 100.0, h.grenade.effect_duration_secs),
+                    GrenadeKind::StasisDome => format!("Temporal dome slows enemy bullets & grenades to {:.0}% speed for {:.1}s ({:.1}m AoE).", h.grenade.effect_strength * 100.0, h.grenade.effect_duration_secs, h.grenade.aoe_radius),
                 };
 
                 let env_tooltip_body = format!(

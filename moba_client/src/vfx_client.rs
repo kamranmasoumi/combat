@@ -524,6 +524,64 @@ impl Material for BioNanoZoneMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct StasisDomeUniforms {
+    pub core_color: Vec4,
+    pub rim_color: Vec4,
+    // x = time_secs, y = remaining_ratio (1 -> 0), z = seed, w = glow_intensity
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct StasisDomeMaterial {
+    #[uniform(0)]
+    pub uniforms: StasisDomeUniforms,
+}
+
+impl Material for StasisDomeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_stasis_dome.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct ChronoEchoUniforms {
+    pub core_color: Vec4,
+    pub accent_color: Vec4,
+    // x = time_secs, y = remaining_ratio (1 -> 0), z = stacks_norm (0..1), w = glow_intensity
+    pub params: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct ChronoEchoMaterial {
+    #[uniform(0)]
+    pub uniforms: ChronoEchoUniforms,
+}
+
+impl Material for ChronoEchoMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_chrono_echo.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -1230,6 +1288,8 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<VortexZoneMaterial>::default())
             .add_plugins(MaterialPlugin::<TectonicWallMaterial>::default())
             .add_plugins(MaterialPlugin::<BioNanoZoneMaterial>::default())
+            .add_plugins(MaterialPlugin::<StasisDomeMaterial>::default())
+            .add_plugins(MaterialPlugin::<ChronoEchoMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
@@ -3460,6 +3520,7 @@ fn process_vfx_events_system(
                         GrenadeKind::GravityVortex => (ge.vortex_core_rgb, ge.vortex_ring_rgb, 1.30, 620_000.0, false, true),
                         GrenadeKind::TectonicWall => (ge.wall_crack_rgb, ge.wall_stone_rgb, 1.35, 540_000.0, true, false),
                         GrenadeKind::BioNano => (ge.bionano_heal_rgb, ge.bionano_antiheal_rgb, 1.30, 520_000.0, false, true),
+                        GrenadeKind::StasisDome => ((0.20, 0.88, 1.0), (0.62, 0.36, 1.0), 1.35, 580_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -9466,6 +9527,7 @@ pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32,
         GrenadeKind::GravityVortex => ge.vortex_core_rgb,
         GrenadeKind::TectonicWall => ge.wall_crack_rgb,
         GrenadeKind::BioNano => ge.bionano_heal_rgb,
+        GrenadeKind::StasisDome => (0.20, 0.88, 1.0),
     }
 }
 

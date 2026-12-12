@@ -17281,6 +17281,7 @@ fn spawn_kill_announcement_banner_ui(commands: &mut Commands, config: &GameConfi
                 // تیتر اصلی بزرگ و پرانرژی (FIRST BLOOD! / DOUBLE KILL! / RAMPAGE!!!)
                 card.spawn((
                     KillAnnouncementTitleText,
+                    UiTransform::default(),
                     Pickable::IGNORE,
                     Text::new(""),
                     TextFont {
@@ -17397,7 +17398,13 @@ struct KillBannerUiQueries<'w, 's> {
     title_q: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor, &'static mut TextShadow),
+        (
+            &'static mut Text,
+            &'static mut TextFont,
+            &'static mut TextColor,
+            &'static mut TextShadow,
+            &'static mut UiTransform,
+        ),
         (
             With<KillAnnouncementTitleText>,
             Without<KillAnnouncementSubtitleKiller>,
@@ -17610,20 +17617,23 @@ fn update_kill_announcement_banner_system(
         bb_bg.0 = Color::srgba(g_rgb.0, g_rgb.1, g_rgb.2, alpha * (0.70 + 0.30 * pulse_wave));
     }
 
-    if let Ok((mut txt, mut tfont, mut tcol, mut tshadow)) = ui.title_q.single_mut() {
+    if let Ok((mut txt, mut tfont, mut tcol, mut tshadow, mut ui_tf)) = ui.title_q.single_mut() {
         if *last_gen != queue.generation {
             **txt = if active.kind == KillAnnouncementKind::Rampage && active.multi_kill_count > 5 {
                 format!("{} (x{})", tier.title, active.multi_kill_count)
             } else {
                 tier.title.clone()
             };
+            // سایز فونت فقط یک بار به ازای هر بنر تنظیم می‌شود تا FontAtlas در VRAM نشت نکند!
+            tfont.font_size = FontSize::Px(tier.font_size_px.round().clamp(14.0, 96.0));
+            if let Some(ref fh) = font_handle_opt {
+                tfont.font = fh.clone().into();
+            } else {
+                tfont.font = default();
+            }
         }
-        tfont.font_size = FontSize::Px((tier.font_size_px * total_scale).clamp(14.0, 160.0));
-        if let Some(ref fh) = font_handle_opt {
-            tfont.font = fh.clone().into();
-        } else {
-            tfont.font = default();
-        }
+        // انیمیشن مقیاس با UiTransform روی GPU (صفر بایت تخصیص تکسچر جدید!)
+        ui_tf.scale = Vec2::splat(total_scale.clamp(0.4, 2.2));
         tcol.0 = Color::srgba(live_r, live_g, live_b, alpha);
         let shadow_spread = 3.0 + pulse_wave * 3.5;
         tshadow.offset = Vec2::new(shake_x * 0.15, shadow_spread);
@@ -17633,8 +17643,8 @@ fn update_kill_announcement_banner_system(
     if let Ok((mut txt, mut tfont, mut tcol)) = ui.sub_killer_q.single_mut() {
         if *last_gen != queue.generation {
             **txt = active.killer_name.clone();
+            tfont.font_size = FontSize::Px(tier.subtitle_font_size_px.round());
         }
-        tfont.font_size = FontSize::Px(tier.subtitle_font_size_px);
         let kc = kill_feed_team_color(active.killer_team).to_srgba();
         tcol.0 = Color::srgba(kc.red, kc.green, kc.blue, alpha);
     }
@@ -17645,15 +17655,15 @@ fn update_kill_announcement_banner_system(
                 KillAnnouncementKind::Rampage => "IS ON A RAMPAGE OVER".to_string(),
                 _ => "ELIMINATED".to_string(),
             };
+            tfont.font_size = FontSize::Px((tier.subtitle_font_size_px * 0.85).round().max(11.0));
         }
-        tfont.font_size = FontSize::Px((tier.subtitle_font_size_px * 0.85).max(11.0));
         tcol.0 = Color::srgba(0.92, 0.94, 0.98, alpha * 0.90);
     }
     if let Ok((mut txt, mut tfont, mut tcol)) = ui.sub_victim_q.single_mut() {
         if *last_gen != queue.generation {
             **txt = active.victim_name.clone();
+            tfont.font_size = FontSize::Px(tier.subtitle_font_size_px.round());
         }
-        tfont.font_size = FontSize::Px(tier.subtitle_font_size_px);
         let vc = kill_feed_team_color(active.victim_team).to_srgba();
         tcol.0 = Color::srgba(vc.red, vc.green, vc.blue, alpha);
     }
@@ -22549,6 +22559,7 @@ struct AudioTransitionTracker {
 fn sync_audio_context_system(
     mut p: AudioSyncStateParams,
     mut tr: Local<AudioTransitionTracker>,
+    mut vfx_q: ResMut<VfxEventQueue>,
 ) {
     let in_game = p.match_flow.is_in_game();
     p.audio_ctx.in_game = in_game;
@@ -22733,8 +22744,17 @@ fn sync_audio_context_system(
     } else {
         for (i, t) in p.latest_turrets.0.iter().enumerate() {
             if t.is_dead && !tr.prev_dead_turrets[i] {
-                p.audio_q.0.push(ClientAudioEvent::TurretDestroyed {
-                    pos: p.config.map.turrets[i].model_transform.location_vec(),
+                let pos = p.config.map.turrets[i].model_transform.location_vec();
+                let team_color_rgb = if p.config.map.turrets[i].team == TeamId::Dawn {
+                    (0.18, 0.94, 0.82)
+                } else {
+                    (1.0, 0.28, 0.14)
+                };
+                p.audio_q.0.push(ClientAudioEvent::TurretDestroyed { pos });
+                vfx_q.0.push(ClientVfxEvent::StructureDestroyed {
+                    pos,
+                    is_barrack: false,
+                    team_color_rgb,
                 });
             }
             tr.prev_dead_turrets[i] = t.is_dead;
@@ -22746,8 +22766,17 @@ fn sync_audio_context_system(
     } else {
         for (i, b) in p.latest_barracks.0.iter().enumerate() {
             if b.is_dead && !tr.prev_dead_barracks[i] {
-                p.audio_q.0.push(ClientAudioEvent::BuildingDestroyed {
-                    pos: p.config.map.barracks[i].model_transform.location_vec(),
+                let pos = p.config.map.barracks[i].model_transform.location_vec();
+                let team_color_rgb = if p.config.map.barracks[i].team == TeamId::Dawn {
+                    (0.18, 0.94, 0.82)
+                } else {
+                    (1.0, 0.28, 0.14)
+                };
+                p.audio_q.0.push(ClientAudioEvent::BuildingDestroyed { pos });
+                vfx_q.0.push(ClientVfxEvent::StructureDestroyed {
+                    pos,
+                    is_barrack: true,
+                    team_color_rgb,
                 });
             }
             tr.prev_dead_barracks[i] = b.is_dead;

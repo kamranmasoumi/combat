@@ -836,6 +836,57 @@ impl Material for CampBonfireVfxMaterial {
     }
 }
 
+#[derive(ShaderType, Debug, Clone)]
+pub struct StructureDestructionUniforms {
+    /// x = time_secs, y = part (0=fireball, 1=shockwave, 2=smoke, 3=3D debris, 4=crater), z = progress (0..1), w = seed
+    pub params: Vec4,
+    pub core_color: Vec4,
+    pub fire_color: Vec4,
+    pub team_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct StructureDestructionVfxMaterial {
+    #[uniform(0)]
+    pub uniforms: StructureDestructionUniforms,
+}
+
+impl Material for StructureDestructionVfxMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_structure_destruction.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct StructureDebrisMaterial {
+    #[uniform(0)]
+    pub uniforms: StructureDestructionUniforms,
+}
+
+impl Material for StructureDebrisMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_structure_destruction.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct FlameBeamMaterial {
     #[uniform(0)]
@@ -980,6 +1031,90 @@ impl Material for PistolBulletMaterial {
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct ChronoBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for ChronoBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_chrono_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct HarpoonBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for HarpoonBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_harpoon_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SwarmBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for SwarmBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_swarm_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct EclipseBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for EclipseBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_eclipse_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
     }
 }
 
@@ -1220,6 +1355,10 @@ pub enum BulletMaterialHandle {
     Dart(Handle<DartBulletMaterial>),
     Pistol(Handle<PistolBulletMaterial>),
     Kinetic(Handle<KineticBulletMaterial>),
+    Chrono(Handle<ChronoBulletMaterial>),
+    Harpoon(Handle<HarpoonBulletMaterial>),
+    Swarm(Handle<SwarmBulletMaterial>),
+    Eclipse(Handle<EclipseBulletMaterial>),
 }
 
 #[derive(Clone)]
@@ -1302,6 +1441,18 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Kinetic(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Chrono(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Harpoon(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Swarm(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Eclipse(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
         }
@@ -1393,6 +1544,11 @@ pub enum ClientVfxEvent {
     GrenadeIntercepted {
         pos: Vec3,
         grenade_kind: GrenadeKind,
+    },
+    StructureDestroyed {
+        pos: Vec3,
+        is_barrack: bool,
+        team_color_rgb: (f32, f32, f32),
     },
 }
 
@@ -1554,12 +1710,18 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<BlackoutNearsightMaterial>::default())
             .add_plugins(MaterialPlugin::<CampBonfireSolidMaterial>::default())
             .add_plugins(MaterialPlugin::<CampBonfireVfxMaterial>::default())
+            .add_plugins(MaterialPlugin::<StructureDestructionVfxMaterial>::default())
+            .add_plugins(MaterialPlugin::<StructureDebrisMaterial>::default())
             .add_plugins(MaterialPlugin::<BladeBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<GravitonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BoulderBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<DartBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<PistolBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<KineticBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<ChronoBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<HarpoonBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<SwarmBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<EclipseBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
             .add_plugins(MaterialPlugin::<MuzzleFlashMaterial>::default())
             .add_plugins(MaterialPlugin::<ShockwaveRingMaterial>::default())
@@ -1614,6 +1776,8 @@ impl Plugin for MobaVfxPlugin {
             .init_resource::<WeatherVfxState>()
             .init_resource::<BulletShaderPrewarmState>()
             .init_resource::<CampBonfireMaterials>()
+            .init_resource::<StructureDestructionVfxQueue>()
+            .init_resource::<StructureDebrisMeshBank>()
             .add_systems(
                 Startup,
                 (
@@ -1621,11 +1785,16 @@ impl Plugin for MobaVfxPlugin {
                     init_bullet_vfx_registry_system,
                     init_river_biome_foliage_system,
                     init_camp_bonfires_system,
+                    init_structure_debris_mesh_bank_system,
                 ),
             )
             .add_systems(
                 OnExit(crate::pregame_ui::AppScreenState::InGame),
-                (cleanup_ingame_vfx_on_exit_system, cleanup_soul_orb_vfx_on_exit_system),
+                (
+                    cleanup_ingame_vfx_on_exit_system,
+                    cleanup_soul_orb_vfx_on_exit_system,
+                    cleanup_structure_destruction_vfx_on_exit_system,
+                ),
             )
             .add_systems(
                 Update,
@@ -1659,11 +1828,21 @@ impl Plugin for MobaVfxPlugin {
                 (
                     sync_soul_orbs_vfx_system,
                     update_soul_orb_burst_vfx_system,
+                    update_structure_destruction_vfx_system,
                 )
                     .chain()
                     .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
             );
     }
+}
+
+#[derive(SystemParam)]
+struct NewHeroBulletMats<'w> {
+    kinetic_mats: ResMut<'w, Assets<KineticBulletMaterial>>,
+    chrono_mats: ResMut<'w, Assets<ChronoBulletMaterial>>,
+    harpoon_mats: ResMut<'w, Assets<HarpoonBulletMaterial>>,
+    swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
+    eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1684,8 +1863,19 @@ fn register_bullet_profile(
     boulder_mats: &mut Assets<BoulderBulletMaterial>,
     dart_mats: &mut Assets<DartBulletMaterial>,
     pistol_mats: &mut Assets<PistolBulletMaterial>,
-    kinetic_mats: &mut Assets<KineticBulletMaterial>,
+    new_mats: &mut NewHeroBulletMats,
 ) {
+    let is_pistol_f = if matches!(
+        source,
+        BulletVfxSource::Hero {
+            weapon_kind: WeaponKind::Pistol,
+            ..
+        }
+    ) {
+        1.0
+    } else {
+        0.0
+    };
     let uniforms = BulletShaderUniforms {
         core_color: Vec4::new(
             profile.core_color_rgb.0,
@@ -1699,7 +1889,7 @@ fn register_bullet_profile(
             profile.edge_color_rgb.2,
             1.0,
         ),
-        params: Vec4::new(0.0, profile.bloom_intensity, profile.pulse_speed, 0.0),
+        params: Vec4::new(0.0, profile.bloom_intensity, profile.pulse_speed, is_pistol_f),
     };
 
     let mesh = if matches!(
@@ -1777,7 +1967,19 @@ fn register_bullet_profile(
             BulletMaterialHandle::Pistol(pistol_mats.add(PistolBulletMaterial { uniforms }))
         }
         "shaders/vfx_kinetic_bullet.wesl" => {
-            BulletMaterialHandle::Kinetic(kinetic_mats.add(KineticBulletMaterial { uniforms }))
+            BulletMaterialHandle::Kinetic(new_mats.kinetic_mats.add(KineticBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_chrono_bullet.wesl" => {
+            BulletMaterialHandle::Chrono(new_mats.chrono_mats.add(ChronoBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_harpoon_bullet.wesl" => {
+            BulletMaterialHandle::Harpoon(new_mats.harpoon_mats.add(HarpoonBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_swarm_bullet.wesl" => {
+            BulletMaterialHandle::Swarm(new_mats.swarm_mats.add(SwarmBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_eclipse_bullet.wesl" => {
+            BulletMaterialHandle::Eclipse(new_mats.eclipse_mats.add(EclipseBulletMaterial { uniforms }))
         }
         other => panic!(
             "خطای بحرانی VFX: فایل شیدر '{}' در config.ron شناخته شده نیست!",
@@ -1807,7 +2009,7 @@ fn init_bullet_vfx_registry_system(
     mut boulder_mats: ResMut<Assets<BoulderBulletMaterial>>,
     mut dart_mats: ResMut<Assets<DartBulletMaterial>>,
     mut pistol_mats: ResMut<Assets<PistolBulletMaterial>>,
-    mut kinetic_mats: ResMut<Assets<KineticBulletMaterial>>,
+    mut new_mats: NewHeroBulletMats,
 ) {
     registry.graviton_charged_mats.clear();
     if let Some(grav_hero) = config.heroes.iter().find(|h| h.id == "hero_graviton_warden") {
@@ -1854,7 +2056,7 @@ fn init_bullet_vfx_registry_system(
             &mut boulder_mats,
             &mut dart_mats,
             &mut pistol_mats,
-            &mut kinetic_mats,
+            &mut new_mats,
         );
         register_bullet_profile(
             &mut registry,
@@ -1876,7 +2078,7 @@ fn init_bullet_vfx_registry_system(
             &mut boulder_mats,
             &mut dart_mats,
             &mut pistol_mats,
-            &mut kinetic_mats,
+            &mut new_mats,
         );
     }
 
@@ -1897,7 +2099,7 @@ fn init_bullet_vfx_registry_system(
         &mut boulder_mats,
         &mut dart_mats,
         &mut pistol_mats,
-        &mut kinetic_mats,
+        &mut new_mats,
     );
 
     register_bullet_profile(
@@ -1917,7 +2119,7 @@ fn init_bullet_vfx_registry_system(
         &mut boulder_mats,
         &mut dart_mats,
         &mut pistol_mats,
-        &mut kinetic_mats,
+        &mut new_mats,
     );
 
     let rd = &config.neutral_camps.roshan_dragon;
@@ -4170,6 +4372,21 @@ fn process_vfx_events_system(
                     }
                 });
             }
+            ClientVfxEvent::StructureDestroyed {
+                pos,
+                is_barrack,
+                team_color_rgb,
+            } => {
+                commands.queue(move |world: &mut World| {
+                    if let Some(mut q) = world.get_resource_mut::<StructureDestructionVfxQueue>() {
+                        q.0.push(PendingStructureDestruction {
+                            pos,
+                            is_barrack,
+                            team_color_rgb,
+                        });
+                    }
+                });
+            }
             ClientVfxEvent::StaminaDrainSplash { pos, dir } => {
                 let sd = &config.fx.stamina_drain_vfx;
 
@@ -4294,6 +4511,10 @@ struct ExtraBulletLifetimeMaterials<'w> {
     flame_mats: ResMut<'w, Assets<FlameBulletMaterial>>,
     blade_mats: ResMut<'w, Assets<BladeBulletMaterial>>,
     boulder_mats: ResMut<'w, Assets<BoulderBulletMaterial>>,
+    chrono_mats: ResMut<'w, Assets<ChronoBulletMaterial>>,
+    harpoon_mats: ResMut<'w, Assets<HarpoonBulletMaterial>>,
+    swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
+    eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
 }
 
 #[derive(SystemParam)]
@@ -4303,6 +4524,10 @@ struct ExtraBulletLifetimeQueries<'w, 's> {
     flame_active_q: Query<'w, 's, (), With<MeshMaterial3d<FlameBulletMaterial>>>,
     blade_active_q: Query<'w, 's, (), With<MeshMaterial3d<BladeBulletMaterial>>>,
     boulder_active_q: Query<'w, 's, (), With<MeshMaterial3d<BoulderBulletMaterial>>>,
+    chrono_active_q: Query<'w, 's, (), With<MeshMaterial3d<ChronoBulletMaterial>>>,
+    harpoon_active_q: Query<'w, 's, (), With<MeshMaterial3d<HarpoonBulletMaterial>>>,
+    swarm_active_q: Query<'w, 's, (), With<MeshMaterial3d<SwarmBulletMaterial>>>,
+    eclipse_active_q: Query<'w, 's, (), With<MeshMaterial3d<EclipseBulletMaterial>>>,
 }
 
 #[derive(SystemParam)]
@@ -4556,6 +4781,26 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = t;
         }
     }
+    if !extra_q.chrono_active_q.is_empty() {
+        for (_, mat) in extra_mats.chrono_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.harpoon_active_q.is_empty() {
+        for (_, mat) in extra_mats.harpoon_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.swarm_active_q.is_empty() {
+        for (_, mat) in extra_mats.swarm_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.eclipse_active_q.is_empty() {
+        for (_, mat) in extra_mats.eclipse_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
     if !q.portal_active_q.is_empty() {
         for (_, mat) in mats.teleport_portal_materials.iter_mut() {
             mat.uniforms.params.x = t;
@@ -4782,7 +5027,7 @@ pub fn build_canyon_terrain_and_river_meshes(
         let mut lo_p = a;
         let mut hi_p = b;
         let mut lo_d = da;
-        let mut hi_d = db;
+        let hi_d = db;
         // گام اول: درون‌یابی خطی
         let denom = hi_d - lo_d;
         let t0 = if denom.abs() > 1e-6 {
@@ -4798,7 +5043,7 @@ pub fn build_canyon_terrain_and_river_meshes(
                 lo_d = md;
             } else {
                 hi_p = mid_p;
-                hi_d = md;
+                let _ = md;
             }
             mid_p = (lo_p + hi_p) * 0.5;
         }
@@ -5026,7 +5271,7 @@ pub fn build_canyon_terrain_and_river_meshes(
                 let mut lo_p = c[i];
                 let mut hi_p = c[j];
                 let mut lo_d = d[i];
-                let mut hi_d = d[j];
+                let hi_d = d[j];
                 let denom = hi_d - lo_d;
                 let t0 = if denom.abs() > 1e-6 { (-lo_d / denom).clamp(0.0, 1.0) } else { 0.5 };
                 let mut mid_p = lo_p.lerp(hi_p, t0);
@@ -5037,7 +5282,7 @@ pub fn build_canyon_terrain_and_river_meshes(
                         lo_d = md;
                     } else {
                         hi_p = mid_p;
-                        hi_d = md;
+                        let _ = md;
                     }
                     mid_p = (lo_p + hi_p) * 0.5;
                 }
@@ -10961,7 +11206,21 @@ fn sync_override_hack_and_blackout_vfx_system(
         Without<OverrideHackHeroVfx>,
     >,
     cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>>,
 ) {
+    let (hack_torus_mesh, hack_ground_mesh, blackout_eye_mesh, blackout_ground_mesh) =
+        cached_meshes.get_or_insert_with(|| {
+            (
+                meshes.add(Torus::new(0.36, 0.56).mesh().minor_resolution(12).major_resolution(28)),
+                meshes.add(Plane3d::default().mesh().size(1.95, 1.95)),
+                meshes.add(Plane3d::default().mesh().size(1.15, 1.15)),
+                meshes.add(Plane3d::default().mesh().size(2.15, 2.15)),
+            )
+        });
+    let hack_torus_mesh = hack_torus_mesh.clone();
+    let hack_ground_mesh = hack_ground_mesh.clone();
+    let blackout_eye_mesh = blackout_eye_mesh.clone();
+    let blackout_ground_mesh = blackout_ground_mesh.clone();
     let t = time.elapsed_secs();
     let cam_rot = cam_q.iter().next().map(|gt| gt.to_scale_rotation_translation().1);
 
@@ -11005,7 +11264,7 @@ fn sync_override_hack_and_blackout_vfx_system(
             });
             commands.spawn((
                 OverrideHackHeroVfx { slot_index: h.slot_index, part: 0 },
-                Mesh3d(meshes.add(Torus::new(0.36, 0.56).mesh().minor_resolution(12).major_resolution(28))),
+                Mesh3d(hack_torus_mesh.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_translation(h.pos + Vec3::Y * (1.62 * h.hero_scale))
                     .with_scale(Vec3::splat(h.hero_scale)),
@@ -11022,7 +11281,7 @@ fn sync_override_hack_and_blackout_vfx_system(
             });
             commands.spawn((
                 OverrideHackHeroVfx { slot_index: h.slot_index, part: 1 },
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(1.95, 1.95))),
+                Mesh3d(hack_ground_mesh.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_translation(h.pos + Vec3::Y * 0.08)
                     .with_scale(Vec3::splat(h.hero_scale)),
@@ -11077,7 +11336,7 @@ fn sync_override_hack_and_blackout_vfx_system(
             }
             commands.spawn((
                 BlackoutNearsightHeroVfx { slot_index: h.slot_index, part: 0 },
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(1.15, 1.15))),
+                Mesh3d(blackout_eye_mesh.clone()),
                 MeshMaterial3d(mat),
                 tf,
                 NotShadowCaster,
@@ -11093,7 +11352,7 @@ fn sync_override_hack_and_blackout_vfx_system(
             });
             commands.spawn((
                 BlackoutNearsightHeroVfx { slot_index: h.slot_index, part: 1 },
-                Mesh3d(meshes.add(Plane3d::default().mesh().size(2.15, 2.15))),
+                Mesh3d(blackout_ground_mesh.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_translation(h.pos + Vec3::Y * 0.07)
                     .with_scale(Vec3::splat(h.hero_scale)),
@@ -11349,5 +11608,722 @@ fn update_camp_bonfire_vfx_system(
             + 0.10 * (t * 8.4 + cfg.phase).sin()
             + 0.06 * (t * 14.7 + cfg.phase * 1.7).cos();
         light.intensity = cfg.base_intensity * flicker;
+    }
+}
+
+
+// =============================================================================
+// سیستم انفجار چندلایه Turret و Barrack (WESL: آتش، موج شوک، دود حجمی، قطعات ۳بعدی فیزیکی، گودال سوخته)
+// =============================================================================
+
+#[derive(Clone, Copy, Debug)]
+struct PendingStructureDestruction {
+    pos: Vec3,
+    is_barrack: bool,
+    team_color_rgb: (f32, f32, f32),
+}
+
+#[derive(Resource, Default)]
+struct StructureDestructionVfxQueue(Vec<PendingStructureDestruction>);
+
+#[derive(Resource, Default)]
+struct StructureDebrisMeshBank {
+    sphere_mesh: Option<Handle<Mesh>>,
+    plane_mesh: Option<Handle<Mesh>>,
+    debris_variants: Vec<Handle<Mesh>>,
+}
+
+#[derive(Component)]
+struct StructureDestructionSequence {
+    pos: Vec3,
+    scale: f32,
+    is_barrack: bool,
+    team_color: Vec4,
+    elapsed: f32,
+    stage: u8,
+    rng_seed: u32,
+}
+
+#[derive(Component)]
+struct StructureBlastLayerVfx {
+    part: u8, // 0=fireball, 1=shockwave, 2=smoke, 4=crater
+    elapsed: f32,
+    duration: f32,
+    start_scale: Vec3,
+    end_scale: Vec3,
+    velocity: Vec3,
+    drag: f32,
+    rot_vel: Vec3,
+    mat_handle: Handle<StructureDestructionVfxMaterial>,
+}
+
+#[derive(Component)]
+struct StructureDebrisChunkVfx {
+    elapsed: f32,
+    duration: f32,
+    velocity: Vec3,
+    angular_vel: Vec3,
+    floor_y: f32,
+    base_scale: Vec3,
+    smoke_trail_cooldown: f32,
+    bounces: u8,
+    mat_handle: Handle<StructureDebrisMaterial>,
+}
+
+/// ساخت ۵ فرم هندسی شکسته و نامنظم برای قطعات سه‌بعدی متلاشی‌شده ساختمان
+fn build_fractured_debris_mesh(variant: usize) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    // ابعاد پایه هر نوع قطعه (بلوک سنگی، ستون شکسته، صفحه زرهی، گوشه برج، بلوک سنگین)
+    let (sx, sy, sz, jitter) = match variant % 5 {
+        0 => (0.58, 0.42, 0.48, 0.24), // قطعه سنگ/بتن نامنظم
+        1 => (0.34, 1.05, 0.36, 0.16), // ستون یا پایه شکسته
+        2 => (0.95, 0.14, 0.68, 0.14), // صفحه زرهی/فولادی کنده شده
+        3 => (0.72, 0.56, 0.30, 0.22), // دیواره یا تاج شکسته تاور
+        _ => (0.66, 0.62, 0.58, 0.20), // بلوک سنگین سازه
+    };
+
+    // ۸ رأس مکعب با جابه‌جایی نامنظم و طبیعی برای حس شکستگی واقعی
+    let base_corners = [
+        Vec3::new(-0.5, -0.5, -0.5),
+        Vec3::new(0.5, -0.5, -0.5),
+        Vec3::new(0.5, 0.5, -0.5),
+        Vec3::new(-0.5, 0.5, -0.5),
+        Vec3::new(-0.5, -0.5, 0.5),
+        Vec3::new(0.5, -0.5, 0.5),
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(-0.5, 0.5, 0.5),
+    ];
+
+    let mut seed: u32 = 0x51A7_BEEF_u32 ^ ((variant as u32 + 1).wrapping_mul(0x9E37_79B9));
+    let mut corners = [Vec3::ZERO; 8];
+    for (i, c) in base_corners.iter().enumerate() {
+        let jx = (next_vfx_rand(&mut seed) - 0.5) * 2.0 * jitter;
+        let jy = (next_vfx_rand(&mut seed) - 0.5) * 2.0 * jitter;
+        let jz = (next_vfx_rand(&mut seed) - 0.5) * 2.0 * jitter;
+        corners[i] = Vec3::new((c.x + jx) * sx, (c.y + jy) * sy, (c.z + jz) * sz);
+    }
+
+    let faces: [[usize; 4]; 6] = [
+        [0, 3, 2, 1], // -Z
+        [4, 5, 6, 7], // +Z
+        [0, 4, 7, 3], // -X
+        [1, 2, 6, 5], // +X
+        [3, 7, 6, 2], // +Y
+        [0, 1, 5, 4], // -Y
+    ];
+
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(24);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(24);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(24);
+    let mut indices: Vec<u32> = Vec::with_capacity(36);
+
+    for f in faces {
+        let p0 = corners[f[0]];
+        let p1 = corners[f[1]];
+        let p2 = corners[f[2]];
+        let p3 = corners[f[3]];
+        let nrm = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let base = positions.len() as u32;
+        for p in [p0, p1, p2, p3] {
+            positions.push([p.x, p.y, p.z]);
+            normals.push([nrm.x, nrm.y, nrm.z]);
+        }
+        uvs.push([0.0, 0.0]);
+        uvs.push([1.0, 0.0]);
+        uvs.push([1.0, 1.0]);
+        uvs.push([0.0, 1.0]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+fn init_structure_debris_mesh_bank_system(
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut bank: ResMut<StructureDebrisMeshBank>,
+) {
+    bank.sphere_mesh = Some(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap()));
+    bank.plane_mesh = Some(meshes.add(Plane3d::default().mesh().size(1.0, 1.0)));
+    bank.debris_variants = (0..5)
+        .map(|v| meshes.add(build_fractured_debris_mesh(v)))
+        .collect();
+}
+
+fn spawn_structure_blast_layer(
+    commands: &mut Commands,
+    mesh: Handle<Mesh>,
+    vfx_mats: &mut Assets<StructureDestructionVfxMaterial>,
+    t: f32,
+    part: u8,
+    seed: f32,
+    pos: Vec3,
+    start_scale: Vec3,
+    end_scale: Vec3,
+    velocity: Vec3,
+    drag: f32,
+    rot_vel: Vec3,
+    duration: f32,
+    team_color: Vec4,
+) {
+    let mat = vfx_mats.add(StructureDestructionVfxMaterial {
+        uniforms: StructureDestructionUniforms {
+            params: Vec4::new(t, part as f32, 0.0, seed),
+            core_color: Vec4::new(1.0, 0.94, 0.62, 1.0),
+            fire_color: Vec4::new(1.0, 0.34, 0.05, 1.0),
+            team_color,
+        },
+    });
+    commands.spawn((
+        StructureBlastLayerVfx {
+            part,
+            elapsed: 0.0,
+            duration,
+            start_scale,
+            end_scale,
+            velocity,
+            drag,
+            rot_vel,
+            mat_handle: mat.clone(),
+        },
+        Mesh3d(mesh),
+        MeshMaterial3d(mat),
+        Transform::from_translation(pos).with_scale(start_scale),
+        NotShadowCaster,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_structure_debris_wave(
+    commands: &mut Commands,
+    bank: &StructureDebrisMeshBank,
+    debris_mats: &mut Assets<StructureDebrisMaterial>,
+    t: f32,
+    center: Vec3,
+    scale: f32,
+    team_color: Vec4,
+    count: usize,
+    high_arc: bool,
+    rng_seed: &mut u32,
+) {
+    if bank.debris_variants.is_empty() {
+        return;
+    }
+    let floor_y = center.y + 0.18;
+    for i in 0..count {
+        let ang = ((i as f32) / (count as f32)) * std::f32::consts::TAU
+            + (next_vfx_rand(rng_seed) - 0.5) * 0.55;
+        let radial_r = (0.35 + next_vfx_rand(rng_seed) * 1.45) * scale;
+        let spawn_h = (if high_arc { 1.6 } else { 0.45 } + next_vfx_rand(rng_seed) * 2.8) * scale;
+        let spawn_pos = center + Vec3::new(ang.cos() * radial_r, spawn_h, ang.sin() * radial_r);
+
+        let out_speed = (if high_arc { 6.5 } else { 5.0 } + next_vfx_rand(rng_seed) * 9.5) * scale.sqrt();
+        let up_speed = (if high_arc { 9.5 } else { 5.2 } + next_vfx_rand(rng_seed) * 7.8) * scale.sqrt();
+        let vel = Vec3::new(ang.cos() * out_speed, up_speed, ang.sin() * out_speed);
+
+        let ang_vel = Vec3::new(
+            (next_vfx_rand(rng_seed) - 0.5) * 11.0,
+            (next_vfx_rand(rng_seed) - 0.5) * 11.0,
+            (next_vfx_rand(rng_seed) - 0.5) * 11.0,
+        );
+
+        let chunk_s = (0.58 + next_vfx_rand(rng_seed) * 0.85) * scale;
+        let base_scale = Vec3::new(
+            chunk_s * (0.85 + next_vfx_rand(rng_seed) * 0.35),
+            chunk_s * (0.85 + next_vfx_rand(rng_seed) * 0.35),
+            chunk_s * (0.85 + next_vfx_rand(rng_seed) * 0.35),
+        );
+        let duration = 6.5 + next_vfx_rand(rng_seed) * 3.5;
+        let seed_f = next_vfx_rand(rng_seed) * 97.0;
+        let variant_idx = (next_vfx_rand(rng_seed) * bank.debris_variants.len() as f32) as usize
+            % bank.debris_variants.len();
+
+        let mat = debris_mats.add(StructureDebrisMaterial {
+            uniforms: StructureDestructionUniforms {
+                params: Vec4::new(t, 3.0, 0.0, seed_f),
+                core_color: Vec4::new(1.0, 0.92, 0.55, 1.0),
+                fire_color: Vec4::new(1.0, 0.34, 0.05, 1.0),
+                team_color,
+            },
+        });
+
+        commands.spawn((
+            StructureDebrisChunkVfx {
+                elapsed: 0.0,
+                duration,
+                velocity: vel,
+                angular_vel: ang_vel,
+                floor_y,
+                base_scale,
+                smoke_trail_cooldown: 0.08 + next_vfx_rand(rng_seed) * 0.14,
+                bounces: 0,
+                mat_handle: mat.clone(),
+            },
+            Mesh3d(bank.debris_variants[variant_idx].clone()),
+            MeshMaterial3d(mat),
+            Transform::from_translation(spawn_pos)
+                .with_rotation(Quat::from_euler(
+                    EulerRot::XYZ,
+                    next_vfx_rand(rng_seed) * std::f32::consts::TAU,
+                    next_vfx_rand(rng_seed) * std::f32::consts::TAU,
+                    next_vfx_rand(rng_seed) * std::f32::consts::TAU,
+                ))
+                .with_scale(base_scale),
+            NotShadowCaster,
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_structure_destruction_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut queue: ResMut<StructureDestructionVfxQueue>,
+    bank: Res<StructureDebrisMeshBank>,
+    mut vfx_mats: ResMut<Assets<StructureDestructionVfxMaterial>>,
+    mut debris_mats: ResMut<Assets<StructureDebrisMaterial>>,
+    mut seq_q: Query<(Entity, &mut StructureDestructionSequence)>,
+    mut blast_q: Query<
+        (Entity, &mut Transform, &mut StructureBlastLayerVfx),
+        Without<StructureDebrisChunkVfx>,
+    >,
+    mut debris_q: Query<
+        (Entity, &mut Transform, &mut StructureDebrisChunkVfx),
+        Without<StructureBlastLayerVfx>,
+    >,
+) {
+    let dt = time.delta_secs().clamp(0.0, 0.05);
+    let t = time.elapsed_secs();
+
+    // ۱. ثبت درخواست‌های جدید تخریب Turret / Barrack
+    for req in queue.0.drain(..) {
+        let scale = if req.is_barrack { 1.38 } else { 1.0 };
+        let seed_bits: u32 = req.pos.x.to_bits()
+            ^ req.pos.z.to_bits().rotate_left(13)
+            ^ t.to_bits()
+            ^ 0xD357_2017_u32;
+        commands.spawn(StructureDestructionSequence {
+            pos: req.pos,
+            scale,
+            is_barrack: req.is_barrack,
+            team_color: Vec4::new(
+                req.team_color_rgb.0,
+                req.team_color_rgb.1,
+                req.team_color_rgb.2,
+                1.0,
+            ),
+            elapsed: 0.0,
+            stage: 0,
+            rng_seed: seed_bits,
+        });
+    }
+
+    let (Some(sphere_mesh), Some(plane_mesh)) = (&bank.sphere_mesh, &bank.plane_mesh) else {
+        return;
+    };
+
+    // ۲. اجرای مراحل ۴گانه انفجار سینمایی با تأخیرهای پلکانی
+    for (ent, mut seq) in &mut seq_q {
+        let prev_stage = seq.stage;
+        let s = seq.scale;
+        let center = seq.pos;
+        let tc = seq.team_color;
+
+        // مرحله ۰ (t = 0.0s): انفجار هسته اصلی + موج شوک فراصوت + گودال سوخته + موج اول قطعات سه‌بعدی + حلقه غبار زمینی
+        if seq.stage == 0 {
+            seq.stage = 1;
+
+            // نور انفجار اولیه کورکننده
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.72, 0.28),
+                    intensity: 1_250_000.0 * s,
+                    range: 26.0 * s,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(center + Vec3::Y * (2.2 * s)),
+                OneShotLightFade {
+                    timer: Timer::from_seconds(0.85, TimerMode::Once),
+                    initial_intensity: 1_250_000.0 * s,
+                },
+            ));
+
+            // گوی آتش اصلی (هسته انفجار)
+            let s0 = next_vfx_rand(&mut seq.rng_seed) * 40.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                sphere_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                0,
+                s0,
+                center + Vec3::Y * (1.8 * s),
+                Vec3::splat(0.65 * s),
+                Vec3::splat(4.6 * s),
+                Vec3::Y * (1.1 * s),
+                1.6,
+                Vec3::new(0.4, 1.2, 0.3),
+                1.35,
+                tc,
+            );
+
+            // موج شوک فراصوت روی زمین
+            let s1 = next_vfx_rand(&mut seq.rng_seed) * 40.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                plane_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                1,
+                s1,
+                center + Vec3::Y * 0.16,
+                Vec3::splat(1.2 * s),
+                Vec3::splat(16.5 * s),
+                Vec3::ZERO,
+                0.0,
+                Vec3::new(0.0, 0.45, 0.0),
+                0.72,
+                tc,
+            );
+
+            // گودال سوخته و اخگرهای تپنده ماندگار روی زمین
+            let s2 = next_vfx_rand(&mut seq.rng_seed) * 40.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                plane_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                4,
+                s2,
+                center + Vec3::Y * 0.06,
+                Vec3::splat(5.8 * s),
+                Vec3::splat(6.2 * s),
+                Vec3::ZERO,
+                0.0,
+                Vec3::ZERO,
+                14.0,
+                tc,
+            );
+
+            // حلقه غبار و دود چرخان به سمت بیرون در سطح زمین (۶ ابر پیرامونی)
+            for k in 0..6 {
+                let ang = (k as f32) * (std::f32::consts::TAU / 6.0)
+                    + next_vfx_rand(&mut seq.rng_seed) * 0.35;
+                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let sd = next_vfx_rand(&mut seq.rng_seed) * 80.0;
+                spawn_structure_blast_layer(
+                    &mut commands,
+                    sphere_mesh.clone(),
+                    &mut vfx_mats,
+                    t,
+                    2,
+                    sd,
+                    center + dir * (1.3 * s) + Vec3::Y * (0.75 * s),
+                    Vec3::splat(1.0 * s),
+                    Vec3::splat(3.4 * s),
+                    dir * (5.2 * s) + Vec3::Y * (1.2 * s),
+                    2.1,
+                    Vec3::new(0.3, 0.6, -0.3),
+                    2.8 + next_vfx_rand(&mut seq.rng_seed) * 0.8,
+                    tc,
+                );
+            }
+
+            // موج اول پرتاب قطعات سه‌بعدی شکسته
+            let wave1_cnt = if seq.is_barrack { 22 } else { 16 };
+            spawn_structure_debris_wave(
+                &mut commands,
+                &bank,
+                &mut debris_mats,
+                t,
+                center,
+                s,
+                tc,
+                wave1_cnt,
+                false,
+                &mut seq.rng_seed,
+            );
+        }
+
+        // مرحله ۱ (t >= 0.14s): انفجار ثانویه در بخش بالایی سازه + موج دوم قطعات بلندپرواز + ابر دود میانی
+        if seq.stage == 1 && seq.elapsed >= 0.14 {
+            seq.stage = 2;
+            let off_ang = next_vfx_rand(&mut seq.rng_seed) * std::f32::consts::TAU;
+            let off = Vec3::new(off_ang.cos() * 1.1 * s, 3.1 * s, off_ang.sin() * 1.1 * s);
+
+            let sf = next_vfx_rand(&mut seq.rng_seed) * 50.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                sphere_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                0,
+                sf,
+                center + off,
+                Vec3::splat(0.55 * s),
+                Vec3::splat(3.6 * s),
+                Vec3::Y * (2.2 * s),
+                1.5,
+                Vec3::new(-0.5, 1.0, 0.4),
+                1.25,
+                tc,
+            );
+
+            // ۳ ابر دود قارچی بالارونده
+            for k in 0..3 {
+                let a = (k as f32) * (std::f32::consts::TAU / 3.0)
+                    + next_vfx_rand(&mut seq.rng_seed) * 0.5;
+                let sd = next_vfx_rand(&mut seq.rng_seed) * 90.0;
+                spawn_structure_blast_layer(
+                    &mut commands,
+                    sphere_mesh.clone(),
+                    &mut vfx_mats,
+                    t,
+                    2,
+                    sd,
+                    center + Vec3::new(a.cos() * 0.9 * s, (1.8 + k as f32 * 0.7) * s, a.sin() * 0.9 * s),
+                    Vec3::splat(1.25 * s),
+                    Vec3::splat(4.4 * s),
+                    Vec3::new(a.cos() * 1.4 * s, (3.4 + k as f32 * 0.6) * s, a.sin() * 1.4 * s),
+                    1.15,
+                    Vec3::new(0.25, 0.55, 0.25),
+                    3.6 + next_vfx_rand(&mut seq.rng_seed) * 0.9,
+                    tc,
+                );
+            }
+
+            let wave2_cnt = if seq.is_barrack { 16 } else { 12 };
+            spawn_structure_debris_wave(
+                &mut commands,
+                &bank,
+                &mut debris_mats,
+                t,
+                center,
+                s,
+                tc,
+                wave2_cnt,
+                true,
+                &mut seq.rng_seed,
+            );
+        }
+
+        // مرحله ۲ (t >= 0.32s): انفجار سوم + موج شوک ثانویه + نور اخگر ماندگار
+        if seq.stage == 2 && seq.elapsed >= 0.32 {
+            seq.stage = 3;
+            let off_ang = next_vfx_rand(&mut seq.rng_seed) * std::f32::consts::TAU;
+            let off = Vec3::new(off_ang.cos() * 1.35 * s, 1.3 * s, off_ang.sin() * 1.35 * s);
+
+            let sf = next_vfx_rand(&mut seq.rng_seed) * 60.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                sphere_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                0,
+                sf,
+                center + off,
+                Vec3::splat(0.50 * s),
+                Vec3::splat(3.1 * s),
+                Vec3::Y * (1.8 * s),
+                1.7,
+                Vec3::new(0.4, -0.9, 0.2),
+                1.10,
+                tc,
+            );
+
+            let sr = next_vfx_rand(&mut seq.rng_seed) * 60.0;
+            spawn_structure_blast_layer(
+                &mut commands,
+                plane_mesh.clone(),
+                &mut vfx_mats,
+                t,
+                1,
+                sr,
+                center + Vec3::Y * 0.20,
+                Vec3::splat(1.0 * s),
+                Vec3::splat(11.5 * s),
+                Vec3::ZERO,
+                0.0,
+                Vec3::new(0.0, -0.55, 0.0),
+                0.62,
+                tc,
+            );
+
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.42, 0.10),
+                    intensity: 420_000.0 * s,
+                    range: 16.0 * s,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                Transform::from_translation(center + Vec3::Y * (1.2 * s)),
+                OneShotLightFade {
+                    timer: Timer::from_seconds(3.6, TimerMode::Once),
+                    initial_intensity: 420_000.0 * s,
+                },
+            ));
+        }
+
+        // مرحله ۳ (t >= 0.55s): ستون نهایی دود غلیظ و آرام بالارونده
+        if seq.stage == 3 && seq.elapsed >= 0.55 {
+            for k in 0..3 {
+                let a = (k as f32) * 2.1 + next_vfx_rand(&mut seq.rng_seed) * 0.5;
+                let sd = next_vfx_rand(&mut seq.rng_seed) * 120.0;
+                spawn_structure_blast_layer(
+                    &mut commands,
+                    sphere_mesh.clone(),
+                    &mut vfx_mats,
+                    t,
+                    2,
+                    sd,
+                    center + Vec3::new(a.cos() * 0.8 * s, (1.4 + k as f32 * 0.9) * s, a.sin() * 0.8 * s),
+                    Vec3::splat(1.4 * s),
+                    Vec3::splat(5.2 * s),
+                    Vec3::new(a.cos() * 0.7 * s, (2.6 + k as f32 * 0.5) * s, a.sin() * 0.7 * s),
+                    0.85,
+                    Vec3::new(0.15, 0.35, -0.15),
+                    4.6 + next_vfx_rand(&mut seq.rng_seed) * 1.1,
+                    tc,
+                );
+            }
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+
+        if seq.stage == prev_stage || seq.stage < 4 {
+            seq.elapsed += dt;
+        }
+    }
+
+    // ۳. به‌روزرسانی لایه‌های آتش، موج شوک، دود حجمی و گودال سوخته
+    for (ent, mut tf, mut layer) in &mut blast_q {
+        layer.elapsed += dt;
+        let prog = (layer.elapsed / layer.duration.max(0.01)).clamp(0.0, 1.0);
+        if prog >= 1.0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let ease = 1.0 - (1.0 - prog).powf(if layer.part == 1 { 2.8 } else { 2.2 });
+        tf.scale = layer.start_scale.lerp(layer.end_scale, ease);
+
+        let damp = (-layer.drag * dt).exp();
+        layer.velocity *= damp;
+        tf.translation += layer.velocity * dt;
+
+        if layer.rot_vel != Vec3::ZERO {
+            tf.rotation *= Quat::from_euler(
+                EulerRot::XYZ,
+                layer.rot_vel.x * dt,
+                layer.rot_vel.y * dt,
+                layer.rot_vel.z * dt,
+            );
+        }
+
+        if let Some(mut mat) = vfx_mats.get_mut(&layer.mat_handle) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = prog;
+        }
+    }
+
+    // ۴. فیزیک سه‌بعدی قطعات شکسته مدل (پرتاب، چرخش، برخورد با زمین، رد دود و سرد شدن)
+    let mut trail_seed: u32 = t.to_bits() ^ 0xA1B2_C3D4_u32;
+    for (ent, mut tf, mut chunk) in &mut debris_q {
+        chunk.elapsed += dt;
+        let prog = (chunk.elapsed / chunk.duration.max(0.01)).clamp(0.0, 1.0);
+        if prog >= 1.0 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+
+        chunk.velocity.y -= 24.0 * dt;
+        tf.translation += chunk.velocity * dt;
+
+        if tf.translation.y < chunk.floor_y {
+            tf.translation.y = chunk.floor_y;
+            if chunk.velocity.y.abs() > 1.35 && chunk.bounces < 3 {
+                chunk.velocity.y = chunk.velocity.y.abs() * 0.36;
+                chunk.velocity.x *= 0.62;
+                chunk.velocity.z *= 0.62;
+                chunk.angular_vel *= 0.58;
+                chunk.bounces += 1;
+            } else {
+                chunk.velocity = Vec3::ZERO;
+                chunk.angular_vel = Vec3::ZERO;
+            }
+        }
+
+        if chunk.angular_vel.length_squared() > 0.001 {
+            tf.rotation *= Quat::from_euler(
+                EulerRot::XYZ,
+                chunk.angular_vel.x * dt,
+                chunk.angular_vel.y * dt,
+                chunk.angular_vel.z * dt,
+            );
+        }
+
+        // رد دود ریز از قطعات داغ در حال پرواز
+        if chunk.bounces == 0 && chunk.velocity.length_squared() > 12.0 && prog < 0.25 {
+            chunk.smoke_trail_cooldown -= dt;
+            if chunk.smoke_trail_cooldown <= 0.0 {
+                chunk.smoke_trail_cooldown = 0.11;
+                let sd = next_vfx_rand(&mut trail_seed) * 100.0;
+                spawn_structure_blast_layer(
+                    &mut commands,
+                    sphere_mesh.clone(),
+                    &mut vfx_mats,
+                    t,
+                    2,
+                    sd,
+                    tf.translation,
+                    Vec3::splat(0.28),
+                    Vec3::splat(1.15),
+                    Vec3::Y * 1.1,
+                    1.5,
+                    Vec3::ZERO,
+                    0.95,
+                    Vec4::new(1.0, 0.5, 0.1, 1.0),
+                );
+            }
+        }
+
+        // در ۲۰٪ پایانی عمر، قطعات به نرمی کوچک شده و در خاکستر فرو می‌روند
+        let shrink = if prog > 0.80 {
+            ((1.0 - prog) / 0.20).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        tf.scale = chunk.base_scale * shrink;
+
+        if let Some(mut mat) = debris_mats.get_mut(&chunk.mat_handle) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = prog;
+        }
+    }
+}
+
+fn cleanup_structure_destruction_vfx_on_exit_system(
+    mut commands: Commands,
+    mut queue: ResMut<StructureDestructionVfxQueue>,
+    seq_q: Query<Entity, With<StructureDestructionSequence>>,
+    blast_q: Query<Entity, With<StructureBlastLayerVfx>>,
+    debris_q: Query<Entity, With<StructureDebrisChunkVfx>>,
+) {
+    queue.0.clear();
+    for ent in &seq_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &blast_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &debris_q {
+        safe_despawn(&mut commands, ent);
     }
 }

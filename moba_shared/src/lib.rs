@@ -11159,6 +11159,7 @@ impl SharedFogOfWar {
         self.is_world_entity_visible(config, pos, 0.0)
     }
 
+    #[allow(dead_code)]
     fn reveal_from_source(
         &mut self,
         config: &GameConfig,
@@ -24731,7 +24732,7 @@ fn shared_authoritative_react_system(
                     let cd_set = bullet.on_hit_chrono_rewind_cooldown_secs.max(0.5);
                     world.chrono_rewind_cooldowns.insert(v_slot, cd_set);
                     let rewind_s = bullet.on_hit_chrono_rewind_secs;
-                    let (new_reload, new_ammo, new_beam, popup_txt) = {
+                    let (new_reload, new_ammo, new_beam, _popup_txt) = {
                         let victim = &mut world.players[enemy_idx];
                         let v_w = if victim.active_weapon == ActiveWeaponSlot::Pistol {
                             victim.hero_pistol
@@ -26038,7 +26039,7 @@ fn shared_authoritative_react_system(
                             break;
                         }
                     }
-                    if let Some(sp) = snapped_anchor {
+                    if let Some(_sp) = snapped_anchor {
                     }
                 }
             }
@@ -27641,7 +27642,7 @@ fn shared_authoritative_react_system(
     }
     for (p_idx, owner_slot, _owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_hero_triggers {
         let v_slot = world.players[p_idx].slot_index;
-        let v_pos = world.players[p_idx].soldier_pos;
+        let _v_pos = world.players[p_idx].soldier_pos;
         world.players[p_idx].root_remaining = world.players[p_idx].root_remaining.max(root_secs);
         world.players[p_idx].root_total = world.players[p_idx].root_total.max(root_secs);
         world.players[p_idx].target_tracked_remaining = world.players[p_idx].target_tracked_remaining.max(reveal_secs);

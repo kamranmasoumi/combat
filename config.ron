@@ -6681,8 +6681,8 @@ GameConfig(
         HeroDef(
             id: "hero_chrono_splicer",
             display_name: "Chrono-Splicer",
-            model_path: "hero_11.glb",
-            portrait_path: "portraits/bio_medic.webp",
+            model_path: "hero_12.glb",
+            portrait_path: "portraits/chrono_splicer.webp",
             team: Dawn,
             starting_gold: 600,
             xp_gain_radius: 24.0,
@@ -7118,21 +7118,21 @@ GameConfig(
             ),
             weapon_models: HeroWeaponModelsConfig(
                 primary: WeaponModelDef(
-                    model_path: "models/weapons/bio_dart_rifle.glb",
-                    model_transform: ModelTransformConfig(
-                        location: (0.046, 0.205, 0.003),
-                        rotation: (0.0, -4.0, -90.0),
-                        scale: (0.400, 0.400, 0.400),
-                    ),
-                    aiming_transform: ModelTransformConfig(
-                        location: (0.055, 0.208, -0.015),
-                        rotation: (0.0, -5.0, -90.0),
-                        scale: (0.400, 0.400, 0.400),
-                    ),
-                    two_handed: true,
-                    off_hand_grip_offset: (-0.184, 0.134, -0.106),
-                    off_hand_grip_rotation_deg: (0.0, 0.0, 0.0),
-                    muzzle_offset: (-0.910, 0.081, 0.004),
+                     model_path: "models/weapons/chrono_splicer.glb",
+                     model_transform: ModelTransformConfig(
+                         location: (-0.020, 0.316, 0.005),
+                         rotation: (0.0, -9.0, -75.0),
+                         scale: (0.500, 0.500, 0.500),
+                     ),
+                     aiming_transform: ModelTransformConfig(
+                         location: (0.063, 0.298, 0.000),
+                         rotation: (-3.0, -5.0, -90.0),
+                         scale: (0.500, 0.500, 0.500),
+                     ),
+                     two_handed: true,
+                     off_hand_grip_offset: (0.179, -0.085, -0.078),
+                     off_hand_grip_rotation_deg: (0.0, 0.0, 0.0),
+                     muzzle_offset: (-0.993, -0.035, 0.004),
                 ),
                 pistol: WeaponModelDef(
                     model_path: "models/weapons/bio_dart_rifle_pistol.glb",
@@ -7755,8 +7755,8 @@ GameConfig(
         HeroDef(
             id: "hero_swarm_puppeteer",
             display_name: "Swarm Puppeteer",
-            model_path: "hero_11.glb",
-            portrait_path: "portraits/bio_medic.webp",
+            model_path: "hero_14.glb",
+            portrait_path: "portraits/swarm_puppeteer.webp",
             team: Dawn,
             starting_gold: 600,
             xp_gain_radius: 24.0,
@@ -8222,21 +8222,21 @@ GameConfig(
             ),
             weapon_models: HeroWeaponModelsConfig(
                 primary: WeaponModelDef(
-                    model_path: "models/weapons/bio_dart_rifle.glb",
-                    model_transform: ModelTransformConfig(
-                        location: (0.046, 0.205, 0.003),
-                        rotation: (0.0, -4.0, -90.0),
-                        scale: (0.400, 0.400, 0.400),
-                    ),
-                    aiming_transform: ModelTransformConfig(
-                        location: (0.055, 0.208, -0.015),
-                        rotation: (0.0, -5.0, -90.0),
-                        scale: (0.400, 0.400, 0.400),
-                    ),
-                    two_handed: true,
-                    off_hand_grip_offset: (-0.184, 0.134, -0.106),
-                    off_hand_grip_rotation_deg: (0.0, 0.0, 0.0),
-                    muzzle_offset: (-0.910, 0.081, 0.004),
+                     model_path: "models/weapons/swarm_puppeteer.glb",
+                     model_transform: ModelTransformConfig(
+                         location: (-0.012, 0.348, 0.000),
+                         rotation: (-4.0, -8.0, -75.0),
+                         scale: (0.690, 0.690, 0.690),
+                     ),
+                     aiming_transform: ModelTransformConfig(
+                         location: (0.093, 0.299, -0.014),
+                         rotation: (-3.0, -4.0, -90.0),
+                         scale: (0.700, 0.700, 0.700),
+                     ),
+                     two_handed: true,
+                     off_hand_grip_offset: (0.022, 0.017, 0.068),
+                     off_hand_grip_rotation_deg: (0.0, 0.0, 0.0),
+                     muzzle_offset: (-1.013, 0.158, 0.007),
                 ),
                 pistol: WeaponModelDef(
                     model_path: "models/weapons/bio_dart_rifle_pistol.glb",
@@ -11031,6 +11031,15 @@ GameConfig(
         ObstacleDef(occlusion_fade_enabled: false, id: "shop_2", model_path: "models/shop.glb", model_transform: ModelTransformConfig(location: (245.0, 4.4, -7.0), rotation: (0.0, -80.0, 0.0), scale: (2.0, 2.0, 2.0)), collider_offset: (0.0, 0.0, 0.0), kind: TallWall, size: (1.0, 1.0, 1.0), can_vault: false, vault_sides: [], vault_height_offset: 0.0, color_rgb: (0.44, 0.43, 0.4), roughness: 0.82),
         ObstacleDef(occlusion_fade_enabled: false, id: "obs_mid_west_low_wall_mirror", model_path: "models/sandbag.glb", model_transform: ModelTransformConfig(location: (80.58, 0.5, 0.43), rotation: (0.0, 90.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: ConcreteBarrier, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
         ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_1", model_path: "models/obs_nexus_pillar_sw.glb", model_transform: ModelTransformConfig(location: (-106.81, 4.75, -30.2), rotation: (0.0, 45.0, 0.0), scale: (2.4, 2.4, 2.4)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.9, 1.7, 1.9), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_2", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-162.46, -0.75, -0.03), rotation: (0.0, 0.0, 0.0), scale: (7.2, 7.2, 7.2)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (0.05, 0.05, 0.05), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_3", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-149.25, -0.75, -0.03), rotation: (0.0, 0.0, 0.0), scale: (7.2, 7.2, 7.2)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (0.05, 0.05, 0.05), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_4", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-135.95, -0.75, -0.03), rotation: (0.0, 0.0, 0.0), scale: (7.2, 7.2, 7.2)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (0.05, 0.05, 0.05), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_5", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-122.94, -0.75, 0.03), rotation: (0.0, 0.0, 0.0), scale: (7.2, 7.2, 7.2)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (0.05, 0.05, 0.05), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_6", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-96.67, 0.5, 0.8), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_7", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-79.67, 0.5, 1.4), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_8", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-60.25, 0.5, 2.78), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_9", model_path: "models/sandbag.glb", model_transform: ModelTransformConfig(location: (-37.67, -17.22, 1.47), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
+        ObstacleDef(occlusion_fade_enabled: false, id: "obs_custom_10", model_path: "models/path.glb", model_transform: ModelTransformConfig(location: (-49.27, 0.5, 1.07), rotation: (0.0, 0.0, 0.0), scale: (5.0, 5.0, 5.0)), collider_offset: (0.0, 0.0, 0.0), kind: Sandbag, size: (1.5, 0.4, 0.5), can_vault: true, vault_sides: [PosZ, NegZ], vault_height_offset: 0.0, color_rgb: (0.47, 0.46, 0.43), roughness: 0.82),
     ],
     targets: [
         //TargetDef(id: "target_dawn_sanctuary_guard_1", model_path: "models/target_dummy.glb", model_transform: ModelTransformConfig(location: (-106.0, 3.3, -12.0), rotation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), size: (0.9, 1.8, 0.45), color_rgb: (0.85, 0.22, 0.18), max_hp: 100.0, respawn_secs: 3.0, roughness: 0.55, metallic: 0.2),

@@ -11586,7 +11586,8 @@ fn update_camp_bonfire_vfx_system(
     bonfire_mats: Res<CampBonfireMaterials>,
     mut solid_mats: ResMut<Assets<CampBonfireSolidMaterial>>,
     mut vfx_mats: ResMut<Assets<CampBonfireVfxMaterial>>,
-    mut lights_q: Query<(&CampBonfireLight, &mut PointLight)>,
+    cam_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut lights_q: Query<(&CampBonfireLight, &GlobalTransform, &mut PointLight, &mut Visibility)>,
 ) {
     let t = time.elapsed_secs();
 
@@ -11603,7 +11604,27 @@ fn update_camp_bonfire_vfx_system(
         }
     }
 
-    for (cfg, mut light) in &mut lights_q {
+    // حذف نورهای کمپ‌های دور از دوربین (Distance Culling) برای جلوگیری از فشار روی Clustered Lighting کارت گرافیک
+    let cam_pos_opt = cam_q.iter().next().map(|gt| gt.translation());
+    const CAMP_LIGHT_CULL_DIST_SQ: f32 = 40.0 * 40.0;
+
+    for (cfg, gtf, mut light, mut vis) in &mut lights_q {
+        let in_range = cam_pos_opt.map_or(true, |cp| {
+            let p = gtf.translation();
+            let dx = p.x - cp.x;
+            let dz = p.z - cp.z;
+            dx * dx + dz * dz <= CAMP_LIGHT_CULL_DIST_SQ
+        });
+        if !in_range {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+                light.intensity = 0.0;
+            }
+            continue;
+        }
+        if *vis != Visibility::Inherited {
+            *vis = Visibility::Inherited;
+        }
         let flicker = 1.0
             + 0.10 * (t * 8.4 + cfg.phase).sin()
             + 0.06 * (t * 14.7 + cfg.phase * 1.7).cos();

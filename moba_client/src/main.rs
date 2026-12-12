@@ -3543,6 +3543,20 @@ fn build_smoke_hemisphere_mesh(sectors: u32, stacks: u32) -> Mesh {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Clone)]
+struct CachedGrenadeZoneMeshes {
+    plane_2: Handle<Mesh>,
+    smoke_hemi: Handle<Mesh>,
+    flame_capsule: Handle<Mesh>,
+    sphere_hi: Handle<Mesh>,
+    sphere_mid: Handle<Mesh>,
+    sphere_lo: Handle<Mesh>,
+    cyl_14: Handle<Mesh>,
+    cyl_12: Handle<Mesh>,
+    decoy_capsule: Handle<Mesh>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_grenade_zones_visual_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -3554,7 +3568,21 @@ fn sync_grenade_zones_visual_system(
     mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut zone_mats: GrenadeZoneMaterials,
     mut zone_q: Query<(Entity, &GrenadeZoneVisual, &GrenadeZoneVisualHandle, &mut Transform)>,
+    mut cached_meshes: Local<Option<CachedGrenadeZoneMeshes>>,
 ) {
+    let zm = cached_meshes
+        .get_or_insert_with(|| CachedGrenadeZoneMeshes {
+            plane_2: meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
+            smoke_hemi: meshes.add(build_smoke_hemisphere_mesh(36, 18)),
+            flame_capsule: meshes.add(Capsule3d::new(0.10, 0.45)),
+            sphere_hi: meshes.add(Sphere::new(1.0).mesh().uv(36, 20)),
+            sphere_mid: meshes.add(Sphere::new(1.0).mesh().uv(24, 14)),
+            sphere_lo: meshes.add(Sphere::new(1.0).mesh().uv(20, 12)),
+            cyl_14: meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(14)),
+            cyl_12: meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(12)),
+            decoy_capsule: meshes.add(Capsule3d::new(0.85, 1.1).mesh().rings(10)),
+        })
+        .clone();
     let t_secs = time.elapsed_secs();
     if !match_flow.is_in_game() {
         for (ent, _, _, _) in &zone_q {
@@ -3739,7 +3767,7 @@ fn sync_grenade_zones_visual_system(
                         params: Vec4::new(t_secs, 1.0, seed, ge.smoke_alpha),
                     },
                 });
-                let hemi_mesh = meshes.add(build_smoke_hemisphere_mesh(36, 18));
+                let hemi_mesh = zm.smoke_hemi.clone();
                 commands
                     .spawn((
                         GrenadeZoneVisual { id: snap.id, kind: snap.kind },
@@ -3784,12 +3812,12 @@ fn sync_grenade_zones_visual_system(
                     unlit: true,
                     ..default()
                 });
-                let flame_mesh = meshes.add(Capsule3d::new(0.10, 0.45));
+                let flame_mesh = zm.flame_capsule.clone();
                 commands
                     .spawn((
                         GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                         GrenadeZoneVisualHandle::Fire(mat_h.clone()),
-                        Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                        Mesh3d(zm.plane_2.clone()),
                         MeshMaterial3d(mat_h),
                         Transform::from_translation(snap.pos + Vec3::Y * 0.12)
                             .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
@@ -3832,7 +3860,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::Vision(mat_h.clone()),
-                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    Mesh3d(zm.plane_2.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.10)
                         .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
@@ -3852,7 +3880,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::GravityVortex(mat_h.clone()),
-                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    Mesh3d(zm.plane_2.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.12)
                         .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
@@ -3902,7 +3930,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::BioNano(mat_h.clone()),
-                    Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
+                    Mesh3d(zm.plane_2.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.11)
                         .with_scale(Vec3::new(snap.radius, 1.0, snap.radius)),
@@ -3927,7 +3955,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::StasisDome(mat_h.clone()),
-                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(36, 20))),
+                    Mesh3d(zm.sphere_hi.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.85)
                         .with_scale(Vec3::splat(snap.radius)),
@@ -3954,7 +3982,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::ChronoEcho(mat_h.clone()),
-                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(24, 14))),
+                    Mesh3d(zm.sphere_mid.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos).with_scale(Vec3::splat(base_r)),
                     PointLight {
@@ -3985,7 +4013,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::HarpoonTether(mat_h.clone()),
-                    Mesh3d(meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(14))),
+                    Mesh3d(zm.cyl_14.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation((snap.pos + victim_pos) * 0.5)
                         .with_rotation(rot)
@@ -4033,7 +4061,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::LaserTripwire(mat_h.clone()),
-                    Mesh3d(meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(12))),
+                    Mesh3d(zm.cyl_12.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation((pt_a + pt_b) * 0.5)
                         .with_rotation(rot)
@@ -4060,7 +4088,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::SwarmColony(mat_h.clone()),
-                    Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(20, 12))),
+                    Mesh3d(zm.sphere_lo.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos).with_scale(Vec3::splat(snap.radius)),
                     PointLight {
@@ -4098,7 +4126,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::HoloDecoy(mat_h.clone()),
-                    Mesh3d(meshes.add(Capsule3d::new(0.85, 1.1).mesh().rings(10))),
+                    Mesh3d(zm.decoy_capsule.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.95)
                         .with_rotation(Quat::from_rotation_y(snap.yaw))
@@ -4138,7 +4166,7 @@ fn sync_grenade_zones_visual_system(
                 commands.spawn((
                     GrenadeZoneVisual { id: snap.id, kind: snap.kind },
                     GrenadeZoneVisualHandle::EclipseOrb(mat_h.clone()),
-                    Mesh3d(meshes.add(build_smoke_hemisphere_mesh(36, 18))),
+                    Mesh3d(zm.smoke_hemi.clone()),
                     MeshMaterial3d(mat_h),
                     Transform::from_translation(snap.pos + Vec3::Y * 0.04)
                         .with_scale(Vec3::new(snap.radius, snap.radius * 0.72, snap.radius)),
@@ -10313,6 +10341,14 @@ fn occlusion_transparency_system(
     );
 
     for (root_entity, root_gtf, mut occ, is_roshan_pit) in &mut occludable_query {
+        // پیش‌فیلتر سریع فاصله قبل از تجزیه ماتریس سه‌بعدی (حذف ~۹۵٪ درختان و ساختمان‌های دور)
+        if !occ.is_faded && !is_roshan_pit {
+            let quick_center = root_gtf.translation();
+            let max_r = cam_to_hero_dist + occ.half_extents.length() + 4.5;
+            if quick_center.distance_squared(hero_focus) > max_r * max_r {
+                continue;
+            }
+        }
         let (scale, rot, center) = root_gtf.to_scale_rotation_translation();
         let tight_half = Vec3::new(
             occ.half_extents.x * scale.x.abs() * 0.88,
@@ -11223,12 +11259,11 @@ fn update_hero_hud_system(
     mut hud_cache: Local<(f32, bool, String)>,
 ) {
     let (refresh_accum, initialized, last_portrait_hero_id) = &mut *hud_cache;
-    let any_changed = !*initialized
-        || hero_state.is_changed()
+    let urgent_changed = !*initialized
         || inspect_p.inspected.is_changed()
         || inspect_p.courier_ctrl.is_changed();
     *refresh_accum += time.delta_secs();
-    if !any_changed && *refresh_accum < config.performance.hud_refresh_interval_secs {
+    if !urgent_changed && *refresh_accum < config.performance.hud_refresh_interval_secs {
         return;
     }
     *initialized = true;
@@ -24001,8 +24036,10 @@ fn sync_invisibility_visual_system(
     mesh_mat_q: Query<(&MeshMaterial3d<StandardMaterial>, Option<&OriginalHeroMaterial>)>,
     mut cached_water_mat: Local<Option<Handle<StandardMaterial>>>,
     mut cached_illusion_blue_mat: Local<Option<Handle<StandardMaterial>>>,
+    mut last_applied_modes: Local<HashMap<Entity, (u8, u8)>>,
 ) {
     if !match_flow.is_in_game() {
+        last_applied_modes.clear();
         return;
     }
 
@@ -24063,8 +24100,22 @@ fn sync_invisibility_visual_system(
         }
     };
 
+    let mut seen_entities: Vec<Entity> = Vec::with_capacity(16);
+    let mut sync_entity_mode = |commands: &mut Commands, ent: Entity, mode: u8| {
+        seen_entities.push(ent);
+        let entry = last_applied_modes.entry(ent).or_insert((255, 0));
+        if entry.0 != mode {
+            entry.0 = mode;
+            entry.1 = 2; // ۲ فریم اجرا برای پوشش مش‌های تازه لود شده GLTF
+        }
+        if entry.1 > 0 {
+            apply_or_restore(commands, ent, mode);
+            entry.1 -= 1;
+        }
+    };
+
     if let Ok(local_ent) = soldier_q.single() {
-        apply_or_restore(&mut commands, local_ent, if hero_hud.0.is_invisible { 1 } else { 0 });
+        sync_entity_mode(&mut commands, local_ent, if hero_hud.0.is_invisible { 1 } else { 0 });
     }
 
     for (rem_ent, rem_vis) in &remote_q {
@@ -24082,7 +24133,10 @@ fn sync_invisibility_visual_system(
                 }
             })
             .unwrap_or(0);
-        apply_or_restore(&mut commands, rem_ent, mode);
+        sync_entity_mode(&mut commands, rem_ent, mode);
+    }
+    if last_applied_modes.len() > seen_entities.len() + 8 {
+        last_applied_modes.retain(|e, _| seen_entities.contains(e));
     }
 }
 

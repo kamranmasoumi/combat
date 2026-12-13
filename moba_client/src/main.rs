@@ -2022,13 +2022,22 @@ fn setup_scene(
         ));
         let ent = ent_cmds.id();
         if custom_glb_exists(&stair.model_path) {
-            let st_tf = moba_shared::ModelTransformConfig {
-                location: (0.0, -stair.height * 0.5, 0.0),
-                rotation: (0.0, 0.0, 0.0),
-                scale: (1.0, 1.0, 1.0),
+            let scene_handle = asset_server.load(format!("{}#Scene0", stair.model_path));
+            let child_tf = Transform {
+                translation: Vec3::new(
+                    stair.model_offset.0,
+                    -stair.height * 0.5 + stair.model_offset.1,
+                    stair.model_offset.2,
+                ),
+                rotation: Quat::from_rotation_y(stair.model_yaw_offset_deg.to_radians()),
+                scale: Vec3::new(
+                    stair.model_scale.0.abs().max(0.01),
+                    stair.model_scale.1.abs().max(0.01),
+                    stair.model_scale.2.abs().max(0.01),
+                ),
             };
             ent_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(&asset_server, &stair.model_path, &st_tf));
+                parent.spawn((WorldAssetRoot(scene_handle), child_tf, Visibility::Visible));
             });
         } else {
             let stair_mesh = build_custom_stair_mesh(stair);

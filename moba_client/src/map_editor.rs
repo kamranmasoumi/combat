@@ -1227,20 +1227,48 @@ fn spawn_entire_map_scene(
             .with_rotation(Quat::from_rotation_y(stair.yaw_deg.to_radians()));
         let pick_r = (stair.width.max(stair.length) * 0.55).max(2.5);
         let pick_h = stair.height.max(2.0);
-        let smesh = build_custom_stair_mesh(stair);
-        spawn_glb_or_fallback(
-            commands,
-            asset_server,
-            meshes,
-            materials,
-            &stair.model_path,
-            tf,
-            smesh,
-            Color::WHITE,
-            SelectionKey { category: EditorCategory::CustomStair, index: sidx, sub_index: 0 },
-            pick_r,
-            pick_h,
-        );
+        let key = SelectionKey { category: EditorCategory::CustomStair, index: sidx, sub_index: 0 };
+        if custom_glb_exists(&stair.model_path) {
+            let handle = asset_server.load(format!("{}#Scene0", stair.model_path));
+            let child_tf = Transform {
+                translation: Vec3::new(stair.model_offset.0, stair.model_offset.1, stair.model_offset.2),
+                rotation: Quat::from_rotation_y(stair.model_yaw_offset_deg.to_radians()),
+                scale: Vec3::new(
+                    stair.model_scale.0.abs().max(0.01),
+                    stair.model_scale.1.abs().max(0.01),
+                    stair.model_scale.2.abs().max(0.01),
+                ),
+            };
+            commands
+                .spawn((
+                    EditorSceneRoot,
+                    EditorMapEntity {
+                        key,
+                        pick_radius: pick_r,
+                        pick_height: pick_h,
+                    },
+                    tf,
+                    Visibility::Visible,
+                ))
+                .with_children(|p| {
+                    p.spawn((WorldAssetRoot(handle), child_tf, Visibility::Visible));
+                });
+        } else {
+            let smesh = build_custom_stair_mesh(stair);
+            spawn_glb_or_fallback(
+                commands,
+                asset_server,
+                meshes,
+                materials,
+                "",
+                tf,
+                smesh,
+                Color::WHITE,
+                key,
+                pick_r,
+                pick_h,
+            );
+        }
     }
 }
 
@@ -1922,20 +1950,10 @@ fn sync_tree_biome_for_index(cfg: &mut GameConfig, idx: usize) -> bool {
     let Some(tree) = cfg.map.trees.get_mut(idx) else {
         return false;
     };
-    let loc = tree.model_transform.location;
-    let expected = if is_left_of_river(&cfg.map.canyon, loc.0, loc.2) {
-        cfg.map.biome.left_tree_model_path.clone()
-    } else {
-        cfg.map.biome.right_tree_model_path.clone()
-    };
     let b = &cfg.map.biome;
     tree.model_transform.scale.0 = tree.model_transform.scale.0.clamp(b.tree_min_scale.0, b.tree_max_scale.0);
     tree.model_transform.scale.1 = tree.model_transform.scale.1.clamp(b.tree_min_scale.1, b.tree_max_scale.1);
     tree.model_transform.scale.2 = tree.model_transform.scale.2.clamp(b.tree_min_scale.2, b.tree_max_scale.2);
-    if tree.model_path != expected {
-        tree.model_path = expected;
-        return true; // model changed -> rebuild visual
-    }
     false
 }
 
@@ -2449,6 +2467,9 @@ fn spawn_new_object_at(state: &mut EditorState, x: f32, y: f32, z: f32) {
                 height: 3.0,
                 step_count: 10,
                 model_path: String::new(),
+                model_scale: (1.0, 1.0, 1.0),
+                model_offset: (0.0, 0.0, 0.0),
+                model_yaw_offset_deg: 0.0,
                 color_rgb: (0.56, 0.54, 0.50),
                 roughness: 0.85,
             });
@@ -2680,7 +2701,18 @@ fn execute_editor_action(
             }
             if sel.category == EditorCategory::CustomStair {
                 if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
-                    if axis == 1 {
+                    if !s.model_path.trim().is_empty() {
+                        match axis {
+                            0 => s.model_scale.0 = (s.model_scale.0 + delta).max(0.05),
+                            1 => s.model_scale.1 = (s.model_scale.1 + delta).max(0.05),
+                            2 => s.model_scale.2 = (s.model_scale.2 + delta).max(0.05),
+                            _ => {
+                                s.model_scale.0 = (s.model_scale.0 + delta).max(0.05);
+                                s.model_scale.1 = (s.model_scale.1 + delta).max(0.05);
+                                s.model_scale.2 = (s.model_scale.2 + delta).max(0.05);
+                            }
+                        }
+                    } else if axis == 1 {
                         s.height = (s.height + delta).clamp(0.5, 20.0);
                     } else {
                         s.width = (s.width + delta).clamp(1.0, 30.0);
@@ -2799,13 +2831,24 @@ fn execute_editor_action(
         EditorButtonAction::AdjustColOffset(axis, delta) => {
             let Some(sel) = state.selected else { return };
             state.push_undo();
-            if sel.category == EditorCategory::CustomStair && axis == 0 {
+            if sel.category == EditorCategory::CustomStair {
                 if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
-                    let step_delta = if delta > 0.0 { 1i32 } else { -1i32 };
-                    s.step_count = (s.step_count as i32 + step_delta).clamp(2, 40) as u32;
-                    let cnt = s.step_count;
-                    state.needs_scene_rebuild = true;
-                    state.set_status(format!("Stair Steps: {}", cnt), false);
+                    if !s.model_path.trim().is_empty() {
+                        match axis {
+                            0 => s.model_offset.0 = ((s.model_offset.0 + delta) * 100.0).round() / 100.0,
+                            1 => s.model_offset.1 = ((s.model_offset.1 + delta) * 100.0).round() / 100.0,
+                            _ => s.model_offset.2 = ((s.model_offset.2 + delta) * 100.0).round() / 100.0,
+                        }
+                        let off = s.model_offset;
+                        state.needs_scene_rebuild = true;
+                        state.set_status(format!("Stair Model Offset: ({:.2}, {:.2}, {:.2})", off.0, off.1, off.2), false);
+                    } else if axis == 0 {
+                        let step_delta = if delta > 0.0 { 1i32 } else { -1i32 };
+                        s.step_count = (s.step_count as i32 + step_delta).clamp(2, 40) as u32;
+                        let cnt = s.step_count;
+                        state.needs_scene_rebuild = true;
+                        state.set_status(format!("Stair Steps: {}", cnt), false);
+                    }
                 }
                 return;
             }
@@ -2869,30 +2912,73 @@ fn execute_editor_action(
                 let next = (idx as i32 + dir).rem_euclid(len) as usize;
                 models[next].clone()
             };
+            let pick_next_with_procedural = |cur: &str| -> String {
+                let mut list = Vec::with_capacity(models.len() + 1);
+                list.push(String::new());
+                list.extend(models.iter().cloned());
+                let idx = list.iter().position(|m| m == cur).unwrap_or(0);
+                let len = list.len() as i32;
+                let next = (idx as i32 + dir).rem_euclid(len) as usize;
+                list[next].clone()
+            };
             let mut changed = false;
+            let mut status_msg: Option<String> = None;
             match sel.category {
                 EditorCategory::Mountain => {
                     if let Some(m) = state.config.map.mountains.get_mut(sel.index) {
                         m.model_path = pick_next(&m.model_path);
+                        status_msg = Some(format!("Mountain Model: {}", m.model_path));
                         changed = true;
                     }
                 }
                 EditorCategory::Obstacle => {
                     if let Some(o) = state.config.obstacles.get_mut(sel.index) {
                         o.model_path = pick_next(&o.model_path);
+                        status_msg = Some(format!("Obstacle Model: {}", o.model_path));
                         changed = true;
                     }
                 }
                 EditorCategory::Waterfall => {
                     if let Some(w) = state.config.map.waterfalls.get_mut(sel.index) {
                         w.model_path = pick_next(&w.model_path);
+                        status_msg = Some(format!("Waterfall Model: {}", w.model_path));
                         changed = true;
                     }
                 }
                 EditorCategory::Tree => {
-                    state.set_status("Tree model is auto-locked by river biome (validate_biome).", true);
+                    if let Some(t) = state.config.map.trees.get_mut(sel.index) {
+                        t.model_path = pick_next(&t.model_path);
+                        status_msg = Some(format!("Tree Model: {}", t.model_path));
+                        changed = true;
+                    }
+                }
+                EditorCategory::CustomStair => {
+                    if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                        s.model_path = pick_next_with_procedural(&s.model_path);
+                        if s.model_path.is_empty() {
+                            status_msg = Some("Stair Model: Procedural (Bevy)".to_string());
+                        } else {
+                            status_msg = Some(format!("Stair Model: {}", s.model_path));
+                        }
+                        changed = true;
+                    }
+                }
+                EditorCategory::EntranceStair => {
+                    if let Some(l) = state.config.map.lanes.get_mut(sel.index) {
+                        let st = if sel.sub_index == 0 {
+                            &mut l.dawn_entrance_stair
+                        } else {
+                            &mut l.dusk_entrance_stair
+                        };
+                        st.model_path = pick_next(&st.model_path);
+                        status_msg = Some(format!("Entrance Stair Model: {}", st.model_path));
+                        changed = true;
+                    }
                 }
                 _ => {}
+            }
+            if let Some(msg) = status_msg {
+                state.set_status(msg, false);
             }
             if changed {
                 state.needs_scene_rebuild = true;
@@ -2921,10 +3007,14 @@ fn execute_editor_action(
                     };
                     format!("Tree size = {:?}", t.tree_size)
                 }),
+                EditorCategory::CustomStair => state.config.map.custom_stairs.get_mut(sel.index).map(|s| {
+                    s.model_yaw_offset_deg = (s.model_yaw_offset_deg + 90.0).rem_euclid(360.0);
+                    format!("Stair Model Yaw Offset = {:.0} deg", s.model_yaw_offset_deg)
+                }),
                 _ => None,
             };
             if let Some(m) = msg {
-                if sel.category == EditorCategory::Pond {
+                if matches!(sel.category, EditorCategory::Pond | EditorCategory::CustomStair) {
                     state.needs_scene_rebuild = true;
                 }
                 state.set_status(m, false);
@@ -3935,10 +4025,21 @@ fn editor_update_inspector_ui(
             })
         }).unwrap_or_default(),
         EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| {
-            format!(
-                "ID: {} (Walkable Stair)\nBase Pos: ({:.2}, {:.2}, {:.2}) | Yaw: {:.1}\nCol X/Y/Z = W:{:.1} H:{:.1} L:{:.1} | ColOff X = Steps:{}",
-                s.id, s.position.0, s.position.1, s.position.2, s.yaw_deg, s.width, s.height, s.length, s.step_count
-            )
+            if s.model_path.trim().is_empty() {
+                format!(
+                    "ID: {} (Walkable Stair)\nModel: Procedural (Bevy) [< MODEL / MODEL >]\nBase Pos: ({:.2}, {:.2}, {:.2}) | Yaw: {:.1}\nCol X/Y/Z = W:{:.1} H:{:.1} L:{:.1} | ColOff X = Steps:{}",
+                    s.id, s.position.0, s.position.1, s.position.2, s.yaw_deg, s.width, s.height, s.length, s.step_count
+                )
+            } else {
+                format!(
+                    "ID: {} (Walkable Stair)\nModel: {}\nBase Pos: ({:.2}, {:.2}, {:.2}) | Yaw: {:.1} (ModelOff: {:.0})\nScale: ({:.2}, {:.2}, {:.2}) | Offset: ({:.2}, {:.2}, {:.2})\nCol X/Y/Z = W:{:.1} H:{:.1} L:{:.1}",
+                    s.id, s.model_path,
+                    s.position.0, s.position.1, s.position.2, s.yaw_deg, s.model_yaw_offset_deg,
+                    s.model_scale.0, s.model_scale.1, s.model_scale.2,
+                    s.model_offset.0, s.model_offset.1, s.model_offset.2,
+                    s.width, s.height, s.length
+                )
+            }
         }).unwrap_or_default(),
         _ => {
             if let Some(p) = get_selection_pos(cfg, sel) {
@@ -4011,11 +4112,23 @@ fn get_numeric_field_value(
         NumericFieldId::ScaleUniform => {
             if sel.category == EditorCategory::NeutralCamp {
                 cfg.neutral_camps.camps.get(sel.index).map(|c| c.spawn_box_radius)
+            } else if sel.category == EditorCategory::CustomStair {
+                cfg.map.custom_stairs.get(sel.index).map(|s| {
+                    if s.model_path.trim().is_empty() { s.width } else { s.model_scale.0 }
+                })
             } else {
                 get_selection_transform_ref(cfg, sel).map(|t| t.scale.0)
             }
         }
-        NumericFieldId::ScaleY => get_selection_transform_ref(cfg, sel).map(|t| t.scale.1),
+        NumericFieldId::ScaleY => {
+            if sel.category == EditorCategory::CustomStair {
+                cfg.map.custom_stairs.get(sel.index).map(|s| {
+                    if s.model_path.trim().is_empty() { s.height } else { s.model_scale.1 }
+                })
+            } else {
+                get_selection_transform_ref(cfg, sel).map(|t| t.scale.1)
+            }
+        }
         NumericFieldId::ColX => match sel.category {
             EditorCategory::Mountain => cfg.map.mountains.get(sel.index).map(|m| m.size.0),
             EditorCategory::Obstacle => cfg.obstacles.get(sel.index).map(|o| o.size.0),
@@ -4053,8 +4166,20 @@ fn get_numeric_field_value(
             _ => None,
         },
         NumericFieldId::ColOffX | NumericFieldId::ColOffY | NumericFieldId::ColOffZ => {
-            if sel.category == EditorCategory::CustomStair && field == NumericFieldId::ColOffX {
-                return cfg.map.custom_stairs.get(sel.index).map(|s| s.step_count as f32);
+            if sel.category == EditorCategory::CustomStair {
+                return cfg.map.custom_stairs.get(sel.index).and_then(|s| {
+                    if !s.model_path.trim().is_empty() {
+                        match field {
+                            NumericFieldId::ColOffX => Some(s.model_offset.0),
+                            NumericFieldId::ColOffY => Some(s.model_offset.1),
+                            _ => Some(s.model_offset.2),
+                        }
+                    } else if field == NumericFieldId::ColOffX {
+                        Some(s.step_count as f32)
+                    } else {
+                        None
+                    }
+                });
             }
             let off = match sel.category {
                 EditorCategory::Mountain => cfg.map.mountains.get(sel.index).map(|x| x.collider_offset),
@@ -4285,6 +4410,17 @@ fn set_numeric_field_value(
                     c.spawn_box_radius = val.clamp(2.0, 20.0);
                     applied = true;
                 }
+            } else if sel.category == EditorCategory::CustomStair {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    if !s.model_path.trim().is_empty() {
+                        let sc = val.max(0.05);
+                        s.model_scale = (sc, sc, sc);
+                    } else {
+                        s.width = val.clamp(1.0, 30.0);
+                    }
+                    state.needs_scene_rebuild = true;
+                    applied = true;
+                }
             } else if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
                 let s = val.max(0.05);
                 tf.scale = (s, s, s);
@@ -4298,7 +4434,17 @@ fn set_numeric_field_value(
             }
         }
         NumericFieldId::ScaleY => {
-            if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
+            if sel.category == EditorCategory::CustomStair {
+                if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
+                    if !s.model_path.trim().is_empty() {
+                        s.model_scale.1 = val.max(0.05);
+                    } else {
+                        s.height = val.clamp(0.5, 20.0);
+                    }
+                    state.needs_scene_rebuild = true;
+                    applied = true;
+                }
+            } else if let Some(tf) = get_selection_transform_mut(&mut state.config, sel) {
                 tf.scale.1 = val.max(0.05);
                 applied = true;
             }
@@ -4400,11 +4546,22 @@ fn set_numeric_field_value(
             }
         }
         NumericFieldId::ColOffX | NumericFieldId::ColOffY | NumericFieldId::ColOffZ => {
-            if sel.category == EditorCategory::CustomStair && field == NumericFieldId::ColOffX {
+            if sel.category == EditorCategory::CustomStair {
                 if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
-                    s.step_count = (val.round() as i32).clamp(2, 40) as u32;
-                    state.needs_scene_rebuild = true;
-                    applied = true;
+                    if !s.model_path.trim().is_empty() {
+                        let r = (val * 100.0).round() / 100.0;
+                        match field {
+                            NumericFieldId::ColOffX => s.model_offset.0 = r,
+                            NumericFieldId::ColOffY => s.model_offset.1 = r,
+                            _ => s.model_offset.2 = r,
+                        }
+                        state.needs_scene_rebuild = true;
+                        applied = true;
+                    } else if field == NumericFieldId::ColOffX {
+                        s.step_count = (val.round() as i32).clamp(2, 40) as u32;
+                        state.needs_scene_rebuild = true;
+                        applied = true;
+                    }
                 }
             }
             let axis = match field {
@@ -4938,8 +5095,8 @@ fn save_map_sections_to_config_ron(cfg: &GameConfig, path: &Path) -> Result<Path
     let mut cs_s = String::from("\n");
     for s in &cfg.map.custom_stairs {
         cs_s.push_str(&format!(
-            "            CustomStairDef(id: \"{}\", position: {}, yaw_deg: {}, width: {}, length: {}, height: {}, step_count: {}, model_path: \"{}\", color_rgb: {}, roughness: {}),\n",
-            s.id, t3_ron(s.position), f_ron(s.yaw_deg), f_ron(s.width), f_ron(s.length), f_ron(s.height), s.step_count, s.model_path, t3_ron(s.color_rgb), f_ron(s.roughness)
+            "            CustomStairDef(id: \"{}\", position: {}, yaw_deg: {}, width: {}, length: {}, height: {}, step_count: {}, model_path: \"{}\", model_scale: {}, model_offset: {}, model_yaw_offset_deg: {}, color_rgb: {}, roughness: {}),\n",
+            s.id, t3_ron(s.position), f_ron(s.yaw_deg), f_ron(s.width), f_ron(s.length), f_ron(s.height), s.step_count, s.model_path, t3_ron(s.model_scale), t3_ron(s.model_offset), f_ron(s.model_yaw_offset_deg), t3_ron(s.color_rgb), f_ron(s.roughness)
         ));
     }
     cs_s.push_str("        ");

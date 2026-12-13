@@ -2855,20 +2855,10 @@ impl GameConfig {
                 b.tree_min_scale.0,
                 b.tree_max_scale.0
             );
-            let loc = tree.model_transform.location;
-            let expected_model = if is_left_of_river(&self.map.canyon, loc.0, loc.2) {
-                &b.left_tree_model_path
-            } else {
-                &b.right_tree_model_path
-            };
             assert!(
-                tree.model_path == *expected_model,
-                "خطای بحرانی کانفیگ: درخت '{}' در مختصات ({:.2}, {:.2}) مدل '{}' دارد ولی باید '{}' باشد",
-                tree.id,
-                loc.0,
-                loc.2,
-                tree.model_path,
-                expected_model
+                !tree.model_path.trim().is_empty(),
+                "خطای بحرانی کانفیگ: مسیر مدل درخت '{}' خالی است",
+                tree.id
             );
         }
     }
@@ -5122,6 +5112,10 @@ pub struct ElevationZoneDef {
     pub roughness: f32,
 }
 
+fn default_stair_model_scale() -> (f32, f32, f32) {
+    (1.0, 1.0, 1.0)
+}
+
 /// آبجکت پله دلخواه برای اتصال بین سطوح ارتفاعی مختلف زمین
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CustomStairDef {
@@ -5133,6 +5127,12 @@ pub struct CustomStairDef {
     pub height: f32,
     pub step_count: u32,
     pub model_path: String,
+    #[serde(default = "default_stair_model_scale")]
+    pub model_scale: (f32, f32, f32),
+    #[serde(default)]
+    pub model_offset: (f32, f32, f32),
+    #[serde(default)]
+    pub model_yaw_offset_deg: f32,
     pub color_rgb: (f32, f32, f32),
     pub roughness: f32,
 }

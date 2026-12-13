@@ -79,3 +79,19 @@ set MOBA_SERVER_ADDR=<IP_عمومی_سرور>:4433 && cargo build --release -p m
 اگر لوپ بازی (moba_server) قرار است روی ماشین دیگری با IP متفاوت اجرا شود، سمت سرور جنگو کافی است در consumers.py متغیر محیطی GAME_SERVER_HOST (یا آدرس سرور مقصد) را برابر IP آن ماشین قرار دهید تا کلاینت‌ها خودکار به همان ماشین وصل شوند (و بین جنگو، Redis و آن ماشین شبکه/پورت برقرار باشد).
 
 اگر می‌خواهید، می‌توانم پشتیبانی از MOBA_BACKEND_HTTP_URL و MOBA_BACKEND_WS_URL (برای تزریق آدرس سرور هنگام بیلد Release بدون تغییر config.ron لوکال) را به main.rs اضافه کنم.
+
+
+
+
+
+
+
+
+# ۲. تست اولیه روی یک مدل
+python3 optimize_glb_ktx2.py --test-one moba_client/assets/models/tree2.glb
+
+# ۳. تبدیل موازی کل پوشه models (همراه با بکاپ خودکار در moba_client/assets/models_backup_orig)
+python3 optimize_glb_ktx2.py --models-dir moba_client/assets/models
+
+# (اختیاری) اگر می‌خواهید هیروها 2K فشرده شوند ولی مپ 1K و اسلحه‌ها 512px:
+python3 optimize_glb_ktx2.py --models-dir moba_client/assets/models --max-size 1024 --hero-max-size 2048 --weapon-max-size 512

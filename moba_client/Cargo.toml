@@ -7,7 +7,7 @@ edition = "2021"
 winit = "0.30"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 moba_shared = { path = "../moba_shared" }
-bevy = { workspace = true, features = ["3d", "ui", "audio", "serialize", "jpeg", "mp3", "wav", "webp"] }
+bevy = { workspace = true, features = ["3d", "ui", "audio", "serialize", "jpeg", "mp3", "wav", "webp", "ktx2", "zstd_rust"] }
 renet = { workspace = true }
 renet_netcode = { workspace = true }
 bincode = { workspace = true }

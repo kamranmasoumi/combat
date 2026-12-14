@@ -182,99 +182,10 @@ fn main() {
     };
 
     let render_state = ClientRenderState::new_from_config(&config);
-    let initial_hero_snapshot = {
-        let h = config.active_hero(0);
-        HeroSnapshot {
-            hero_id: h.id.clone(),
-            display_name: h.display_name.clone(),
-            team: h.team,
-            gold: h.starting_gold,
-            level: 1,
-            xp: 0,
-            xp_into_level: 0,
-            xp_for_next_level: config.combat.xp_thresholds_per_level[1],
-            xp_gain_radius: h.xp_gain_radius,
-            hp: h.max_hp,
-            max_hp: h.max_hp,
-            hp_regen_per_sec: h.hp_regen_per_sec,
-            in_fountain: false,
-            stamina: h.max_stamina,
-            max_stamina: h.max_stamina,
-            stamina_regen_per_sec: h.stamina_regen_per_sec,
-            armor: h.armor,
-            hero_scale: h.hero_scale,
-            move_speed: config.soldier.run_speed * h.move_speed_multiplier,
-            vision_range: h.vision_range,
-            active_weapon: ActiveWeaponSlot::Primary,
-            weapon_kind: h.weapon.weapon_kind,
-            ammo_in_mag: h.weapon.magazine_size,
-            magazine_size: h.weapon.magazine_size,
-            fire_rate_secs: h.weapon.fire_rate_secs,
-            reload_duration_secs: h.weapon.reload_duration_secs,
-            weapon_damage: h.weapon.damage,
-            projectile_speed: h.weapon.projectile_speed,
-            weapon_max_range: h.weapon.max_range,
-            grenade_kind: h.grenade.kind,
-            grenade_charges: h.grenade.max_charges,
-            grenade_max_charges: h.grenade.max_charges,
-            grenade_recharge_remaining: 0.0,
-            grenade_throw_duration_secs: h.grenade.throw_duration_secs,
-            grenade_aoe_radius: h.grenade.aoe_radius,
-            sonic_debuff_remaining: 0.0,
-            sonic_debuff_total: 0.0,
-            disarm_remaining: 0.0,
-            last_hits: 0,
-            denies: 0,
-            assists: 0,
-            kills: 0,
-            deaths: 0,
-            respawn_remaining: 0.0,
-            inventory: Vec::new(),
-            tp_slot: None,
-            courier_hp: h.courier.max_hp,
-            courier_max_hp: h.courier.max_hp,
-            courier_is_dead: false,
-            courier_respawn_remaining: 0.0,
-            courier_order: CourierOrder::Idle,
-            courier_in_fountain: true,
-            courier_inventory: Vec::new(),
-            stash: Vec::new(),
-            shop_notice_seq: 0,
-            shop_notice_text: String::new(),
-            shop_notice_is_error: false,
-            teleport_cooldown_remaining: 0.0,
-            is_teleporting: false,
-            teleport_progress: 0.0,
-            shadow_blade_cooldown_remaining: 0.0,
-            reflect_armor_cooldown_remaining: 0.0,
-            bullet_immunity_cooldown_remaining: 0.0,
-            null_pulse_cooldown_remaining: 0.0,
-            sonar_reveal_cooldown_remaining: 0.0,
-            kinetic_dash_cooldown_remaining: 0.0,
-            is_invisible: false,
-            invisibility_remaining: 0.0,
-            is_reflect_armor_active: false,
-            is_bullet_immune: false,
-            is_cryo_debuffed: false,
-            is_null_muted: false,
-            is_sonar_revealed: false,
-            is_target_tracked: false,
-            is_aim_hacked: false,
-            is_nearsighted: false,
-            vision_steal_debuff_stacks: 0,
-            vision_steal_buff_stacks: 0,
-            blast_mark_stacks: 0,
-            pistol_slow_stacks: 0,
-            static_conduit_stacks: 0,
-            cauterize_stacks: 0,
-            momentum_buff_stacks: 0,
-            magnetic_lock_stacks: 0,
-            magnetic_owned_max_stacks: 0,
-            tremor_stacks: 0,
-            is_reincarnating: false,
-            simorgh_feather_remaining_secs: 0.0,
-            active_buffs: Vec::new(),
-        }
+    let initial_hero_snapshot = build_initial_hero_snapshot(&config);
+    let base_client_configs = BaseClientConfigs {
+        game_config: config.clone(),
+        items_config: items_config.clone(),
     };
 
     let (wgpu_settings, gpu_guard) = build_wgpu_settings_with_guard();
@@ -313,8 +224,11 @@ fn main() {
             size: config.lighting.shadow_map_size,
         })
         .insert_resource(UserCameraCursorSettings::from_config(&config))
+        .insert_resource(base_client_configs)
         .insert_resource(config)
         .insert_resource(items_config)
+        .init_resource::<DayNightWeatherRuntimeState>()
+        .init_resource::<AudioTransitionTracker>()
         .insert_resource(LocalConfigOverride {
             has_local_config,
             has_local_items,
@@ -381,25 +295,9 @@ fn main() {
         .insert_resource(ClientTelemetryState::default())
         .insert_resource(FixedSoldierTransformHistory::default())
         .insert_resource(HeroModelAnimCache::default())
-        .insert_resource(ClientMatchFlow {
-            your_slot: None,
-            snapshot: None,
-            preview_hero_index: 0,
-            spawned_preview_hero_index: None,
-            map_loaded_reported: false,
-            prev_phase: None,
-            active_ticket_id: None,
-            ticket_sent: false,
-        })
+        .insert_resource(ClientMatchFlow::default())
         .insert_resource(ClientSpectatorState::default())
-        .insert_resource(CameraControlState {
-            free_look_target: None,
-            camera_unlocked: false,
-            current_cursor_lead: Vec3::ZERO,
-            is_pointer_over_minimap: false,
-            is_dragging_minimap: false,
-            virtual_cursor_pos: None,
-        })
+        .insert_resource(CameraControlState::default())
         .add_plugins(MobaVfxPlugin)
         .add_plugins(MaterialPlugin::<OcclusionEdgeMaterial>::default())
         .add_plugins(MaterialPlugin::<TerrainCutoutMaterial>::default())
@@ -417,9 +315,22 @@ fn main() {
         })
         .add_systems(
             OnEnter(AppScreenState::InGame),
-            (on_enter_ingame_connect_system, setup_scene).chain(),
+            (
+                on_enter_ingame_connect_system,
+                setup_scene,
+                spawn_match_structures_and_targets_system,
+            )
+                .chain(),
         )
-        .add_systems(OnExit(AppScreenState::InGame), on_exit_ingame_system)
+        .add_systems(
+            OnExit(AppScreenState::InGame),
+            (
+                on_exit_ingame_reset_resources_system,
+                on_exit_ingame_despawn_entities_system,
+                on_exit_ingame_reset_environment_and_ui_system,
+            )
+                .chain(),
+        )
         .init_resource::<GrenadePreviewState>()
         .add_systems(
             PreUpdate,
@@ -914,14 +825,14 @@ struct AmbientFloatingMote {
     phase: f32,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct WeaponAttachmentStatus {
     attached: bool,
     attached_right_hand: bool,
     hand_entity: Option<Entity>,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct CameraShake {
     trauma: f32,
     roar_remaining_secs: f32,
@@ -935,7 +846,7 @@ const MINIMAP_HEIGHT_PX: f32 = 160.0;
 const MINIMAP_TEX_W: u32 = 680;
 const MINIMAP_TEX_H: u32 = 320;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct CameraControlState {
     free_look_target: Option<Vec3>,
     camera_unlocked: bool,
@@ -943,6 +854,9 @@ struct CameraControlState {
     is_pointer_over_minimap: bool,
     is_dragging_minimap: bool,
     virtual_cursor_pos: Option<Vec2>,
+    last_mid_cursor: Option<Vec2>,
+    last_f2_time: Option<f32>,
+    smoothed_focus: Option<Vec3>,
 }
 
 #[derive(Component)]
@@ -1415,17 +1329,20 @@ fn glb_model_bundle_with_collider_offset(
     )
 }
 
+#[derive(Component)]
+struct MatchScopedMapLabel;
+
 fn spawn_map_object_label(
     commands: &mut Commands,
     show_labels: bool,
     target_entity: Entity,
     label_text: &str,
     y_offset: f32,
-) {
+) -> Option<Entity> {
     if !show_labels {
-        return;
+        return None;
     }
-    commands.spawn((
+    Some(commands.spawn((
         MapObjectLabel {
             target_entity,
             world_offset: Vec3::new(0.0, y_offset, 0.0),
@@ -1448,7 +1365,7 @@ fn spawn_map_object_label(
             },
             TextColor(Color::srgb(0.95, 0.97, 1.0)),
         )],
-    ));
+    )).id())
 }
 
 // -----------------------------------------------------------------------------
@@ -1611,50 +1528,671 @@ fn spawn_ingame_exit_button_ui(commands: &mut Commands) {
         });
 }
 
-fn on_exit_ingame_system(
+#[derive(Resource, Clone)]
+struct BaseClientConfigs {
+    game_config: GameConfig,
+    items_config: ItemsConfig,
+}
+
+#[derive(Resource, Default)]
+struct DayNightWeatherRuntimeState {
+    last_is_night: Option<bool>,
+    rain_blend: f32,
+    snow_blend: f32,
+    water_prev_hero_pos: Option<Vec3>,
+    water_rain_fade: f32,
+}
+
+fn build_initial_hero_snapshot(config: &GameConfig) -> HeroSnapshot {
+    let h = config.active_hero(0);
+    HeroSnapshot {
+        hero_id: h.id.clone(),
+        display_name: h.display_name.clone(),
+        team: h.team,
+        gold: h.starting_gold,
+        level: 1,
+        xp: 0,
+        xp_into_level: 0,
+        xp_for_next_level: config.combat.xp_thresholds_per_level[1],
+        xp_gain_radius: h.xp_gain_radius,
+        hp: h.max_hp,
+        max_hp: h.max_hp,
+        hp_regen_per_sec: h.hp_regen_per_sec,
+        in_fountain: false,
+        stamina: h.max_stamina,
+        max_stamina: h.max_stamina,
+        stamina_regen_per_sec: h.stamina_regen_per_sec,
+        armor: h.armor,
+        hero_scale: h.hero_scale,
+        move_speed: config.soldier.run_speed * h.move_speed_multiplier,
+        vision_range: h.vision_range,
+        active_weapon: ActiveWeaponSlot::Primary,
+        weapon_kind: h.weapon.weapon_kind,
+        ammo_in_mag: h.weapon.magazine_size,
+        magazine_size: h.weapon.magazine_size,
+        fire_rate_secs: h.weapon.fire_rate_secs,
+        reload_duration_secs: h.weapon.reload_duration_secs,
+        weapon_damage: h.weapon.damage,
+        projectile_speed: h.weapon.projectile_speed,
+        weapon_max_range: h.weapon.max_range,
+        grenade_kind: h.grenade.kind,
+        grenade_charges: h.grenade.max_charges,
+        grenade_max_charges: h.grenade.max_charges,
+        grenade_recharge_remaining: 0.0,
+        grenade_throw_duration_secs: h.grenade.throw_duration_secs,
+        grenade_aoe_radius: h.grenade.aoe_radius,
+        sonic_debuff_remaining: 0.0,
+        sonic_debuff_total: 0.0,
+        disarm_remaining: 0.0,
+        last_hits: 0,
+        denies: 0,
+        assists: 0,
+        kills: 0,
+        deaths: 0,
+        respawn_remaining: 0.0,
+        inventory: Vec::new(),
+        tp_slot: None,
+        courier_hp: h.courier.max_hp,
+        courier_max_hp: h.courier.max_hp,
+        courier_is_dead: false,
+        courier_respawn_remaining: 0.0,
+        courier_order: CourierOrder::Idle,
+        courier_in_fountain: true,
+        courier_inventory: Vec::new(),
+        stash: Vec::new(),
+        shop_notice_seq: 0,
+        shop_notice_text: String::new(),
+        shop_notice_is_error: false,
+        teleport_cooldown_remaining: 0.0,
+        is_teleporting: false,
+        teleport_progress: 0.0,
+        shadow_blade_cooldown_remaining: 0.0,
+        reflect_armor_cooldown_remaining: 0.0,
+        bullet_immunity_cooldown_remaining: 0.0,
+        null_pulse_cooldown_remaining: 0.0,
+        sonar_reveal_cooldown_remaining: 0.0,
+        kinetic_dash_cooldown_remaining: 0.0,
+        is_invisible: false,
+        invisibility_remaining: 0.0,
+        is_reflect_armor_active: false,
+        is_bullet_immune: false,
+        is_cryo_debuffed: false,
+        is_null_muted: false,
+        is_sonar_revealed: false,
+        is_target_tracked: false,
+        is_aim_hacked: false,
+        is_nearsighted: false,
+        vision_steal_debuff_stacks: 0,
+        vision_steal_buff_stacks: 0,
+        blast_mark_stacks: 0,
+        pistol_slow_stacks: 0,
+        static_conduit_stacks: 0,
+        cauterize_stacks: 0,
+        momentum_buff_stacks: 0,
+        magnetic_lock_stacks: 0,
+        magnetic_owned_max_stacks: 0,
+        tremor_stacks: 0,
+        is_reincarnating: false,
+        simorgh_feather_remaining_secs: 0.0,
+        active_buffs: Vec::new(),
+    }
+}
+
+fn spawn_match_structures_and_targets_system(
     mut commands: Commands,
-    mut net: ResMut<ClientNetwork>,
-    mut audio_ctx: ResMut<AudioFrameContext>,
-    mut audio_q: ResMut<AudioEventQueue>,
-    mut spectator: ResMut<ClientSpectatorState>,
-    mut remote_players: ResMut<LatestRemotePlayers>,
-    mut creeps: ResMut<LatestCreeps>,
-    mut couriers: ResMut<LatestCouriers>,
-    remote_vis_q: Query<Entity, With<RemotePlayerVisual>>,
-    mut cam_q: Query<&mut Camera, With<Camera3d>>,
-    mut cursor_q: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    config: Res<GameConfig>,
+    asset_server: Res<AssetServer>,
+    existing_q: Query<
+        Entity,
+        Or<(
+            With<AncientVisualRoot>,
+            With<TurretVisualRoot>,
+            With<BarracksVisualRoot>,
+            With<VisualTarget>,
+            With<MatchScopedMapLabel>,
+        )>,
+    >,
 ) {
-    spectator.is_spectator = false;
-    spectator.playback = None;
-    spectator.last_fog_mode = None;
-    spectator.last_fog_mask.clear();
-    spectator.is_scrubbing_timeline = false;
-    remote_players.0.clear();
-    creeps.0.clear();
-    couriers.0.clear();
-    for ent in &remote_vis_q {
+    for ent in &existing_q {
         safe_despawn(&mut commands, ent);
     }
-    net.client.disconnect();
-    net.transport.disconnect();
-    audio_ctx.in_game = false;
-    audio_ctx.in_hero_select = false;
-    audio_ctx.active_beams.clear();
-    audio_ctx.sonic_debuff_remaining = 0.0;
-    audio_ctx.sonic_debuff_total = 0.0;
-    audio_ctx.active_grenade_zones.clear();
-    audio_ctx.active_courier_pos = None;
-    audio_ctx.running_creeps_nearest_pos = None;
-    audio_ctx.running_creeps_count = 0;
-    audio_ctx.swing_in_air = false;
-    audio_ctx.traversal_active = false;
-    audio_ctx.current_weather = None;
-    audio_q.0.clear();
-    for mut cam in &mut cam_q {
+
+    // ۹. کریستال‌های باستانی هر دو تیم (Ancients: زمردی در غرب، یاقوتی در شرق)
+    for (anc_idx, anc) in config.map.ancients.iter().enumerate() {
+        let bs = Vec3::new(anc.base_size.0, anc.base_size.1, anc.base_size.2);
+        let mut anc_cmds = commands.spawn((
+            vfx_client::SnowSurfaceRoot,
+            ancient_physics_bundle(&config, anc_idx, anc),
+            AncientVisualRoot {
+                index: anc_idx,
+                is_dead: false,
+                is_highlighted: false,
+            },
+            Visibility::Visible,
+        ));
+        if anc.occlusion_fade_enabled {
+            anc_cmds.insert(VisionOccludable {
+                is_faded: false,
+                half_extents: Vec3::new(bs.x * 0.5, anc.core_height * 0.6, bs.z * 0.5),
+            });
+        }
+        let anc_ent = anc_cmds.id();
+        if check_glb_exists("Ancient", &anc.model_path) {
+            anc_cmds.with_children(|parent| {
+                parent.spawn(glb_model_bundle_with_collider_offset(
+                    &asset_server,
+                    &anc.model_path,
+                    &anc.model_transform,
+                    anc.collider_offset,
+                ));
+            });
+        }
+        if let Some(lbl) = spawn_map_object_label(
+            &mut commands,
+            config.map.show_object_labels,
+            anc_ent,
+            &anc.id,
+            anc.base_size.1 * 0.5 + anc.core_height + 1.0,
+        ) {
+            commands.entity(lbl).insert(MatchScopedMapLabel);
+        }
+    }
+
+    // ۱۰. ۱۸ برج دفاعی (Turrets) در هر ۳ لاین
+    for (t_idx, tur) in config.map.turrets.iter().enumerate() {
+        let mut tur_cmds = commands.spawn((
+            vfx_client::SnowSurfaceRoot,
+            turret_physics_bundle(&config, t_idx, tur),
+            TurretVisualRoot {
+                index: t_idx,
+                is_dead: false,
+                is_highlighted: false,
+            },
+            Visibility::Visible,
+        ));
+        if tur.occlusion_fade_enabled {
+            tur_cmds.insert(VisionOccludable {
+                is_faded: false,
+                half_extents: Vec3::new(tur.base_radius * 1.4, tur.height * 0.55, tur.base_radius * 1.4),
+            });
+        }
+        let tur_ent = tur_cmds.id();
+        if check_glb_exists("Turret", &tur.model_path) {
+            tur_cmds.with_children(|parent| {
+                parent.spawn(glb_model_bundle_with_collider_offset(
+                    &asset_server,
+                    &tur.model_path,
+                    &tur.model_transform,
+                    tur.collider_offset,
+                ));
+            });
+        }
+        if let Some(lbl) = spawn_map_object_label(
+            &mut commands,
+            config.map.show_object_labels,
+            tur_ent,
+            &tur.id,
+            tur.height * 0.5 + tur.head_radius * 2.0 + 1.0,
+        ) {
+            commands.entity(lbl).insert(MatchScopedMapLabel);
+        }
+    }
+
+    // ۱۰-ب. ۱۲ باراکس (۲ ساختمان پشت هر تاور Tier 3 در هر لاین)
+    for (b_idx, bar) in config.map.barracks.iter().enumerate() {
+        let bs = Vec3::new(bar.size.0, bar.size.1, bar.size.2);
+        let mut bar_cmds = commands.spawn((
+            vfx_client::SnowSurfaceRoot,
+            barracks_physics_bundle(&config, b_idx, bar),
+            BarracksVisualRoot {
+                index: b_idx,
+                is_dead: false,
+                is_highlighted: false,
+            },
+            Visibility::Visible,
+        ));
+        if bar.occlusion_fade_enabled {
+            bar_cmds.insert(VisionOccludable {
+                is_faded: false,
+                half_extents: bs * 0.5,
+            });
+        }
+        let bar_ent = bar_cmds.id();
+        if check_glb_exists("Barracks", &bar.model_path) {
+            bar_cmds.with_children(|parent| {
+                parent.spawn(glb_model_bundle_with_collider_offset(
+                    &asset_server,
+                    &bar.model_path,
+                    &bar.model_transform,
+                    bar.collider_offset,
+                ));
+            });
+        }
+        if let Some(lbl) = spawn_map_object_label(
+            &mut commands,
+            config.map.show_object_labels,
+            bar_ent,
+            &bar.id,
+            bs.y * 0.5 + 1.2,
+        ) {
+            commands.entity(lbl).insert(MatchScopedMapLabel);
+        }
+    }
+
+    // ۱۴. اهداف تیراندازی
+    for (index, t) in config.targets.iter().enumerate() {
+        let pos = t.model_transform.location_vec();
+        let size = Vec3::new(t.size.0, t.size.1, t.size.2);
+        let color = Color::srgb(t.color_rgb.0, t.color_rgb.1, t.color_rgb.2);
+        let mut target_cmds = commands.spawn((
+            Visibility::Visible,
+            VisualTarget {
+                index,
+                max_hp: t.max_hp,
+                hp: t.max_hp,
+                hit_flash_timer: 0.0,
+                base_pos: pos,
+                base_scale: t.model_transform.scale_vec(),
+                base_color: color,
+                is_dead: false,
+                is_server_visible: true,
+            },
+            target_physics_bundle(&config, index, t),
+        ));
+        let target_ent = target_cmds.id();
+        if check_glb_exists("Target", &t.model_path) {
+            target_cmds.with_children(|parent| {
+                parent.spawn(glb_model_bundle(
+                    &asset_server,
+                    &t.model_path,
+                    &t.model_transform,
+                ));
+            });
+        }
+        if let Some(lbl) = spawn_map_object_label(
+            &mut commands,
+            config.map.show_object_labels,
+            target_ent,
+            &t.id,
+            size.y * 0.5 + 0.8,
+        ) {
+            commands.entity(lbl).insert(MatchScopedMapLabel);
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct ExitResetCoreResources<'w> {
+    base_configs: Res<'w, BaseClientConfigs>,
+    config: ResMut<'w, GameConfig>,
+    items_config: ResMut<'w, ItemsConfig>,
+    net: ResMut<'w, ClientNetwork>,
+    render_state: ResMut<'w, ClientRenderState>,
+    prediction: ResMut<'w, ClientPhysicsPredictionState>,
+    hero_hud: ResMut<'w, LatestHeroSnapshot>,
+    tuner: ResMut<'w, WeaponTuner>,
+    weapon_status: ResMut<'w, WeaponAttachmentStatus>,
+    shake: ResMut<'w, CameraShake>,
+    fixed_hist: ResMut<'w, FixedSoldierTransformHistory>,
+    match_flow: ResMut<'w, ClientMatchFlow>,
+    spectator: ResMut<'w, ClientSpectatorState>,
+    camera_control: ResMut<'w, CameraControlState>,
+    grenade_preview: ResMut<'w, GrenadePreviewState>,
+}
+
+#[derive(SystemParam)]
+struct ExitResetSnapshotsA<'w> {
+    remote_players: ResMut<'w, LatestRemotePlayers>,
+    creeps: ResMut<'w, LatestCreeps>,
+    couriers: ResMut<'w, LatestCouriers>,
+    top_bar: ResMut<'w, LatestTopBarState>,
+    kill_feed: ResMut<'w, LatestHeroKillFeed>,
+    kill_banners: ResMut<'w, KillAnnouncementBannerQueue>,
+    weather_flash: ResMut<'w, WeatherLightningFlashState>,
+    scoreboard: ResMut<'w, LatestScoreboard>,
+    turrets: ResMut<'w, LatestTurrets>,
+    barracks: ResMut<'w, LatestBarracks>,
+    ancients: ResMut<'w, LatestAncients>,
+    teleports: ResMut<'w, LatestActiveTeleports>,
+    match_result: ResMut<'w, LatestMatchResult>,
+    post_match: ResMut<'w, PostMatchFlowState>,
+}
+
+#[derive(SystemParam)]
+struct ExitResetSnapshotsB<'w> {
+    inspected: ResMut<'w, InspectedUnit>,
+    click_move: ResMut<'w, HeroClickMoveTarget>,
+    drag_box: ResMut<'w, RightClickDragBoxState>,
+    simorgh_pickup: ResMut<'w, PendingSimorghPickup>,
+    boss_roar: ResMut<'w, PendingBossRoarQueue>,
+    chat_ui: ResMut<'w, ChatUiState>,
+    ping_state: ResMut<'w, ClientPingState>,
+    pause_state: ResMut<'w, LatestPauseState>,
+    telemetry: ResMut<'w, ClientTelemetryState>,
+    env_rt: ResMut<'w, DayNightWeatherRuntimeState>,
+    audio_tr: ResMut<'w, AudioTransitionTracker>,
+    audio_ctx: ResMut<'w, AudioFrameContext>,
+    audio_q: ResMut<'w, AudioEventQueue>,
+    showcase: ResMut<'w, WeaponShowcaseStudio>,
+    top_bar_sig: Option<ResMut<'w, TopBarPopulatedSignature>>,
+    scoreboard_cache: Option<ResMut<'w, ScoreboardRenderCache>>,
+}
+
+fn on_exit_ingame_reset_resources_system(
+    mut core: ExitResetCoreResources,
+    mut snap_a: ExitResetSnapshotsA,
+    mut snap_b: ExitResetSnapshotsB,
+) {
+    // ۱. قطع اتصال شبکه
+    core.net.client.disconnect();
+    core.net.transport.disconnect();
+
+    // ۲. بازگردانی کامل کانفیگ‌ها به نسخه اصلی بارگذاری‌شده از config.ron (جلوگیری از نشت تغییرات دمو/بات/سرور قبلی)
+    *core.config = core.base_configs.game_config.clone();
+    *core.items_config = core.base_configs.items_config.clone();
+
+    // ۳. ریست کامل وضعیت‌های اصلی کلاینت از روی کانفیگ
+    *core.render_state = ClientRenderState::new_from_config(&core.config);
+    *core.prediction = ClientPhysicsPredictionState::new();
+    core.hero_hud.0 = build_initial_hero_snapshot(&core.config);
+    core.tuner.offset = Vec3::new(
+        core.config.weapon_tuner.initial_offset.0,
+        core.config.weapon_tuner.initial_offset.1,
+        core.config.weapon_tuner.initial_offset.2,
+    );
+    core.tuner.rotation = Vec3::new(
+        core.config.weapon_tuner.initial_rotation_deg.0,
+        core.config.weapon_tuner.initial_rotation_deg.1,
+        core.config.weapon_tuner.initial_rotation_deg.2,
+    );
+    core.tuner.scale = core.config.weapon_tuner.initial_scale;
+    *core.weapon_status = WeaponAttachmentStatus::default();
+    *core.shake = CameraShake::default();
+    *core.fixed_hist = FixedSoldierTransformHistory::default();
+    *core.match_flow = ClientMatchFlow::default();
+    *core.spectator = ClientSpectatorState::default();
+    *core.camera_control = CameraControlState::default();
+    *core.grenade_preview = GrenadePreviewState::default();
+
+    // ۴. ریست کامل تمام اسنپ‌شات‌های سرور
+    *snap_a.remote_players = LatestRemotePlayers::default();
+    *snap_a.creeps = LatestCreeps::default();
+    *snap_a.couriers = LatestCouriers::default();
+    *snap_a.top_bar = LatestTopBarState::default();
+    *snap_a.kill_feed = LatestHeroKillFeed::default();
+    *snap_a.kill_banners = KillAnnouncementBannerQueue::default();
+    *snap_a.weather_flash = WeatherLightningFlashState::default();
+    *snap_a.scoreboard = LatestScoreboard::default();
+    *snap_a.turrets = LatestTurrets::default();
+    *snap_a.barracks = LatestBarracks::default();
+    *snap_a.ancients = LatestAncients::default();
+    *snap_a.teleports = LatestActiveTeleports::default();
+    *snap_a.match_result = LatestMatchResult::default();
+    *snap_a.post_match = PostMatchFlowState::default();
+
+    // ۵. ریست تعاملات، چت، پینگ، چرخه شب‌و‌روز، صوت و استودیو
+    *snap_b.inspected = InspectedUnit::default();
+    *snap_b.click_move = HeroClickMoveTarget::default();
+    *snap_b.drag_box = RightClickDragBoxState::default();
+    *snap_b.simorgh_pickup = PendingSimorghPickup::default();
+    *snap_b.boss_roar = PendingBossRoarQueue::default();
+    *snap_b.chat_ui = ChatUiState::default();
+    *snap_b.ping_state = ClientPingState::default();
+    *snap_b.pause_state = LatestPauseState::default();
+    *snap_b.telemetry = ClientTelemetryState::default();
+    *snap_b.env_rt = DayNightWeatherRuntimeState::default();
+    *snap_b.audio_tr = AudioTransitionTracker::default();
+    *snap_b.audio_ctx = AudioFrameContext::default();
+    snap_b.audio_q.0.clear();
+    snap_b.showcase.spawned_hero_index = None;
+    snap_b.showcase.yaw_rad = 0.0;
+    if let Some(mut sig) = snap_b.top_bar_sig {
+        sig.0.clear();
+    }
+    if let Some(mut cache) = snap_b.scoreboard_cache {
+        *cache = ScoreboardRenderCache::default();
+    }
+}
+
+type MatchDynamicEntitiesGroupA = Or<(
+    Or<(
+        With<SoldierMarker>,
+        With<UpperBodyAnimationPlayer>,
+        With<SoldierUpperHipsRef>,
+        With<RemotePlayerVisual>,
+        With<CourierVisualEntity>,
+        With<CreepVisual>,
+        With<AncientVisualRoot>,
+        With<TurretVisualRoot>,
+    )>,
+    Or<(
+        With<BarracksVisualRoot>,
+        With<VisualTarget>,
+        With<MatchScopedMapLabel>,
+        With<NetworkBulletVisual>,
+        With<ElectricBeamVisual>,
+        With<GrenadeZoneVisual>,
+        With<ToxicPoolVisual>,
+        With<MuzzleFlash>,
+    )>,
+)>;
+
+type MatchDynamicEntitiesGroupB = Or<(
+    Or<(
+        With<LevelUpVfx>,
+        With<BossRoarShockwaveVfx>,
+        With<BossRoarDustPuff>,
+        With<TeleportPortalVisual>,
+        With<TeleportIllusionVisual>,
+        With<SimorghFeatherDropVisual>,
+        With<SimorghReincarnationBeaconVisual>,
+        With<SimorghReincPowderParticle>,
+    )>,
+    Or<(
+        With<WorldPingBeam>,
+        With<FloatingWorldPopup>,
+        With<TeleportPreviewRingMarker>,
+        With<AllyHoverRing>,
+        With<HeroPreviewRoot>,
+        With<BattleShowcaseHero>,
+        With<HeroSelectStageProp>,
+        With<WeaponShowcaseModelRoot>,
+    )>,
+)>;
+
+type MatchDynamicEntitiesGroupC = Or<(
+    Or<(
+        With<OverheadHeroBarRoot>,
+        With<OverheadCreepBarRoot>,
+        With<OverheadTurretBarRoot>,
+        With<OverheadBarracksBarRoot>,
+        With<OverheadAncientBarRoot>,
+        With<CourierOverheadBar>,
+        With<MinimapCreepDot>,
+        With<MinimapRemoteHeroDot>,
+    )>,
+    Or<(
+        With<MinimapCourierDot>,
+        With<MinimapPingDot>,
+        With<GrenadePreviewArcSegment>,
+        With<GrenadePreviewAoERing>,
+        With<GrenadePreviewAoEDisc>,
+        With<GrenadePreviewCenterDot>,
+    )>,
+)>;
+
+fn on_exit_ingame_despawn_entities_system(
+    mut commands: Commands,
+    config: Res<GameConfig>,
+    group_a_q: Query<Entity, MatchDynamicEntitiesGroupA>,
+    group_b_q: Query<Entity, MatchDynamicEntitiesGroupB>,
+    group_c_q: Query<Entity, MatchDynamicEntitiesGroupC>,
+    occluded_q: Query<(Entity, &OccludedMaterialState)>,
+    cutout_q: Query<(Entity, &CanyonTerrainCutoutState)>,
+    mut vision_occ_q: Query<&mut VisionOccludable>,
+    mut phys_soldier_q: Query<&mut Transform, With<PhysicsSoldier>>,
+) {
+    for ent in &group_a_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &group_b_q {
+        safe_despawn(&mut commands, ent);
+    }
+    for ent in &group_c_q {
+        safe_despawn(&mut commands, ent);
+    }
+
+    // بازگردانی متریال‌های شفاف‌شده توسط سیستم Occlusion و برش زمین
+    for (ent, occ) in &occluded_q {
+        commands
+            .entity(ent)
+            .remove::<(MeshMaterial3d<OcclusionEdgeMaterial>, OccludedMaterialState)>()
+            .insert(MeshMaterial3d(occ.original_handle.clone()));
+    }
+    for (ent, cut) in &cutout_q {
+        commands
+            .entity(ent)
+            .remove::<(MeshMaterial3d<TerrainCutoutMaterial>, CanyonTerrainCutoutState)>()
+            .insert(MeshMaterial3d(cut.original_handle.clone()));
+    }
+    for mut vo in &mut vision_occ_q {
+        vo.is_faded = false;
+    }
+
+    // بازگردانی جایگاه فیزیکی سرباز (بدون despawn چون توسط MobaSharedPhysicsPlugin ساخته می‌شود)
+    let spawn_pos = Vec3::new(
+        config.soldier.spawn_pos.0,
+        config.soldier.spawn_pos.1,
+        config.soldier.spawn_pos.2,
+    );
+    for mut tf in &mut phys_soldier_q {
+        tf.translation = spawn_pos;
+        tf.rotation = Quat::IDENTITY;
+    }
+}
+
+type InGameOverlayHideFilter = Or<(
+    Or<(
+        With<MatchOverlayRoot>,
+        With<TopMatchHudRoot>,
+        With<HeroKillFeedRoot>,
+        With<KillAnnouncementBannerRoot>,
+        With<KillAnnouncementScreenFlash>,
+        With<DeathScreenOverlay>,
+        With<EndOfMatchOverlayRoot>,
+        With<ChatHudRoot>,
+    )>,
+    Or<(
+        With<PauseOverlayRoot>,
+        With<ScoreboardRoot>,
+        With<SpectatorHudRoot>,
+        With<HeroSelectTooltipPopup>,
+    )>,
+)>;
+
+type PersistentWorldHelpersHideFilter = Or<(
+    Or<(
+        With<LaserBeamCore>,
+        With<LaserBeamGlow>,
+        With<LaserImpactDot>,
+        With<LaserImpactRing>,
+        With<LaserPulseBead>,
+        With<SwingRopeVisual>,
+    )>,
+    Or<(
+        With<MinimapRoot>,
+        With<HeroHudRoot>,
+        With<RightClickSelectionBoxUi>,
+        With<ReticleRoot>,
+    )>,
+)>;
+
+fn on_exit_ingame_reset_environment_and_ui_system(
+    config: Res<GameConfig>,
+    fow_opt: Option<ResMut<FogOfWarState>>,
+    mut fow_materials: ResMut<Assets<FogOfWarVolumeMaterial>>,
+    mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
+    ambient_opt: Option<ResMut<GlobalAmbientLight>>,
+    mut dir_light_q: Query<&mut DirectionalLight>,
+    mut moba_cam_q: Query<(&mut Transform, &mut Projection, &mut DistanceFog), With<MobaCamera>>,
+    mut cam3d_q: Query<&mut Camera, With<Camera3d>>,
+    mut cursor_q: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    mut overlay_nodes_q: Query<&mut Node, InGameOverlayHideFilter>,
+    mut helper_vis_q: Query<&mut Visibility, PersistentWorldHelpersHideFilter>,
+) {
+    // ۱. ریست کامل Fog of War از روی کانفیگ
+    if let Some(mut fow) = fow_opt {
+        let hero_team = config.active_hero(0).team;
+        fow.shared = SharedFogOfWar::from_config(&config, hero_team);
+        fow.alpha_grid.fill(config.map.fog_unexplored_alpha);
+        fow.blurred_target.fill(config.map.fog_unexplored_alpha);
+        fow.blur_scratch.fill(config.map.fog_unexplored_alpha);
+        fow.clear_mask.fill(false);
+        fow.target_dirty = true;
+        fow.is_fading = true;
+    }
+    for (_, fow_mat) in fow_materials.iter_mut() {
+        fow_mat.uniforms.map_size.z = 0.0;
+        fow_mat.uniforms.map_size.w = config.map.fog_explored_alpha;
+    }
+
+    // ۲. ریست نور خورشید، نور محیطی، مه اتمسفریک و دوربین به حالت روز صاف کانفیگ
+    for mut light in &mut dir_light_q {
+        light.color = Color::srgb(1.0, 0.96, 0.88);
+        light.illuminance = config.lighting.directional_illuminance;
+    }
+    if let Some(mut ambient) = ambient_opt {
+        let amb_c = config.lighting.ambient_color_rgb;
+        ambient.color = Color::srgb(amb_c.0, amb_c.1, amb_c.2);
+        ambient.brightness = config.lighting.ambient_brightness;
+    }
+
+    let spawn_pos = Vec3::new(
+        config.soldier.spawn_pos.0,
+        config.soldier.spawn_pos.1,
+        config.soldier.spawn_pos.2,
+    );
+    let cam_offset = Vec3::new(
+        config.camera.offset.0,
+        config.camera.offset.1,
+        config.camera.offset.2,
+    );
+    let dn = &config.day_night;
+    let day_fog_c = dn.day_fog_color_rgb;
+    for (mut cam_tf, mut proj, mut fog) in &mut moba_cam_q {
+        *cam_tf = Transform::from_translation(spawn_pos + cam_offset).looking_at(spawn_pos, Vec3::Y);
+        if let Projection::Perspective(ref mut p) = *proj {
+            p.fov = config.hero_select_preview.gameplay_fov_deg.to_radians();
+        }
+        fog.color = Color::srgba(day_fog_c.0, day_fog_c.1, day_fog_c.2, 1.0);
+        fog.directional_light_color = Color::srgba(1.0, 0.92, 0.78, 0.45);
+        fog.directional_light_exponent = 24.0;
+        fog.falloff = FogFalloff::Linear {
+            start: dn.day_fog_start,
+            end: dn.day_fog_end,
+        };
+    }
+
+    // ۳. ریست شیدر سطح آب (موج بازیکن و باران)
+    for (_, mat) in water_materials.iter_mut() {
+        mat.uniforms.foam_color.w = 0.0;
+        mat.uniforms.player_ripple = Vec4::new(0.0, 0.0, 0.0, -1.0);
+    }
+
+    // ۴. غیرفعال کردن دوربین‌های سه‌بعدی و نمایش مجدد نشانگر ماوس سیستم‌عامل
+    for mut cam in &mut cam3d_q {
         cam.is_active = false;
     }
     for mut copt in &mut cursor_q {
         copt.visible = true;
+    }
+
+    // ۵. مخفی‌سازی تمام لایه‌های UI و کمکی‌های بصری درون‌بازی
+    for mut node in &mut overlay_nodes_q {
+        node.display = Display::None;
+    }
+    for mut vis in &mut helper_vis_q {
+        *vis = Visibility::Hidden;
     }
 }
 
@@ -2732,100 +3270,7 @@ fn setup_scene(
         spawn_map_object_label(&mut commands, config.map.show_object_labels, ftn_ent, &ftn.id, ftn.rim_height * 0.5 + 1.0);
     }
 
-    // ۹. کریستال‌های باستانی هر دو تیم (Ancients: زمردی در غرب، یاقوتی در شرق)
-    for (anc_idx, anc) in config.map.ancients.iter().enumerate() {
-        let bs = Vec3::new(anc.base_size.0, anc.base_size.1, anc.base_size.2);
-
-        let mut anc_cmds = commands.spawn((
-            vfx_client::SnowSurfaceRoot,
-            ancient_physics_bundle(&config, anc_idx, anc),
-            AncientVisualRoot {
-                index: anc_idx,
-                is_dead: false,
-                is_highlighted: false,
-            },
-            Visibility::Visible,
-        ));
-
-        if anc.occlusion_fade_enabled {
-            anc_cmds.insert(VisionOccludable { is_faded: false, half_extents: Vec3::new(bs.x * 0.5, anc.core_height * 0.6, bs.z * 0.5) });
-        }
-        let anc_ent = anc_cmds.id();
-        if check_glb_exists("Ancient", &anc.model_path) {
-            anc_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle_with_collider_offset(
-                    &asset_server,
-                    &anc.model_path,
-                    &anc.model_transform,
-                    anc.collider_offset,
-                ));
-            });
-        }
-        spawn_map_object_label(&mut commands, config.map.show_object_labels, anc_ent, &anc.id, anc.base_size.1 * 0.5 + anc.core_height + 1.0);
-    }
-
-    // ۱۰. ۱۸ برج دفاعی (Turrets) در هر ۳ لاین مطابق تصویر مرجع
-    for (t_idx, tur) in config.map.turrets.iter().enumerate() {
-        let mut tur_cmds = commands.spawn((
-            vfx_client::SnowSurfaceRoot,
-            turret_physics_bundle(&config, t_idx, tur),
-            TurretVisualRoot {
-                index: t_idx,
-                is_dead: false,
-                is_highlighted: false,
-            },
-            Visibility::Visible,
-        ));
-
-        if tur.occlusion_fade_enabled {
-            tur_cmds.insert(VisionOccludable { is_faded: false, half_extents: Vec3::new(tur.base_radius * 1.4, tur.height * 0.55, tur.base_radius * 1.4) });
-        }
-        let tur_ent = tur_cmds.id();
-        if check_glb_exists("Turret", &tur.model_path) {
-            tur_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle_with_collider_offset(
-                    &asset_server,
-                    &tur.model_path,
-                    &tur.model_transform,
-                    tur.collider_offset,
-                ));
-            });
-        }
-        spawn_map_object_label(&mut commands, config.map.show_object_labels, tur_ent, &tur.id, tur.height * 0.5 + tur.head_radius * 2.0 + 1.0);
-    }
-
-    // ۱۰-ب. ۱۲ باراکس (۲ ساختمان پشت هر تاور Tier 3 در هر لاین)
-    for (b_idx, bar) in config.map.barracks.iter().enumerate() {
-        let bs = Vec3::new(bar.size.0, bar.size.1, bar.size.2);
-        let mut bar_cmds = commands.spawn((
-            vfx_client::SnowSurfaceRoot,
-            barracks_physics_bundle(&config, b_idx, bar),
-            BarracksVisualRoot {
-                index: b_idx,
-                is_dead: false,
-                is_highlighted: false,
-            },
-            Visibility::Visible,
-        ));
-        if bar.occlusion_fade_enabled {
-            bar_cmds.insert(VisionOccludable {
-                is_faded: false,
-                half_extents: bs * 0.5,
-            });
-        }
-        let bar_ent = bar_cmds.id();
-        if check_glb_exists("Barracks", &bar.model_path) {
-            bar_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle_with_collider_offset(
-                    &asset_server,
-                    &bar.model_path,
-                    &bar.model_transform,
-                    bar.collider_offset,
-                ));
-            });
-        }
-        spawn_map_object_label(&mut commands, config.map.show_object_labels, bar_ent, &bar.id, bs.y * 0.5 + 1.2);
-    }
+    // بخش‌های ۹، ۱۰ و ۱۰-ب (انشنت‌ها، برج‌ها و باراکس‌ها) در spawn_match_structures_and_targets_system برای هر مسابقه ساخته می‌شوند.
 
     // ۱۱. کوه‌ها، صخره‌های چندلایه خزه‌دار و باروهای سنگی دور نقشه
     for mtn in &config.map.mountains {
@@ -2908,39 +3353,7 @@ fn setup_scene(
         spawn_map_object_label(&mut commands, config.map.show_object_labels, obs_ent, &obs.id, size.y * 0.5 + 0.8);
     }
 
-    // ۱۴. اهداف تیراندازی
-    for (index, t) in config.targets.iter().enumerate() {
-        let pos = t.model_transform.location_vec();
-        let size = Vec3::new(t.size.0, t.size.1, t.size.2);
-        let color = Color::srgb(t.color_rgb.0, t.color_rgb.1, t.color_rgb.2);
-        let mut target_cmds = commands.spawn((
-            Visibility::Visible,
-            VisualTarget {
-                index,
-                max_hp: t.max_hp,
-                hp: t.max_hp,
-                hit_flash_timer: 0.0,
-                base_pos: pos,
-                base_scale: t.model_transform.scale_vec(),
-                base_color: color,
-                is_dead: false,
-                is_server_visible: true,
-            },
-            target_physics_bundle(&config, index, t),
-        ));
-
-        let target_ent = target_cmds.id();
-        if check_glb_exists("Target", &t.model_path) {
-            target_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle(
-                    &asset_server,
-                    &t.model_path,
-                    &t.model_transform,
-                ));
-            });
-        }
-        spawn_map_object_label(&mut commands, config.map.show_object_labels, target_ent, &t.id, size.y * 0.5 + 0.8);
-    }
+    // بخش ۱۴ (اهداف تیراندازی) در spawn_match_structures_and_targets_system برای هر مسابقه ساخته می‌شود.
 
     // ۱۴-ب. برچسب موقعیت کمپ‌های جنگل (برای طراحی دقیق مپ هنگام فعال بودن show_object_labels)
     if config.map.show_object_labels {
@@ -8244,12 +8657,9 @@ fn camera_follow_system(
     window_query: Query<&Window, With<PrimaryWindow>>,
     soldier_query: Query<&Transform, (With<SoldierMarker>, Without<MobaCamera>)>,
     mut camera_query: Query<&mut Transform, With<MobaCamera>>,
-    mut last_mid_cursor: Local<Option<Vec2>>,
-    mut last_f2_time: Local<Option<f32>>,
-    mut smoothed_focus: Local<Option<Vec3>>,
 ) {
     if !match_flow.is_in_game() {
-        *smoothed_focus = None;
+        ex.camera_control.smoothed_focus = None;
         return;
     }
     let Ok(soldier_tf) = soldier_query.single() else { return };
@@ -8299,7 +8709,7 @@ fn camera_follow_system(
         if mouse_button.pressed(MouseButton::Middle) {
             if let Ok(window) = window_query.single() {
                 if let Some(cursor) = window.cursor_position() {
-                    if let Some(prev) = *last_mid_cursor {
+                    if let Some(prev) = ex.camera_control.last_mid_cursor {
                         let delta = cursor - prev;
                         if delta.length_squared() > 0.01 {
                             let base = ex.camera_control.free_look_target.unwrap_or(Vec3::ZERO);
@@ -8317,11 +8727,11 @@ fn camera_follow_system(
                             manual_pan = true;
                         }
                     }
-                    *last_mid_cursor = Some(cursor);
+                    ex.camera_control.last_mid_cursor = Some(cursor);
                 }
             }
         } else {
-            *last_mid_cursor = None;
+            ex.camera_control.last_mid_cursor = None;
         }
 
         if !ex.spectator.is_scrubbing_timeline
@@ -8422,11 +8832,11 @@ fn camera_follow_system(
         let terrain_y = moba_shared::sample_camera_focus_y(&config, target_xz.x, target_xz.z);
         let desired_focus = Vec3::new(target_xz.x, terrain_y, target_xz.z);
         let cam_alpha = (1.0 - (-config.camera.follow_lerp_speed * dt).exp()).clamp(0.0, 1.0);
-        let cur_focus = match *smoothed_focus {
+        let cur_focus = match ex.camera_control.smoothed_focus {
             Some(prev) => prev.lerp(desired_focus, cam_alpha),
             None => desired_focus,
         };
-        *smoothed_focus = Some(cur_focus);
+        ex.camera_control.smoothed_focus = Some(cur_focus);
         let base_offset = Vec3::new(
             config.camera.offset.0,
             config.camera.offset.1,
@@ -8446,8 +8856,8 @@ fn camera_follow_system(
         && !ex.settings_ui.is_open
         && keyboard.just_pressed(KeyCode::F2)
     {
-        let is_double_tap = last_f2_time.is_some_and(|prev| (now_secs - prev) <= 0.38);
-        *last_f2_time = Some(now_secs);
+        let is_double_tap = ex.camera_control.last_f2_time.is_some_and(|prev| (now_secs - prev) <= 0.38);
+        ex.camera_control.last_f2_time = Some(now_secs);
         if is_double_tap {
             if let Some(my_c) = ex.latest_couriers
                 .0
@@ -8476,7 +8886,7 @@ fn camera_follow_system(
     if !ex.chat_state.is_open && !ex.shop_ui.is_open && !ex.settings_ui.is_open && mouse_button.pressed(MouseButton::Middle) {
         if let Ok(window) = window_query.single() {
             if let Some(cursor) = window.cursor_position() {
-                if let Some(prev) = *last_mid_cursor {
+                if let Some(prev) = ex.camera_control.last_mid_cursor {
                     let delta = cursor - prev;
                     if delta.length_squared() > 0.01 {
                         let base = ex.camera_control
@@ -8488,11 +8898,11 @@ fn camera_follow_system(
                         ex.camera_control.free_look_target = Some(Vec3::new(next_x, base.y, next_z));
                     }
                 }
-                *last_mid_cursor = Some(cursor);
+                ex.camera_control.last_mid_cursor = Some(cursor);
             }
         }
     } else {
-        *last_mid_cursor = None;
+        ex.camera_control.last_mid_cursor = None;
     }
 
     // جابجایی دوربین با بردن نشانه‌گر موس به لبه‌های صفحه هنگام آزاد بودن دوربین (قابل تنظیم در Settings)
@@ -8622,11 +9032,11 @@ fn camera_follow_system(
     };
 
     let cam_alpha = (1.0 - (-config.camera.follow_lerp_speed * dt).exp()).clamp(0.0, 1.0);
-    let cur_focus = match *smoothed_focus {
+    let cur_focus = match ex.camera_control.smoothed_focus {
         Some(prev) => prev.lerp(desired_focus, cam_alpha),
         None => desired_focus,
     };
-    *smoothed_focus = Some(cur_focus);
+    ex.camera_control.smoothed_focus = Some(cur_focus);
 
     // هم translation و هم look_at از یک نقطه مشترک (cur_focus) استفاده می‌کنند تا دوربین هرگز نچرخد
     camera_tf.translation = cur_focus + camera_offset + shake_offset;
@@ -10580,8 +10990,7 @@ fn water_shader_update_system(
     prediction: Res<ClientPhysicsPredictionState>,
     camera_query: Query<&GlobalTransform, With<MobaCamera>>,
     mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
-    mut prev_hero_pos: Local<Option<Vec3>>,
-    mut rain_fade: Local<f32>,
+    mut env_rt: ResMut<DayNightWeatherRuntimeState>,
 ) {
     let t = time.elapsed_secs();
     let dt = time.delta_secs().max(0.0001);
@@ -10591,12 +11000,12 @@ fn water_shader_update_system(
         .unwrap_or(Vec3::new(0.0, 23.0, 17.5));
 
     let hero_ripple = if let Some(hero_pos) = prediction.latest_authoritative_feet_pos {
-        let speed = if let Some(prev) = *prev_hero_pos {
+        let speed = if let Some(prev) = env_rt.water_prev_hero_pos {
             (hero_pos - prev).xz().length() / dt
         } else {
             0.0
         };
-        *prev_hero_pos = Some(hero_pos);
+        env_rt.water_prev_hero_pos = Some(hero_pos);
         let in_water = moba_shared::sample_water_surface_at(&config, hero_pos).is_some();
         Vec4::new(
             hero_pos.x,
@@ -10610,15 +11019,15 @@ fn water_shader_update_system(
 
     let target_rain = if top_bar.current_weather == Some(WeatherKind::Rainy) { 1.0 } else { 0.0 };
     let r_step = dt / config.weather.transition_duration_secs.max(0.1);
-    if *rain_fade < target_rain {
-        *rain_fade = (*rain_fade + r_step).min(target_rain);
+    if env_rt.water_rain_fade < target_rain {
+        env_rt.water_rain_fade = (env_rt.water_rain_fade + r_step).min(target_rain);
     } else {
-        *rain_fade = (*rain_fade - r_step).max(target_rain);
+        env_rt.water_rain_fade = (env_rt.water_rain_fade - r_step).max(target_rain);
     }
 
     for (_, mat) in water_materials.iter_mut() {
         mat.uniforms.flow_and_params.z = t;
-        mat.uniforms.foam_color.w = *rain_fade;
+        mat.uniforms.foam_color.w = env_rt.water_rain_fade;
         mat.uniforms.camera_pos.x = cam_pos.x;
         mat.uniforms.camera_pos.y = cam_pos.y;
         mat.uniforms.camera_pos.z = cam_pos.z;
@@ -11980,7 +12389,7 @@ fn level_up_vfx_system(
 // سیستم ۴ فازی کلاینت: اتصال -> انتخاب هیرو (۳۰ ثانیه + GLB Idle) -> صفحه نبرد -> بازی
 // -----------------------------------------------------------------------------
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct ClientMatchFlow {
     your_slot: Option<usize>,
     snapshot: Option<MatchStateSnapshot>,
@@ -11990,6 +12399,10 @@ struct ClientMatchFlow {
     prev_phase: Option<MatchPhase>,
     active_ticket_id: Option<String>,
     ticket_sent: bool,
+    last_rebuild_key: String,
+    prev_picked_heroes: Vec<Option<String>>,
+    spawned_battle_sig: Option<String>,
+    preview_yaw_rad: f32,
 }
 
 impl ClientMatchFlow {
@@ -13025,8 +13438,6 @@ fn hero_preview_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sc: ShowcaseAssetsParams,
-    mut spawned_battle_sig: Local<Option<String>>,
-    mut preview_yaw_rad: Local<f32>,
 ) {
     let phase = match_flow.current_phase();
     let now = time.elapsed_secs();
@@ -13055,7 +13466,7 @@ fn hero_preview_system(
         for (ent, _) in &battle_query {
             safe_despawn(&mut commands, ent);
         }
-        *spawned_battle_sig = None;
+        match_flow.spawned_battle_sig = None;
     }
 
     if phase == MatchPhase::HeroSelect {
@@ -13137,7 +13548,7 @@ fn hero_preview_system(
             for (ent, _, _) in &preview_query {
                 safe_despawn(&mut commands, ent);
             }
-            *preview_yaw_rad = hs_cfg.initial_yaw_deg.to_radians();
+            match_flow.preview_yaw_rad = hs_cfg.initial_yaw_deg.to_radians();
             let gltf_scene = sc.asset_server.load(format!("{}#Scene0", hero.model_path));
             commands.spawn((
                 HeroPreviewRoot {
@@ -13145,7 +13556,7 @@ fn hero_preview_system(
                 },
                 WorldAssetRoot(gltf_scene),
                 Transform::from_translation(preview_origin)
-                    .with_rotation(Quat::from_rotation_y(*preview_yaw_rad))
+                    .with_rotation(Quat::from_rotation_y(match_flow.preview_yaw_rad))
                     .with_scale(Vec3::splat(hero.hero_scale)),
             ));
             match_flow.spawned_preview_hero_index = Some(match_flow.preview_hero_index);
@@ -13166,9 +13577,9 @@ fn hero_preview_system(
             })
             .unwrap_or(false);
         if mouse.pressed(MouseButton::Left) && pointer_in_center && drag_dx.abs() > 0.01 {
-            *preview_yaw_rad += drag_dx * hs_cfg.drag_rotate_sensitivity;
+            match_flow.preview_yaw_rad += drag_dx * hs_cfg.drag_rotate_sensitivity;
         } else if hs_cfg.auto_rotate_speed_rad.abs() > 1e-5 {
-            *preview_yaw_rad += hs_cfg.auto_rotate_speed_rad * time.delta_secs();
+            match_flow.preview_yaw_rad += hs_cfg.auto_rotate_speed_rad * time.delta_secs();
         }
 
         let cached_opt = sc.hero_anim_cache.ensure_loaded(
@@ -13180,7 +13591,7 @@ fn hero_preview_system(
         );
 
         for (root_ent, mut tf, prev_root) in &mut preview_query {
-            tf.rotation = Quat::from_rotation_y(*preview_yaw_rad);
+            tf.rotation = Quat::from_rotation_y(match_flow.preview_yaw_rad);
             for desc in sc.children_query.iter_descendants(root_ent) {
                 if let Some(assets) = cached_opt {
                     let idle_node = assets.get_or_fallback("idle", "rifle_aiming_idle");
@@ -13235,7 +13646,7 @@ fn hero_preview_system(
             .collect::<Vec<_>>()
             .join("|");
 
-        if spawned_battle_sig.as_deref() != Some(sig.as_str()) {
+        if match_flow.spawned_battle_sig.as_deref() != Some(sig.as_str()) {
             for (ent, _) in &battle_query {
                 safe_despawn(&mut commands, ent);
             }
@@ -13266,7 +13677,7 @@ fn hero_preview_system(
                     ));
                 }
             }
-            *spawned_battle_sig = Some(sig);
+            match_flow.spawned_battle_sig = Some(sig);
             return;
         }
 
@@ -14110,8 +14521,6 @@ fn match_overlay_ui_system(
     mut ui: MatchOverlayUiQueries,
     mut audio_ctx: ResMut<AudioFrameContext>,
     mut audio_q: ResMut<AudioEventQueue>,
-    mut last_rebuild_key: Local<String>,
-    mut prev_picked_heroes: Local<Vec<Option<String>>>,
 ) {
     let phase = match_flow.current_phase();
     audio_ctx.in_hero_select = phase == MatchPhase::HeroSelect;
@@ -14254,22 +14663,23 @@ fn match_overlay_ui_system(
         }
     }
 
+    let match_flow = &mut *match_flow;
     let Some(snap) = &match_flow.snapshot else {
         return;
     };
     if phase == MatchPhase::HeroSelect {
-        if prev_picked_heroes.len() != snap.players.len() {
-            *prev_picked_heroes = snap.players.iter().map(|pl| pl.selected_hero_id.clone()).collect();
+        if match_flow.prev_picked_heroes.len() != snap.players.len() {
+            match_flow.prev_picked_heroes = snap.players.iter().map(|pl| pl.selected_hero_id.clone()).collect();
         } else {
             for (idx, pl) in snap.players.iter().enumerate() {
-                if prev_picked_heroes[idx].is_none() && pl.selected_hero_id.is_some() {
+                if match_flow.prev_picked_heroes[idx].is_none() && pl.selected_hero_id.is_some() {
                     audio_q.0.push(ClientAudioEvent::HeroSelected);
                 }
-                prev_picked_heroes[idx] = pl.selected_hero_id.clone();
+                match_flow.prev_picked_heroes[idx] = pl.selected_hero_id.clone();
             }
         }
-    } else if !prev_picked_heroes.is_empty() {
-        prev_picked_heroes.clear();
+    } else if !match_flow.prev_picked_heroes.is_empty() {
+        match_flow.prev_picked_heroes.clear();
     }
 
     if let Ok(mut b) = ui.badge_q.single_mut() {
@@ -14385,10 +14795,10 @@ fn match_overlay_ui_system(
         snap.current_pick_slot.map_or(99, |s| s),
         players_sig
     );
-    if *last_rebuild_key == rebuild_key {
+    if match_flow.last_rebuild_key == rebuild_key {
         return;
     }
-    *last_rebuild_key = rebuild_key;
+    match_flow.last_rebuild_key = rebuild_key;
 
     match snap.phase {
         MatchPhase::WaitingForPlayers => {
@@ -16854,14 +17264,12 @@ fn day_night_cycle_system(
     mut snow_state: ResMut<vfx_client::SnowAccumulationState>,
     mut fow_materials: ResMut<Assets<FogOfWarVolumeMaterial>>,
     mut q: DayNightVisualQueries,
-    mut last_is_night: Local<Option<bool>>,
-    mut rain_blend: Local<f32>,
-    mut snow_blend: Local<f32>,
+    mut env_rt: ResMut<DayNightWeatherRuntimeState>,
 ) {
     if !match_flow.is_in_game() {
-        *last_is_night = None;
-        *rain_blend = 0.0;
-        *snow_blend = 0.0;
+        env_rt.last_is_night = None;
+        env_rt.rain_blend = 0.0;
+        env_rt.snow_blend = 0.0;
         weather_flash.remaining_secs = 0.0;
         return;
     }
@@ -16873,7 +17281,7 @@ fn day_night_cycle_system(
     let cur_weather = top_bar.current_weather.unwrap_or(config.weather.initial_weather);
 
     // پخش صدای تغییر فاز شب و روز
-    if let Some(prev) = *last_is_night {
+    if let Some(prev) = env_rt.last_is_night {
         if prev != is_night {
             let (sound_path, vol) = if is_night {
                 (&config.day_night.night_start_sound, config.day_night.night_start_volume)
@@ -16888,22 +17296,22 @@ fn day_night_cycle_system(
             }
         }
     }
-    *last_is_night = Some(is_night);
+    env_rt.last_is_night = Some(is_night);
 
     // انتقال نرم بین آب و هواها (Clear بدون تغییر روی نور و مه فعلی)
     let w_cfg = &config.weather;
     let trans_rate = dt / w_cfg.transition_duration_secs.max(0.1);
     let target_rain = if cur_weather == WeatherKind::Rainy { 1.0 } else { 0.0 };
     let target_snow = if cur_weather == WeatherKind::Snowy { 1.0 } else { 0.0 };
-    if *rain_blend < target_rain {
-        *rain_blend = (*rain_blend + trans_rate).min(target_rain);
+    if env_rt.rain_blend < target_rain {
+        env_rt.rain_blend = (env_rt.rain_blend + trans_rate).min(target_rain);
     } else {
-        *rain_blend = (*rain_blend - trans_rate).max(target_rain);
+        env_rt.rain_blend = (env_rt.rain_blend - trans_rate).max(target_rain);
     }
-    if *snow_blend < target_snow {
-        *snow_blend = (*snow_blend + trans_rate).min(target_snow);
+    if env_rt.snow_blend < target_snow {
+        env_rt.snow_blend = (env_rt.snow_blend + trans_rate).min(target_snow);
     } else {
-        *snow_blend = (*snow_blend - trans_rate).max(target_snow);
+        env_rt.snow_blend = (env_rt.snow_blend - trans_rate).max(target_snow);
     }
 
     // محاسبه فلش رعد و برق (دوبار چشمک‌زدن سریع و طبیعی)
@@ -16934,12 +17342,12 @@ fn day_night_cycle_system(
     }
     let snow_acc = &w_cfg.snow_accumulation;
     // شدت اتمسفر برفی هم از بارش و هم از برفِ نشسته روی زمین پیروی می‌کند
-    let snow_atm = (*snow_blend).max(snow_state.snow_amount);
+    let snow_atm = (env_rt.snow_blend).max(snow_state.snow_amount);
     let day_snow_atm = snow_atm * (1.0 - blend);
     let night_snow_atm = snow_atm * blend;
 
     // در شب، باران نورپردازی و مه شبانه را تغییر نمی‌دهد (فقط قطرات باران نمایش داده می‌شوند)
-    let day_rain_atm = *rain_blend * (1.0 - blend);
+    let day_rain_atm = env_rt.rain_blend * (1.0 - blend);
     let rain_dir_col = Vec3::new(w_cfg.rain_directional_color_rgb.0, w_cfg.rain_directional_color_rgb.1, w_cfg.rain_directional_color_rgb.2);
     let snow_day_dir_col = Vec3::new(w_cfg.snow_directional_color_rgb.0, w_cfg.snow_directional_color_rgb.1, w_cfg.snow_directional_color_rgb.2);
     let snow_night_dir_col = Vec3::new(0.76, 0.86, 1.0);
@@ -22581,7 +22989,7 @@ struct AudioSyncStateParams<'w> {
     audio_q: ResMut<'w, AudioEventQueue>,
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 struct AudioTransitionTracker {
     prev_in_game: bool,
     match_start_played: bool,
@@ -22602,7 +23010,7 @@ struct AudioTransitionTracker {
 
 fn sync_audio_context_system(
     mut p: AudioSyncStateParams,
-    mut tr: Local<AudioTransitionTracker>,
+    mut tr: ResMut<AudioTransitionTracker>,
     mut vfx_q: ResMut<VfxEventQueue>,
 ) {
     let in_game = p.match_flow.is_in_game();

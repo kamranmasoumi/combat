@@ -312,17 +312,25 @@ struct MenuDemoHero3DState {
     primary_image: Handle<Image>,
     pistol_image: Handle<Image>,
     spawned_hero_idx: Option<usize>,
-    hero_gltf_handle: Option<Handle<Gltf>>,
-    hero_anim_bound: bool,
+    spawned_hero_entity: Option<Entity>,
+    gltf_handles: HashMap<String, Handle<Gltf>>,
+    anim_cache: HashMap<String, (Handle<AnimationGraph>, AnimationNodeIndex)>,
+    weapon_attached: bool,
+    camera_in_detail_mode: bool,
     hero_yaw_rad: f32,
     weapon_yaw_rad: f32,
 }
 
 #[derive(Component)]
-struct DemoHeroStageRoot;
+struct DemoHeroStageRoot {
+    hero_idx: usize,
+}
 
 #[derive(Component)]
 struct DemoHeroStagePedestal;
+
+#[derive(Component)]
+struct DemoHeroWeaponAttached;
 
 #[derive(Component)]
 struct DemoWeaponStudioCamera;
@@ -530,10 +538,10 @@ impl Plugin for PreGamePlugin {
                     handle_pregame_keyboard_system,
                     handle_pregame_buttons_system,
                     handle_pregame_scroll_system,
-                    update_menu_backdrop_system,
                     sync_menu_party_soldiers_system,
                     attach_menu_soldier_anim_system,
                     sync_demo_hero_detail_3d_system,
+                    update_menu_backdrop_system,
                     animate_pregame_loaders_system,
                     rebuild_pregame_ui_system,
                     update_menu_tooltip_system,
@@ -973,18 +981,18 @@ fn on_exit_pregame(
 }
 
 fn update_menu_backdrop_system(
-    config: Res<GameConfig>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cam_q: Query<&Transform, (With<MenuShowcaseCamera>, Without<MenuBackdropPlane>)>,
+    cam_q: Query<(&Transform, &Projection), (With<MenuShowcaseCamera>, Without<MenuBackdropPlane>)>,
     mut bg_q: Query<&mut Transform, With<MenuBackdropPlane>>,
 ) {
     let Ok(win) = windows.single() else { return };
-    let Ok(cam_tf) = cam_q.single() else { return };
+    let Ok((cam_tf, proj)) = cam_q.single() else { return };
     let Ok(mut bg_tf) = bg_q.single_mut() else { return };
 
+    let Projection::Perspective(persp) = proj else { return };
     let aspect = (win.width() / win.height().max(1.0)).max(0.5);
-    let dist = 12.0_f32;
-    let fov_rad = config.main_menu.camera_fov_deg.to_radians();
+    let dist = 20.0_f32;
+    let fov_rad = persp.fov;
     let frustum_h = 2.0 * dist * (fov_rad * 0.5).tan() * 1.04;
     let frustum_w = frustum_h * aspect;
 
@@ -9481,12 +9489,37 @@ struct Demo3dAssets<'w> {
 #[derive(SystemParam)]
 struct Demo3dQueries<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
-    stage_q: Query<'w, 's, (Entity, &'static mut Transform), (With<DemoHeroStageRoot>, Without<DemoWeaponStudioModel>)>,
+    menu_cam_q: Query<
+        'w,
+        's,
+        (&'static mut Transform, &'static mut Projection),
+        (
+            With<MenuShowcaseCamera>,
+            Without<DemoHeroStageRoot>,
+            Without<DemoWeaponStudioModel>,
+        ),
+    >,
+    stage_q: Query<
+        'w,
+        's,
+        (Entity, &'static DemoHeroStageRoot, &'static mut Transform),
+        (Without<MenuShowcaseCamera>, Without<DemoWeaponStudioModel>),
+    >,
     pedestal_q: Query<'w, 's, Entity, With<DemoHeroStagePedestal>>,
-    cam_q: Query<'w, 's, &'static mut Camera, With<DemoWeaponStudioCamera>>,
-    weapon_q: Query<'w, 's, (Entity, &'static DemoWeaponStudioModel, &'static mut Transform), Without<DemoHeroStageRoot>>,
+    cam_q: Query<'w, 's, &'static mut Camera, (With<DemoWeaponStudioCamera>, Without<MenuShowcaseCamera>)>,
+    weapon_q: Query<
+        'w,
+        's,
+        (Entity, &'static DemoWeaponStudioModel, &'static mut Transform),
+        (Without<DemoHeroStageRoot>, Without<MenuShowcaseCamera>),
+    >,
     children_q: Query<'w, 's, &'static Children>,
-    player_q: Query<'w, 's, &'static mut AnimationPlayer>,
+    hand_q: Query<'w, 's, (Entity, &'static Name), Without<DemoHeroWeaponAttached>>,
+    player_q: Query<
+        'w,
+        's,
+        (Entity, &'static mut AnimationPlayer, Option<&'static AnimationGraphHandle>),
+    >,
 }
 
 fn sync_demo_hero_detail_3d_system(
@@ -9597,8 +9630,21 @@ fn sync_demo_hero_detail_3d_system(
     }
 
     let Some(hero_idx) = active_idx else {
-        if demo_3d.spawned_hero_idx.is_some() {
-            for (ent, _) in &q.stage_q {
+        mouse_motion.clear();
+        if demo_3d.camera_in_detail_mode {
+            let mm = &config.main_menu;
+            if let Ok((mut cam_tf, mut proj)) = q.menu_cam_q.single_mut() {
+                let cam_pos = Vec3::from_array(mm.camera_position);
+                let cam_look = Vec3::from_array(mm.camera_look_at);
+                *cam_tf = Transform::from_translation(cam_pos).looking_at(cam_look, Vec3::Y);
+                if let Projection::Perspective(ref mut persp) = *proj {
+                    persp.fov = mm.camera_fov_deg.to_radians();
+                }
+            }
+            demo_3d.camera_in_detail_mode = false;
+        }
+        if demo_3d.spawned_hero_idx.is_some() || demo_3d.spawned_hero_entity.is_some() {
+            for (ent, _, _) in &q.stage_q {
                 safe_despawn(&mut commands, ent);
             }
             for ent in &q.pedestal_q {
@@ -9608,15 +9654,44 @@ fn sync_demo_hero_detail_3d_system(
                 safe_despawn(&mut commands, ent);
             }
             demo_3d.spawned_hero_idx = None;
-            demo_3d.hero_gltf_handle = None;
-            demo_3d.hero_anim_bound = false;
+            demo_3d.spawned_hero_entity = None;
+            demo_3d.weapon_attached = false;
         }
         return;
     };
 
+    let hero = &config.heroes[hero_idx];
+    let hs_cfg = &config.hero_select_preview;
+    let preview_origin = Vec3::new(
+        hs_cfg.stage_origin.0,
+        hs_cfg.stage_origin.1,
+        hs_cfg.stage_origin.2,
+    );
+
+    // Match Hero Select phase camera framing from config.hero_select_preview
+    if let Ok((mut cam_tf, mut proj)) = q.menu_cam_q.single_mut() {
+        if let Projection::Perspective(ref mut persp) = *proj {
+            let target_fov = hs_cfg.camera_fov_deg.to_radians();
+            if (persp.fov - target_fov).abs() > 1e-4 {
+                persp.fov = target_fov;
+            }
+        }
+        let cam_pos = preview_origin
+            + Vec3::new(
+                hs_cfg.camera_offset.0,
+                hs_cfg.camera_offset.1,
+                hs_cfg.camera_offset.2,
+            );
+        let look_target =
+            preview_origin + Vec3::Y * (hs_cfg.look_at_height_ratio * hero.hero_scale);
+        *cam_tf = Transform::from_translation(cam_pos).looking_at(look_target, Vec3::Y);
+        demo_3d.camera_in_detail_mode = true;
+    }
+
     // Spawn or switch 3D hero + 3D weapons when hero changes
     if demo_3d.spawned_hero_idx != Some(hero_idx) {
-        for (ent, _) in &q.stage_q {
+        mouse_motion.clear();
+        for (ent, _, _) in &q.stage_q {
             safe_despawn(&mut commands, ent);
         }
         for ent in &q.pedestal_q {
@@ -9626,111 +9701,123 @@ fn sync_demo_hero_detail_3d_system(
             safe_despawn(&mut commands, ent);
         }
 
-        if let Some(hero) = config.heroes.get(hero_idx) {
-            let hero_pos = Vec3::new(0.22, -0.45, 2.30);
-            let scene_h = assets.asset_server.load(format!("{}#Scene0", hero.model_path));
-            demo_3d.hero_gltf_handle = Some(assets.asset_server.load(hero.model_path.clone()));
-            demo_3d.hero_anim_bound = false;
-            demo_3d.hero_yaw_rad = -0.18;
+        let scene_h = assets.asset_server.load(format!("{}#Scene0", hero.model_path));
+        demo_3d
+            .gltf_handles
+            .entry(hero.model_path.clone())
+            .or_insert_with(|| assets.asset_server.load(hero.model_path.clone()));
+        demo_3d.hero_yaw_rad = hs_cfg.initial_yaw_deg.to_radians();
+        demo_3d.weapon_attached = false;
 
-            commands.spawn((
-                DemoHeroStageRoot,
+        let root_ent = commands
+            .spawn((
+                DemoHeroStageRoot { hero_idx },
                 PreGameEntity,
                 WorldAssetRoot(scene_h),
-                Transform::from_translation(hero_pos)
+                Transform::from_translation(preview_origin)
                     .with_rotation(Quat::from_rotation_y(demo_3d.hero_yaw_rad))
-                    .with_scale(Vec3::splat(hero.hero_scale.clamp(0.75, 1.25) * 0.96)),
+                    .with_scale(Vec3::splat(hero.hero_scale)),
                 Visibility::Visible,
-            ));
+            ))
+            .id();
+        demo_3d.spawned_hero_entity = Some(root_ent);
 
-            // Subtle Dota-style stage ring under the hero
-            commands.spawn((
-                DemoHeroStagePedestal,
-                PreGameEntity,
-                Mesh3d(assets.meshes.add(Torus::new(0.68, 0.72))),
-                MeshMaterial3d(assets.materials.add(StandardMaterial {
-                    base_color: DOTA_STEEL,
-                    emissive: LinearRgba::from(DOTA_STEEL) * 0.85,
-                    unlit: true,
-                    ..default()
-                })),
-                Transform::from_translation(hero_pos + Vec3::new(0.0, 0.02, 0.0)),
-            ));
+        // Hero Select style showcase pedestal under the hero
+        commands.spawn((
+            DemoHeroStagePedestal,
+            PreGameEntity,
+            Mesh3d(assets.meshes.add(Cylinder::new(1.55, 0.14))),
+            MeshMaterial3d(assets.materials.add(StandardMaterial {
+                base_color: Color::srgb(0.05, 0.08, 0.13),
+                metallic: 0.75,
+                perceptual_roughness: 0.28,
+                ..default()
+            })),
+            Transform::from_translation(preview_origin + Vec3::new(0.0, -0.07, 0.0)),
+        ));
+        commands.spawn((
+            DemoHeroStagePedestal,
+            PreGameEntity,
+            Mesh3d(assets.meshes.add(Torus::new(1.48, 1.58))),
+            MeshMaterial3d(assets.materials.add(StandardMaterial {
+                base_color: DOTA_STEEL,
+                emissive: LinearRgba::from(DOTA_STEEL) * 0.85,
+                unlit: true,
+                ..default()
+            })),
+            Transform::from_translation(preview_origin + Vec3::new(0.0, 0.01, 0.0)),
+        ));
 
-            // Spawn 3D Primary Weapon & Signature Pistol on off-screen turntables
-            let assets_dir = crate::client_assets_dir();
-            for (is_pistol, stage, w_def, base_scale) in [
-                (false, MENU_PRI_STAGE, &hero.weapon_models.primary, 0.95_f32),
-                (true, MENU_PST_STAGE, &hero.weapon_models.pistol, 1.25_f32),
-            ] {
-                if !assets_dir.join(&w_def.model_path).is_file() {
-                    continue;
-                }
-                let w_scene = assets.asset_server.load(format!("{}#Scene0", w_def.model_path));
-                let s = (w_def.model_transform.scale.0.abs()
-                    .max(w_def.model_transform.scale.1.abs())
-                    .max(w_def.model_transform.scale.2.abs()))
-                    .clamp(0.05, 5.0)
-                    * base_scale;
-                commands
-                    .spawn((
-                        DemoWeaponStudioModel {
-                            is_pistol,
-                            base_pos: stage + Vec3::new(0.0, 0.04, 0.0),
-                        },
-                        PreGameEntity,
-                        Transform::from_translation(stage + Vec3::new(0.0, 0.04, 0.0)),
-                        Visibility::Visible,
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            WorldAssetRoot(w_scene),
-                            Transform::from_scale(Vec3::splat(s))
-                                .with_rotation(Quat::from_rotation_x(0.10)),
-                            Visibility::Inherited,
-                        ));
-                    });
+        // Spawn 3D Primary Weapon & Signature Pistol on off-screen turntables
+        let assets_dir = crate::client_assets_dir();
+        for (is_pistol, stage, w_def, base_scale) in [
+            (false, MENU_PRI_STAGE, &hero.weapon_models.primary, 0.95_f32),
+            (true, MENU_PST_STAGE, &hero.weapon_models.pistol, 1.25_f32),
+        ] {
+            if !assets_dir.join(&w_def.model_path).is_file() {
+                continue;
             }
+            let w_scene = assets.asset_server.load(format!("{}#Scene0", w_def.model_path));
+            let s = (w_def.model_transform.scale.0.abs()
+                .max(w_def.model_transform.scale.1.abs())
+                .max(w_def.model_transform.scale.2.abs()))
+                .clamp(0.05, 5.0)
+                * base_scale;
+            commands
+                .spawn((
+                    DemoWeaponStudioModel {
+                        is_pistol,
+                        base_pos: stage + Vec3::new(0.0, 0.04, 0.0),
+                    },
+                    PreGameEntity,
+                    Transform::from_translation(stage + Vec3::new(0.0, 0.04, 0.0)),
+                    Visibility::Visible,
+                ))
+                .with_children(|p| {
+                    p.spawn((
+                        WorldAssetRoot(w_scene),
+                        Transform::from_scale(Vec3::splat(s))
+                            .with_rotation(Quat::from_rotation_x(0.10)),
+                        Visibility::Inherited,
+                    ));
+                });
         }
+
         demo_3d.spawned_hero_idx = Some(hero_idx);
+        // Return immediately so despawned old hero entities are never touched in this frame
+        return;
     }
 
-    // Bind idle animation once glTF loads
-    if !demo_3d.hero_anim_bound {
-        if let Some(ref gh) = demo_3d.hero_gltf_handle {
-            if let Some(gltf) = assets.gltf_assets.get(gh) {
-                let clip = gltf
-                    .named_animations
-                    .get(config.main_menu.soldier_idle_animation.as_str())
-                    .cloned()
-                    .or_else(|| gltf.animations.first().cloned());
-                if let Some(clip_h) = clip {
-                    let mut graph = AnimationGraph::new();
-                    let node = graph.add_clip(clip_h, 1.0, graph.root);
-                    let graph_h = assets.graphs.add(graph);
-                    for (root_ent, _) in &q.stage_q {
-                        let mut stack = vec![root_ent];
-                        while let Some(curr) = stack.pop() {
-                            if let Ok(mut player) = q.player_q.get_mut(curr) {
-                                commands
-                                    .entity(curr)
-                                    .insert(AnimationGraphHandle(graph_h.clone()));
-                                player.play(node).set_repeat(RepeatAnimation::Forever);
-                                demo_3d.hero_anim_bound = true;
-                            }
-                            if let Ok(ch) = q.children_q.get(curr) {
-                                for c in ch.iter() {
-                                    stack.push(c);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    // Ensure idle AnimationGraph for this hero's model_path is built and cached from config
+    if !demo_3d.anim_cache.contains_key(&hero.model_path) {
+        let gh = demo_3d
+            .gltf_handles
+            .entry(hero.model_path.clone())
+            .or_insert_with(|| assets.asset_server.load(hero.model_path.clone()))
+            .clone();
+        if let Some(gltf) = assets.gltf_assets.get(&gh) {
+            let idle_name = config.main_menu.soldier_idle_animation.as_str();
+            let clip_h = gltf
+                .named_animations
+                .get(idle_name)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "خطای بحرانی: انیمیشن '{}' در فایل مدل هیرو '{}' پیدا نشد!",
+                        idle_name, hero.model_path
+                    )
+                })
+                .clone();
+            let mut graph = AnimationGraph::new();
+            let node = graph.add_clip(clip_h, 1.0, graph.root);
+            let graph_h = assets.graphs.add(graph);
+            demo_3d
+                .anim_cache
+                .insert(hero.model_path.clone(), (graph_h, node));
         }
     }
+    let cached_anim = demo_3d.anim_cache.get(&hero.model_path).cloned();
 
-    // Drag-to-rotate 360 in center viewport + gentle auto-rotate
+    // Drag-to-rotate 360 in center viewport + config auto-rotate (matching Hero Select)
     let mut drag_dx = 0.0_f32;
     for ev in mouse_motion.read() {
         drag_dx += ev.delta.x;
@@ -9741,12 +9828,113 @@ fn sync_demo_hero_detail_3d_system(
         .and_then(|w| w.cursor_position().map(|p| p.x > 370.0 && p.x < (w.width() - 426.0)))
         .unwrap_or(false);
     if mouse.pressed(MouseButton::Left) && pointer_in_center && drag_dx.abs() > 0.01 {
-        demo_3d.hero_yaw_rad += drag_dx * 0.011;
-    } else {
-        demo_3d.hero_yaw_rad += 0.22 * time.delta_secs();
+        demo_3d.hero_yaw_rad += drag_dx * hs_cfg.drag_rotate_sensitivity;
+    } else if hs_cfg.auto_rotate_speed_rad.abs() > 1e-5 {
+        demo_3d.hero_yaw_rad += hs_cfg.auto_rotate_speed_rad * time.delta_secs();
     }
-    for (_, mut tf) in &mut q.stage_q {
-        tf.rotation = Quat::from_rotation_y(demo_3d.hero_yaw_rad);
+
+    // Update ONLY the active spawned hero entity (prevents stale animation/weapon binding on switch)
+    if let Some(expected_root) = demo_3d.spawned_hero_entity {
+        if let Ok((root_ent, stage_root, mut tf)) = q.stage_q.get_mut(expected_root) {
+            if stage_root.hero_idx == hero_idx {
+                tf.rotation = Quat::from_rotation_y(demo_3d.hero_yaw_rad);
+
+                let wm = &hero.weapon_models.primary;
+                let tuner = &config.weapon_tuner;
+
+                for desc in q.children_q.iter_descendants(root_ent) {
+                    if let Some((ref graph_h, idle_node)) = cached_anim {
+                        if let Ok((p_ent, mut player, graph_opt)) = q.player_q.get_mut(desc) {
+                            if graph_opt.map_or(true, |g| g.0 != *graph_h) {
+                                commands
+                                    .entity(p_ent)
+                                    .insert(AnimationGraphHandle(graph_h.clone()));
+                            }
+                            if !player.is_playing_animation(idle_node) {
+                                player.stop_all();
+                                player.play(idle_node).set_repeat(RepeatAnimation::Forever);
+                            }
+                        }
+                    }
+
+                    if !demo_3d.weapon_attached {
+                        if let Ok((h_ent, name)) = q.hand_q.get(desc) {
+                            let n = name.as_str().to_lowercase();
+                            let is_right = n.contains("right")
+                                || n.contains("_r")
+                                || n.contains(".r")
+                                || n.contains("r_");
+                            let is_hand =
+                                n.contains("hand") || n.contains("wrist") || n.contains("palm");
+                            let is_finger = n.contains("thumb")
+                                || n.contains("index")
+                                || n.contains("middle")
+                                || n.contains("ring")
+                                || n.contains("pinky")
+                                || n.contains("finger")
+                                || n.contains("twist");
+                            if is_hand && is_right && !is_finger {
+                                assert!(
+                                    !wm.model_path.trim().is_empty()
+                                        && crate::client_assets_dir().join(&wm.model_path).is_file(),
+                                    "خطای بحرانی: فایل مدل GLB سلاح اصلی پیش‌نمایش '{}' پیدا نشد!",
+                                    wm.model_path
+                                );
+                                let w_scene = assets
+                                    .asset_server
+                                    .load(format!("{}#Scene0", wm.model_path));
+                                let loc = wm.model_transform.location;
+                                let glb_tf = Transform {
+                                    translation: Vec3::ZERO,
+                                    rotation: Quat::from_euler(
+                                        EulerRot::YXZ,
+                                        wm.model_transform.rotation.1.to_radians(),
+                                        wm.model_transform.rotation.0.to_radians(),
+                                        wm.model_transform.rotation.2.to_radians(),
+                                    ),
+                                    scale: Vec3::new(
+                                        wm.model_transform.scale.0,
+                                        wm.model_transform.scale.1,
+                                        wm.model_transform.scale.2,
+                                    ),
+                                };
+                                let tuner_rot = Quat::from_euler(
+                                    EulerRot::YXZ,
+                                    tuner.initial_rotation_deg.1.to_radians(),
+                                    tuner.initial_rotation_deg.0.to_radians(),
+                                    tuner.initial_rotation_deg.2.to_radians(),
+                                )
+                                .normalize();
+                                let mount_tf = Transform {
+                                    translation: Vec3::new(
+                                        loc.0 + tuner.initial_offset.0,
+                                        loc.1 + tuner.initial_offset.1,
+                                        loc.2 + tuner.initial_offset.2,
+                                    ),
+                                    rotation: tuner_rot,
+                                    scale: Vec3::splat(tuner.initial_scale),
+                                };
+                                commands
+                                    .entity(h_ent)
+                                    .insert(DemoHeroWeaponAttached)
+                                    .with_children(|parent| {
+                                        parent
+                                            .spawn((mount_tf, Visibility::Visible))
+                                            .with_children(|w| {
+                                                w.spawn((
+                                                    WorldAssetRoot(w_scene),
+                                                    glb_tf,
+                                                    Visibility::Visible,
+                                                ));
+                                            });
+                                    });
+                                demo_3d.weapon_attached = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Rotate 3D weapon turntables

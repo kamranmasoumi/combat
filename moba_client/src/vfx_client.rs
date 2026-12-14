@@ -1794,6 +1794,7 @@ impl Plugin for MobaVfxPlugin {
                     cleanup_ingame_vfx_on_exit_system,
                     cleanup_soul_orb_vfx_on_exit_system,
                     cleanup_structure_destruction_vfx_on_exit_system,
+                    cleanup_snow_and_biome_on_exit_system,
                 ),
             )
             .add_systems(
@@ -4631,6 +4632,7 @@ fn cleanup_ingame_vfx_on_exit_system(
     states.tactical_auras.pending_lifesteal_heals.clear();
     states.tactical_auras.pending_tactical_pulses.clear();
     states.weather_state.active_weather = None;
+    states.weather_state.camera_focus = Vec3::ZERO;
     states.material_pool.free_trail_mats.clear();
     states.material_pool.free_flash_mats.clear();
     states.material_pool.free_ring_mats.clear();
@@ -12345,6 +12347,58 @@ fn cleanup_structure_destruction_vfx_on_exit_system(
         safe_despawn(&mut commands, ent);
     }
     for ent in &debris_q {
+        safe_despawn(&mut commands, ent);
+    }
+}
+fn cleanup_snow_and_biome_on_exit_system(
+    mut commands: Commands,
+    config: Res<moba_shared::GameConfig>,
+    mut snow_state: ResMut<SnowAccumulationState>,
+    mut snow_materials: ResMut<Assets<SnowExtendedMaterial>>,
+    mut leaf_materials: ResMut<Assets<AutumnLeafMaterial>>,
+    mut biome_walkers: ResMut<BiomeWalkersState>,
+    leaf_field_opt: Option<ResMut<AutumnLeavesFieldState>>,
+    mut intercept_q: ResMut<GrenadeInterceptVfxQueue>,
+    mut trail_q: ResMut<GrenadeFlightTrailQueue>,
+    converted_q: Query<(Entity, &SnowConvertedMaterial)>,
+    extra_vfx_q: Query<
+        Entity,
+        Or<(
+            With<GrenadeInterceptParticle>,
+            With<OverrideHackHeroVfx>,
+            With<BlackoutNearsightHeroVfx>,
+        )>,
+    >,
+) {
+    snow_state.snow_amount = 0.0;
+    snow_state.night_blend = 0.0;
+    snow_state.last_pushed_snow = 0.0;
+    snow_state.last_pushed_night = 0.0;
+    snow_state.converted_map.clear();
+
+    for (ent, conv) in &converted_q {
+        commands
+            .entity(ent)
+            .remove::<(MeshMaterial3d<SnowExtendedMaterial>, SnowConvertedMaterial)>()
+            .insert(MeshMaterial3d(conv.original_handle.clone()));
+    }
+
+    let clear_uniforms = build_snow_uniforms(&config, 0.0, 0.0);
+    for (_, mat) in snow_materials.iter_mut() {
+        mat.extension.uniforms = clear_uniforms;
+    }
+    for (_, mat) in leaf_materials.iter_mut() {
+        mat.uniforms.params.w = 0.0;
+    }
+
+    biome_walkers.walkers.clear();
+    if let Some(mut leaf_field) = leaf_field_opt {
+        leaf_field.prev_walker_pos.clear();
+    }
+    intercept_q.0.clear();
+    trail_q.0.clear();
+
+    for ent in &extra_vfx_q {
         safe_despawn(&mut commands, ent);
     }
 }

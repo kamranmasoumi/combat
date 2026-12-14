@@ -386,6 +386,10 @@ impl Plugin for ShopPlugin {
             .init_resource::<ItemIconCache>()
             .add_systems(Startup, spawn_shop_and_inventory_ui)
             .add_systems(
+                OnExit(crate::pregame_ui::AppScreenState::InGame),
+                cleanup_shop_and_hud_on_exit_system,
+            )
+            .add_systems(
                 Update,
                 (
                     shop_hotkey_and_button_system,
@@ -7555,4 +7559,55 @@ fn rebuild_camera_cursor_settings_ui_system(
             });
         });
     });
+}
+type ShopHudRootCleanupFilter = Or<(
+    Or<(
+        With<HudInventoryRoot>,
+        With<HudCartBarRoot>,
+        With<HudStashBarRoot>,
+        With<HudBuffsContainer>,
+        With<HudBuffsPopupRoot>,
+        With<HudShopNoticeRoot>,
+        With<HudCourierDeadBanner>,
+    )>,
+    Or<(
+        With<ShopModalRoot>,
+        With<SettingsToggleBtn>,
+        With<SettingsModalRoot>,
+        With<SellConfirmModalRoot>,
+        With<ShopHoverTooltipRoot>,
+        With<DragGhostRoot>,
+    )>,
+)>;
+
+fn cleanup_shop_and_hud_on_exit_system(
+    mut shop_ctx: ResMut<ShopContextSnapshot>,
+    mut outgoing: ResMut<ShopOutgoingQueue>,
+    mut shop_ui: ResMut<ShopUiState>,
+    mut settings_ui: ResMut<SettingsUiState>,
+    mut drag_state: ResMut<InventoryDragState>,
+    mut drag_bridge: ResMut<InventoryDragDropBridge>,
+    mut courier_ctrl: ResMut<CourierControlState>,
+    mut tp_preview: ResMut<TeleportPreviewState>,
+    mut ui_roots_q: Query<&mut Node, ShopHudRootCleanupFilter>,
+) {
+    *shop_ctx = ShopContextSnapshot::default();
+    outgoing.0.clear();
+    *shop_ui = ShopUiState::default();
+    *drag_state = InventoryDragState::default();
+    *drag_bridge = InventoryDragDropBridge::default();
+    courier_ctrl.selected = false;
+    *tp_preview = TeleportPreviewState::default();
+
+    // بستن پنجره تنظیمات و لغو حالت گوش‌دادن کلید، بدون پاک‌کردن تنظیمات ذخیره‌شده کاربر
+    settings_ui.is_open = false;
+    settings_ui.listening_slot = None;
+    settings_ui.listening_vertical_aim = false;
+    settings_ui.just_started_listening = false;
+    settings_ui.status_message = None;
+    settings_ui.dirty = true;
+
+    for mut node in &mut ui_roots_q {
+        node.display = Display::None;
+    }
 }

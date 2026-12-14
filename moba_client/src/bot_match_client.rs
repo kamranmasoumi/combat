@@ -92,6 +92,9 @@ struct BotServerNetwork {
 #[derive(Resource)]
 struct BotServerStopFlag(Arc<AtomicBool>);
 
+#[derive(Resource)]
+struct BotClientSyncConfig(GameConfig);
+
 #[derive(Resource, Default)]
 struct BotServerRuntime {
     initialized: bool,
@@ -109,6 +112,7 @@ fn spawn_embedded_bot_server(
     items_config: ItemsConfig,
     req: BotMatchLaunchRequest,
 ) -> EmbeddedBotServerHandle {
+    let client_sync_config = config.clone();
     let port = UdpSocket::bind("127.0.0.1:0")
         .and_then(|s| s.local_addr())
         .map(|a| a.port())
@@ -122,7 +126,7 @@ fn spawn_embedded_bot_server(
     let thread_stop = Arc::clone(&stop_flag);
 
     let join_handle = thread::spawn(move || {
-        run_embedded_bot_server_loop(config, items_config, req, thread_stop);
+        run_embedded_bot_server_loop(config, client_sync_config, items_config, req, thread_stop);
     });
 
     thread::sleep(Duration::from_millis(60));
@@ -137,6 +141,7 @@ fn spawn_embedded_bot_server(
 
 fn run_embedded_bot_server_loop(
     config: GameConfig,
+    client_sync_config: GameConfig,
     items_config: ItemsConfig,
     req: BotMatchLaunchRequest,
     stop_flag: Arc<AtomicBool>,
@@ -225,6 +230,7 @@ fn run_embedded_bot_server_loop(
             substeps,
         })
         .insert_resource(config)
+        .insert_resource(BotClientSyncConfig(client_sync_config))
         .insert_resource(items_config)
         .insert_resource(world_state)
         .insert_resource(match_state)
@@ -275,6 +281,7 @@ fn bot_server_init_and_receive_system(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
     config: Res<GameConfig>,
+    client_sync_config: Res<BotClientSyncConfig>,
     items_config: Res<ItemsConfig>,
     physics_world: Res<CustomPhysicsWorld>,
     stop_flag: Res<BotServerStopFlag>,
@@ -316,7 +323,7 @@ fn bot_server_init_and_receive_system(
                 world.set_slot_connected(0, true, &config);
 
                 let sync_pkt = ServerLobbyPacket::SyncConfigs {
-                    game_config: config.clone(),
+                    game_config: client_sync_config.0.clone(),
                     items_config: items_config.clone(),
                 };
                 if let Ok(bytes) = bincode::serialize(&sync_pkt) {
@@ -337,6 +344,9 @@ fn bot_server_init_and_receive_system(
             ServerEvent::ClientDisconnected { client_id, .. } => {
                 if rt.owner_client_id == Some(client_id) {
                     rt.owner_client_id = None;
+                    stop_flag.0.store(true, Ordering::SeqCst);
+                    app_exit.write(AppExit::Success);
+                    return;
                 }
             }
         }
@@ -606,9 +616,13 @@ fn launch_embedded_bot_match_system(
     next_screen.set(AppScreenState::InGame);
 }
 
-fn cleanup_bot_match_session_system(mut session: ResMut<ActiveBotMatchSession>) {
+fn cleanup_bot_match_session_system(
+    mut session: ResMut<ActiveBotMatchSession>,
+    mut pending_bot: ResMut<PendingBotMatchLaunch>,
+) {
     if let Some(mut h) = session.handle.take() {
         h.stop();
     }
-    session.is_active = false;
+    *session = ActiveBotMatchSession::default();
+    pending_bot.0 = None;
 }

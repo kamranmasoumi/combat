@@ -425,15 +425,40 @@ impl Plugin for MobaAudioPlugin {
     }
 }
 
+type InGameAudioCleanupFilter = Or<(
+    Or<(
+        With<AudioPlayer>,
+        With<TaggedAudio>,
+        With<BackgroundMusicLoop>,
+        With<HeroSelectMusicLoop>,
+        With<RainAmbienceLoop>,
+        With<SnowAmbienceLoop>,
+        With<CourierFlyLoop>,
+        With<CreepMarchLoop>,
+    )>,
+    Or<(
+        With<SwingAirLoop>,
+        With<SwimmingLoop>,
+        With<TeleportLoopAudio>,
+        With<AmbientZoneLoop>,
+        With<SonicTinnitusLoop>,
+        With<GrenadeZoneLoopAudio>,
+        With<BeamWeaponLoopAudio>,
+        With<SpatialListener>,
+    )>,
+)>;
+
 fn cleanup_ingame_audio_on_exit_system(
     mut commands: Commands,
     mut queue: ResMut<AudioEventQueue>,
     mut ctx: ResMut<AudioFrameContext>,
-    audio_q: Query<Entity, With<TaggedAudio>>,
+    mut timers: ResMut<AudioRuntimeTimers>,
+    audio_q: Query<Entity, InGameAudioCleanupFilter>,
     mut vignette_q: Query<&mut BackgroundColor, With<LowHpVignetteEdge>>,
 ) {
     queue.0.clear();
     *ctx = AudioFrameContext::default();
+    *timers = AudioRuntimeTimers::default();
     for ent in &audio_q {
         commands.entity(ent).despawn();
     }

@@ -67,6 +67,9 @@ struct DemoServerNetwork {
 #[derive(Resource)]
 struct DemoServerStopFlag(Arc<AtomicBool>);
 
+#[derive(Resource)]
+struct DemoClientSyncConfig(GameConfig);
+
 #[derive(Resource, Default)]
 struct DemoServerRuntime {
     flags: DemoSharedFlags,
@@ -109,6 +112,8 @@ fn spawn_embedded_demo_server(
     items_config: ItemsConfig,
     initial_hero_id: String,
 ) -> EmbeddedDemoServerHandle {
+    // حفظ کانفیگ اصلی پیش از اعمال تغییرات موقت سرور دمو، تا SyncConfigs کانفیگ کلاینت را آلوده نکند
+    let client_sync_config = config.clone();
     let port = UdpSocket::bind("127.0.0.1:0")
         .and_then(|s| s.local_addr())
         .map(|a| a.port())
@@ -124,7 +129,13 @@ fn spawn_embedded_demo_server(
     let thread_stop = Arc::clone(&stop_flag);
 
     let join_handle = thread::spawn(move || {
-        run_embedded_demo_server_loop(config, items_config, initial_hero_id, thread_stop);
+        run_embedded_demo_server_loop(
+            config,
+            client_sync_config,
+            items_config,
+            initial_hero_id,
+            thread_stop,
+        );
     });
 
     thread::sleep(Duration::from_millis(60));
@@ -139,6 +150,7 @@ fn spawn_embedded_demo_server(
 
 fn run_embedded_demo_server_loop(
     config: GameConfig,
+    client_sync_config: GameConfig,
     items_config: ItemsConfig,
     initial_hero_id: String,
     stop_flag: Arc<AtomicBool>,
@@ -195,6 +207,7 @@ fn run_embedded_demo_server_loop(
             substeps,
         })
         .insert_resource(config)
+        .insert_resource(DemoClientSyncConfig(client_sync_config))
         .insert_resource(items_config)
         .insert_resource(world_state)
         .insert_resource(match_state)
@@ -244,6 +257,7 @@ fn demo_server_init_and_receive_system(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
     config: Res<GameConfig>,
+    client_sync_config: Res<DemoClientSyncConfig>,
     items_config: Res<ItemsConfig>,
     physics_world: Res<CustomPhysicsWorld>,
     stop_flag: Res<DemoServerStopFlag>,
@@ -296,7 +310,7 @@ fn demo_server_init_and_receive_system(
                 world.set_slot_connected(0, true, &config);
 
                 let sync_pkt = ServerLobbyPacket::SyncConfigs {
-                    game_config: config.clone(),
+                    game_config: client_sync_config.0.clone(),
                     items_config: items_config.clone(),
                 };
                 if let Ok(bytes) = bincode::serialize(&sync_pkt) {
@@ -836,6 +850,7 @@ fn launch_embedded_demo_system(
 fn cleanup_demo_session_system(
     mut commands: Commands,
     mut session: ResMut<ActiveDemoSession>,
+    mut pending_demo: ResMut<PendingDemoLaunch>,
     panel_q: Query<Entity, With<DemoPanelRoot>>,
 ) {
     for ent in &panel_q {
@@ -844,12 +859,8 @@ fn cleanup_demo_session_system(
     if let Some(mut h) = session.handle.take() {
         h.stop();
     }
-    session.is_active = false;
-    session.is_pointer_over_panel = false;
-    session.slot_move_targets.clear();
-    session.invulnerable_slots.clear();
-    session.pending_hero_move_target_sync = None;
-    session.ui_dirty = true;
+    *session = ActiveDemoSession::default();
+    pending_demo.0 = None;
 }
 
 #[allow(clippy::too_many_arguments)]

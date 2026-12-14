@@ -156,6 +156,7 @@ enum EditorCategory {
     ElevationZone,
     ElevationVertex,
     CustomStair,
+    RoshanPit,
 }
 
 impl EditorCategory {
@@ -178,6 +179,7 @@ impl EditorCategory {
             Self::ElevationZone => "ElevationZone",
             Self::ElevationVertex => "ElevationVertex",
             Self::CustomStair => "CustomStair",
+            Self::RoshanPit => "RoshanPit",
         }
     }
 }
@@ -351,6 +353,7 @@ impl EditorState {
         for x in &self.config.map.lanes { s.insert(x.id.clone()); }
         for x in &self.config.map.elevation_zones { s.insert(x.id.clone()); }
         for x in &self.config.map.custom_stairs { s.insert(x.id.clone()); }
+        s.insert(self.config.map.roshan_pit.id.clone());
         for x in &self.config.obstacles { s.insert(x.id.clone()); }
         for x in &self.config.neutral_camps.camps { s.insert(x.id.clone()); }
         s
@@ -427,7 +430,14 @@ enum NumericFieldId {
     CanyonBasin,
     CanyonMeander,
     CanyonWaterY,
+    RoshanEntAngle,
+    RoshanEntHalfAngle,
+    RoshanFloorThick,
+    RoshanClimbDist,
 }
+
+#[derive(Component)]
+struct RoshanPitControlsSection;
 
 #[derive(Component, Clone, Copy)]
 struct EditorNumericField(NumericFieldId);
@@ -468,6 +478,7 @@ enum EditorButtonAction {
     ConvertPolygonShape(usize),
     // Canyon Live Adjustments
     AdjustCanyon(u8, f32), // 0=water_y, 1=floor_depth, 2=base_half_width, 3=center_basin_boost, 4=meander_amplitude
+    AdjustRoshanPit(u8, f32), // 0=entrance_angle_deg, 1=entrance_half_angle_deg, 2=floor_thickness, 3=climb_enter_distance
 }
 
 // -----------------------------------------------------------------------------
@@ -782,25 +793,24 @@ fn spawn_entire_map_scene(
     // 4. Roshan pit
     if cfg.map.roshan_pit.enabled {
         let rp = &cfg.map.roshan_pit;
-        let mut ec = commands.spawn((
-            EditorSceneRoot,
+        let key = SelectionKey {
+            category: EditorCategory::RoshanPit,
+            index: 0,
+            sub_index: 0,
+        };
+        spawn_glb_or_fallback(
+            commands,
+            asset_server,
+            meshes,
+            materials,
+            &rp.model_path,
             rp.model_transform.to_transform(),
-            Visibility::Visible,
-        ));
-        if custom_glb_exists(&rp.model_path) {
-            let h = asset_server.load(format!("{}#Scene0", rp.model_path));
-            ec.with_children(|p| {
-                p.spawn((WorldAssetRoot(h), Transform::IDENTITY, Visibility::Visible));
-            });
-        } else {
-            ec.insert((
-                Mesh3d(meshes.add(Cylinder::new(rp.outer_radius, rp.wall_height))),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color: Color::srgb(rp.color_rgb.0, rp.color_rgb.1, rp.color_rgb.2),
-                    ..default()
-                })),
-            ));
-        }
+            Cylinder::new(rp.outer_radius, rp.wall_height).into(),
+            Color::srgb(rp.color_rgb.0, rp.color_rgb.1, rp.color_rgb.2),
+            key,
+            rp.outer_radius.max(6.0),
+            rp.wall_height.max(4.0),
+        );
     }
 
     // 5. Waterfalls
@@ -1626,11 +1636,13 @@ fn setup_editor_ui(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 top: px(56.0),
+                bottom: px(46.0),
                 right: px(8.0),
                 width: px(376.0),
                 padding: UiRect::all(px(10.0)),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(7.0),
+                row_gap: px(6.0),
+                overflow: Overflow::scroll_y(),
                 border: UiRect::all(px(1.5)),
                 border_radius: BorderRadius::all(px(9.0)),
                 ..default()
@@ -1686,6 +1698,34 @@ fn setup_editor_ui(mut commands: Commands) {
             spawn_step_row(panel, "ColOff X", NumericFieldId::ColOffX, EditorButtonAction::AdjustColOffset(0, -1.0), EditorButtonAction::AdjustColOffset(0, -0.1), EditorButtonAction::AdjustColOffset(0, 0.1), EditorButtonAction::AdjustColOffset(0, 1.0), btn_bg, btn_border);
             spawn_step_row(panel, "ColOff Y", NumericFieldId::ColOffY, EditorButtonAction::AdjustColOffset(1, -1.0), EditorButtonAction::AdjustColOffset(1, -0.1), EditorButtonAction::AdjustColOffset(1, 0.1), EditorButtonAction::AdjustColOffset(1, 1.0), btn_bg, btn_border);
             spawn_step_row(panel, "ColOff Z", NumericFieldId::ColOffZ, EditorButtonAction::AdjustColOffset(2, -1.0), EditorButtonAction::AdjustColOffset(2, -0.1), EditorButtonAction::AdjustColOffset(2, 0.1), EditorButtonAction::AdjustColOffset(2, 1.0), btn_bg, btn_border);
+
+            // Roshan Pit Cylinder Controls (visible when RoshanPit is selected)
+            panel
+                .spawn((
+                    RoshanPitControlsSection,
+                    Node {
+                        display: Display::None,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(5.0),
+                        padding: UiRect::all(px(6.0)),
+                        border: UiRect::all(px(1.0)),
+                        border_radius: BorderRadius::all(px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.18, 0.12, 0.08, 0.72)),
+                    BorderColor::all(Color::srgba(0.95, 0.56, 0.22, 0.65)),
+                ))
+                .with_children(|sec| {
+                    sec.spawn((
+                        Text::new("Roshan Pit Cylinder Controls:"),
+                        TextFont { font_size: FontSize::Px(11.5), ..default() },
+                        TextColor(Color::srgb(1.0, 0.68, 0.30)),
+                    ));
+                    spawn_step_row(sec, "Ent Angle", NumericFieldId::RoshanEntAngle, EditorButtonAction::AdjustRoshanPit(0, -15.0), EditorButtonAction::AdjustRoshanPit(0, -2.0), EditorButtonAction::AdjustRoshanPit(0, 2.0), EditorButtonAction::AdjustRoshanPit(0, 15.0), btn_bg, btn_border);
+                    spawn_step_row(sec, "Ent Half", NumericFieldId::RoshanEntHalfAngle, EditorButtonAction::AdjustRoshanPit(1, -10.0), EditorButtonAction::AdjustRoshanPit(1, -1.0), EditorButtonAction::AdjustRoshanPit(1, 1.0), EditorButtonAction::AdjustRoshanPit(1, 10.0), btn_bg, btn_border);
+                    spawn_step_row(sec, "Floor Thk", NumericFieldId::RoshanFloorThick, EditorButtonAction::AdjustRoshanPit(2, -1.0), EditorButtonAction::AdjustRoshanPit(2, -0.1), EditorButtonAction::AdjustRoshanPit(2, 0.1), EditorButtonAction::AdjustRoshanPit(2, 1.0), btn_bg, btn_border);
+                    spawn_step_row(sec, "Climb Dst", NumericFieldId::RoshanClimbDist, EditorButtonAction::AdjustRoshanPit(3, -1.0), EditorButtonAction::AdjustRoshanPit(3, -0.2), EditorButtonAction::AdjustRoshanPit(3, 0.2), EditorButtonAction::AdjustRoshanPit(3, 1.0), btn_bg, btn_border);
+                });
 
             // Model & Property Row
             panel
@@ -1915,6 +1955,7 @@ fn get_selection_pos(cfg: &GameConfig, key: SelectionKey) -> Option<Vec3> {
         EditorCategory::CustomStair => cfg.map.custom_stairs.get(key.index).map(|s| {
             Vec3::new(s.position.0, s.position.1, s.position.2)
         }),
+        EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.model_transform.location_vec()),
     }
 }
 
@@ -1930,6 +1971,7 @@ fn get_selection_transform_mut(cfg: &mut GameConfig, key: SelectionKey) -> Optio
         EditorCategory::Ancient => cfg.map.ancients.get_mut(key.index).map(|x| &mut x.model_transform),
         EditorCategory::Obstacle => cfg.obstacles.get_mut(key.index).map(|x| &mut x.model_transform),
         EditorCategory::Terrain => cfg.map.terrains.get_mut(key.index).map(|x| &mut x.model_transform),
+        EditorCategory::RoshanPit => Some(&mut cfg.map.roshan_pit.model_transform),
         EditorCategory::EntranceStair => cfg.map.lanes.get_mut(key.index).map(|l| {
             if key.sub_index == 0 {
                 &mut l.dawn_entrance_stair.model_transform
@@ -2018,6 +2060,7 @@ fn sync_entity_transform_live(
                         EditorCategory::Ancient => cfg.map.ancients.get(key.index).map(game_synced_ancient_tf),
                         EditorCategory::Obstacle => cfg.obstacles.get(key.index).map(|x| x.model_transform.to_transform()),
                         EditorCategory::Terrain => cfg.map.terrains.get(key.index).map(|x| x.model_transform.to_transform()),
+                        EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.model_transform.to_transform()),
                         EditorCategory::EntranceStair => cfg.map.lanes.get(key.index).map(|l| {
                             if key.sub_index == 0 {
                                 l.dawn_entrance_stair.model_transform.to_transform()
@@ -2825,12 +2868,34 @@ fn execute_editor_action(
                         state.needs_scene_rebuild = true;
                     }
                 }
+                EditorCategory::RoshanPit => {
+                    let rp = &mut state.config.map.roshan_pit;
+                    match axis {
+                        0 => rp.outer_radius = (rp.outer_radius + delta).max(rp.inner_radius + 0.5).max(1.0),
+                        1 => rp.wall_height = (rp.wall_height + delta).max(0.2),
+                        _ => rp.inner_radius = (rp.inner_radius + delta).clamp(0.5, (rp.outer_radius - 0.5).max(0.5)),
+                    }
+                    let (orad, wh, irad, no_glb) = (
+                        rp.outer_radius,
+                        rp.wall_height,
+                        rp.inner_radius,
+                        !custom_glb_exists(&rp.model_path),
+                    );
+                    if no_glb {
+                        state.needs_scene_rebuild = true;
+                    }
+                    state.set_status(
+                        format!("RoshanPit Col: OutR={:.2}, WallH={:.2}, InR={:.2}", orad, wh, irad),
+                        false,
+                    );
+                }
                 _ => {}
             }
         }
         EditorButtonAction::AdjustColOffset(axis, delta) => {
             let Some(sel) = state.selected else { return };
             state.push_undo();
+            // RoshanPit uses standard collider_offset below (identical to Mountain/Obstacle/Turret)
             if sel.category == EditorCategory::CustomStair {
                 if let Some(s) = state.config.map.custom_stairs.get_mut(sel.index) {
                     if !s.model_path.trim().is_empty() {
@@ -2859,6 +2924,7 @@ fn execute_editor_action(
                 EditorCategory::Turret => state.config.map.turrets.get_mut(sel.index).map(|x| &mut x.collider_offset),
                 EditorCategory::Barracks => state.config.map.barracks.get_mut(sel.index).map(|x| &mut x.collider_offset),
                 EditorCategory::Ancient => state.config.map.ancients.get_mut(sel.index).map(|x| &mut x.collider_offset),
+                EditorCategory::RoshanPit => Some(&mut state.config.map.roshan_pit.collider_offset),
                 _ => None,
             };
             let msg = off_opt.map(|off| {
@@ -2975,6 +3041,16 @@ fn execute_editor_action(
                         changed = true;
                     }
                 }
+                EditorCategory::RoshanPit => {
+                    let rp = &mut state.config.map.roshan_pit;
+                    rp.model_path = pick_next_with_procedural(&rp.model_path);
+                    if rp.model_path.is_empty() {
+                        status_msg = Some("RoshanPit Model: Procedural Cylinder".to_string());
+                    } else {
+                        status_msg = Some(format!("RoshanPit Model: {}", rp.model_path));
+                    }
+                    changed = true;
+                }
                 _ => {}
             }
             if let Some(msg) = status_msg {
@@ -3011,6 +3087,11 @@ fn execute_editor_action(
                     s.model_yaw_offset_deg = (s.model_yaw_offset_deg + 90.0).rem_euclid(360.0);
                     format!("Stair Model Yaw Offset = {:.0} deg", s.model_yaw_offset_deg)
                 }),
+                EditorCategory::RoshanPit => {
+                    let rp = &mut state.config.map.roshan_pit;
+                    rp.occlusion_fade_enabled = !rp.occlusion_fade_enabled;
+                    Some(format!("RoshanPit occlusion_fade_enabled = {}", rp.occlusion_fade_enabled))
+                }
                 _ => None,
             };
             if let Some(m) = msg {
@@ -3134,6 +3215,28 @@ fn execute_editor_action(
                 }
                 state.set_status(format!("Converted polygon to {}-sided shape.", sides), false);
             }
+        }
+        EditorButtonAction::AdjustRoshanPit(field, delta) => {
+            state.push_undo();
+            let rp = &mut state.config.map.roshan_pit;
+            match field {
+                0 => rp.entrance_angle_deg = (rp.entrance_angle_deg + delta).rem_euclid(360.0),
+                1 => rp.entrance_half_angle_deg = (rp.entrance_half_angle_deg + delta).clamp(0.0, 175.0),
+                2 => rp.floor_thickness = ((rp.floor_thickness + delta) * 100.0).round() / 100.0,
+                _ => rp.climb_enter_distance = ((rp.climb_enter_distance + delta) * 100.0).round() / 100.0,
+            }
+            rp.floor_thickness = rp.floor_thickness.clamp(0.06, 25.0);
+            rp.climb_enter_distance = rp.climb_enter_distance.clamp(0.6, 25.0);
+            let (ea, ha, ft, cd) = (
+                rp.entrance_angle_deg,
+                rp.entrance_half_angle_deg,
+                rp.floor_thickness,
+                rp.climb_enter_distance,
+            );
+            state.set_status(
+                format!("RoshanPit: EntAng={:.1} deg, EntHalf={:.1} deg, FloorT={:.2}, ClimbDst={:.2}", ea, ha, ft, cd),
+                false,
+            );
         }
         EditorButtonAction::AdjustCanyon(field, delta) => {
             state.push_undo();
@@ -3795,6 +3898,67 @@ fn editor_draw_gizmos(mut gizmos: Gizmos, state: Res<EditorState>) {
             let col = if is_sel { sel_col } else { Color::srgba(0.12, 0.98, 0.76, 0.85) };
             draw_wire_ellipse(&mut gizmos, tf.translation + Vec3::Y * 0.25, tf.rotation, rx, rz, col);
         }
+        // Roshan Pit (exact ring wall + entrance opening + floor thickness with collider_offset)
+        if cfg.map.roshan_pit.enabled {
+            let rp = &cfg.map.roshan_pit;
+            let tf = apply_collider_offset(rp.model_transform.to_transform(), rp.collider_offset);
+            let base = tf.translation;
+            let rot = tf.rotation;
+            let is_sel = state.selected == Some(SelectionKey { category: EditorCategory::RoshanPit, index: 0, sub_index: 0 });
+            let wall_col = if is_sel { sel_col } else { Color::srgba(1.0, 0.56, 0.18, 0.85) };
+            let ent_col = Color::srgba(0.22, 0.98, 0.48, 0.90);
+            let floor_col = Color::srgba(0.35, 0.80, 1.0, 0.55);
+
+            let out_r = rp.outer_radius.max(0.5);
+            let in_r = rp.inner_radius.clamp(0.1, out_r);
+            let h = rp.wall_height.max(0.1);
+            let half_gap = rp.entrance_half_angle_deg.clamp(0.0, 179.0);
+            let solid_start = (rp.entrance_angle_deg + half_gap).to_radians();
+            let solid_sweep = (360.0 - 2.0 * half_gap).max(0.0).to_radians();
+            let segs = 36usize;
+
+            let pt = |ang: f32, r: f32, y_off: f32| -> Vec3 {
+                base + rot * Vec3::new(ang.cos() * r, y_off, ang.sin() * r)
+            };
+
+            // Solid wall arc (outer + inner, bottom + top, plus vertical pillars)
+            for i in 0..segs {
+                let a0 = solid_start + (i as f32 / segs as f32) * solid_sweep;
+                let a1 = solid_start + ((i + 1) as f32 / segs as f32) * solid_sweep;
+                gizmos.line(pt(a0, out_r, 0.0), pt(a1, out_r, 0.0), wall_col);
+                gizmos.line(pt(a0, out_r, h), pt(a1, out_r, h), wall_col);
+                gizmos.line(pt(a0, in_r, 0.0), pt(a1, in_r, 0.0), wall_col);
+                gizmos.line(pt(a0, in_r, h), pt(a1, in_r, h), wall_col);
+                if i % 6 == 0 {
+                    gizmos.line(pt(a0, out_r, 0.0), pt(a0, out_r, h), wall_col);
+                    gizmos.line(pt(a0, in_r, 0.0), pt(a0, in_r, h), wall_col);
+                    gizmos.line(pt(a0, in_r, h), pt(a0, out_r, h), wall_col);
+                }
+            }
+            // Entrance jamb caps at both ends of the solid arc
+            for &end_ang in &[solid_start, solid_start + solid_sweep] {
+                gizmos.line(pt(end_ang, in_r, 0.0), pt(end_ang, out_r, 0.0), ent_col);
+                gizmos.line(pt(end_ang, in_r, h), pt(end_ang, out_r, h), ent_col);
+                gizmos.line(pt(end_ang, in_r, 0.0), pt(end_ang, in_r, h), ent_col);
+                gizmos.line(pt(end_ang, out_r, 0.0), pt(end_ang, out_r, h), ent_col);
+            }
+            // Entrance doorway indicator arc
+            if half_gap > 0.5 {
+                let ent_start = (rp.entrance_angle_deg - half_gap).to_radians();
+                let ent_sweep = (2.0 * half_gap).to_radians();
+                let ent_segs = 10usize;
+                for i in 0..ent_segs {
+                    let a0 = ent_start + (i as f32 / ent_segs as f32) * ent_sweep;
+                    let a1 = ent_start + ((i + 1) as f32 / ent_segs as f32) * ent_sweep;
+                    gizmos.line(pt(a0, in_r, 0.15), pt(a1, in_r, 0.15), ent_col);
+                    gizmos.line(pt(a0, out_r, 0.15), pt(a1, out_r, 0.15), ent_col);
+                }
+                let mid_ang = rp.entrance_angle_deg.to_radians();
+                gizmos.arrow(pt(mid_ang, in_r * 0.65, 0.35), pt(mid_ang, out_r + 2.5, 0.35), ent_col);
+            }
+            // Floor thickness bottom ring
+            draw_wire_ellipse(&mut gizmos, base + rot * Vec3::new(0.0, -rp.floor_thickness, 0.0), rot, out_r, out_r, floor_col);
+        }
     }
 
     // Always draw ElevationZone polygon outlines & CustomStair direction arrows so editing is effortless
@@ -3861,7 +4025,13 @@ fn editor_update_inspector_ui(
     mut header_q: Query<&mut Text, (With<EditorHeaderText>, Without<EditorInspectorText>, Without<EditorStatusText>)>,
     mut info_q: Query<&mut Text, (With<EditorInspectorText>, Without<EditorHeaderText>, Without<EditorStatusText>)>,
     mut status_q: Query<(&mut Text, &mut TextColor), (With<EditorStatusText>, Without<EditorHeaderText>, Without<EditorInspectorText>)>,
+    mut roshan_sec_q: Query<&mut Node, With<RoshanPitControlsSection>>,
 ) {
+    let show_roshan_sec = state.inspector_tab == InspectorTab::Object
+        && state.selected.is_some_and(|s| s.category == EditorCategory::RoshanPit);
+    for mut node in &mut roshan_sec_q {
+        node.display = if show_roshan_sec { Display::Flex } else { Display::None };
+    }
     if let Ok((mut st, mut sc)) = status_q.single_mut() {
         let dirty_tag = if state.dirty { " [UNSAVED]" } else { " [SAVED]" };
         st.0 = format!("{}{}", state.status_message, dirty_tag);
@@ -4041,6 +4211,24 @@ fn editor_update_inspector_ui(
                 )
             }
         }).unwrap_or_default(),
+        EditorCategory::RoshanPit => {
+            let rp = &cfg.map.roshan_pit;
+            let model_label = if rp.model_path.trim().is_empty() {
+                "Procedural Cylinder"
+            } else {
+                rp.model_path.as_str()
+            };
+            format!(
+                "ID: {} | OcclusionFade: {}\nModel: {} [< MODEL / MODEL >]\nPos: ({:.2}, {:.2}, {:.2}) | Yaw: {:.1}\nScale: ({:.2}, {:.2}, {:.2})\nCol X/Y/Z = OutR:{:.2} | WallH:{:.2} | InR:{:.2}\nColOff: ({:.2}, {:.2}, {:.2})\nEntAng:{:.1} | Half:{:.1} | FloorT:{:.2} | Climb:{:.2}",
+                rp.id, rp.occlusion_fade_enabled, model_label,
+                rp.model_transform.location.0, rp.model_transform.location.1, rp.model_transform.location.2,
+                rp.model_transform.rotation.1,
+                rp.model_transform.scale.0, rp.model_transform.scale.1, rp.model_transform.scale.2,
+                rp.outer_radius, rp.wall_height, rp.inner_radius,
+                rp.collider_offset.0, rp.collider_offset.1, rp.collider_offset.2,
+                rp.entrance_angle_deg, rp.entrance_half_angle_deg, rp.floor_thickness, rp.climb_enter_distance
+            )
+        }
         _ => {
             if let Some(p) = get_selection_pos(cfg, sel) {
                 format!("Pos: ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
@@ -4068,6 +4256,7 @@ fn get_selection_transform_ref(cfg: &GameConfig, key: SelectionKey) -> Option<&M
         EditorCategory::Ancient => cfg.map.ancients.get(key.index).map(|x| &x.model_transform),
         EditorCategory::Obstacle => cfg.obstacles.get(key.index).map(|x| &x.model_transform),
         EditorCategory::Terrain => cfg.map.terrains.get(key.index).map(|x| &x.model_transform),
+        EditorCategory::RoshanPit => Some(&cfg.map.roshan_pit.model_transform),
         EditorCategory::EntranceStair => cfg.map.lanes.get(key.index).map(|l| {
             if key.sub_index == 0 {
                 &l.dawn_entrance_stair.model_transform
@@ -4094,6 +4283,10 @@ fn get_numeric_field_value(
         NumericFieldId::CanyonBasin => return Some(cfg.map.canyon.center_basin_boost),
         NumericFieldId::CanyonMeander => return Some(cfg.map.canyon.meander_amplitude),
         NumericFieldId::CanyonWaterY => return Some(cfg.map.canyon.water_y),
+        NumericFieldId::RoshanEntAngle => return Some(cfg.map.roshan_pit.entrance_angle_deg),
+        NumericFieldId::RoshanEntHalfAngle => return Some(cfg.map.roshan_pit.entrance_half_angle_deg),
+        NumericFieldId::RoshanFloorThick => return Some(cfg.map.roshan_pit.floor_thickness),
+        NumericFieldId::RoshanClimbDist => return Some(cfg.map.roshan_pit.climb_enter_distance),
         _ => {}
     }
     let sel = sel_opt?;
@@ -4139,6 +4332,7 @@ fn get_numeric_field_value(
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.radius_x),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.0),
             EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.width),
+            EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.outer_radius),
             _ => None,
         },
         NumericFieldId::ColY => match sel.category {
@@ -4151,6 +4345,7 @@ fn get_numeric_field_value(
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.depth),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.1),
             EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.height),
+            EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.wall_height),
             _ => None,
         },
         NumericFieldId::ColZ => match sel.category {
@@ -4163,6 +4358,7 @@ fn get_numeric_field_value(
             EditorCategory::Pond => cfg.map.ponds.get(sel.index).map(|p| p.radius_z),
             EditorCategory::Waterfall => cfg.map.waterfalls.get(sel.index).map(|w| w.size.2),
             EditorCategory::CustomStair => cfg.map.custom_stairs.get(sel.index).map(|s| s.length),
+            EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.inner_radius),
             _ => None,
         },
         NumericFieldId::ColOffX | NumericFieldId::ColOffY | NumericFieldId::ColOffZ => {
@@ -4188,6 +4384,7 @@ fn get_numeric_field_value(
                 EditorCategory::Turret => cfg.map.turrets.get(sel.index).map(|x| x.collider_offset),
                 EditorCategory::Barracks => cfg.map.barracks.get(sel.index).map(|x| x.collider_offset),
                 EditorCategory::Ancient => cfg.map.ancients.get(sel.index).map(|x| x.collider_offset),
+                EditorCategory::RoshanPit => Some(cfg.map.roshan_pit.collider_offset),
                 _ => None,
             }?;
             match field {
@@ -4199,7 +4396,11 @@ fn get_numeric_field_value(
         NumericFieldId::CanyonWidth
         | NumericFieldId::CanyonBasin
         | NumericFieldId::CanyonMeander
-        | NumericFieldId::CanyonWaterY => None,
+        | NumericFieldId::CanyonWaterY
+        | NumericFieldId::RoshanEntAngle
+        | NumericFieldId::RoshanEntHalfAngle
+        | NumericFieldId::RoshanFloorThick
+        | NumericFieldId::RoshanClimbDist => None,
     }
 }
 
@@ -4243,6 +4444,34 @@ fn set_numeric_field_value(
             state.needs_canyon_rebuild = true;
             let v = state.config.map.canyon.water_y;
             state.set_status(format!("Canyon Water Y = {:.2}", v), false);
+            return true;
+        }
+        NumericFieldId::RoshanEntAngle => {
+            state.push_undo();
+            state.config.map.roshan_pit.entrance_angle_deg = val.rem_euclid(360.0);
+            let v = state.config.map.roshan_pit.entrance_angle_deg;
+            state.set_status(format!("RoshanPit Ent Angle = {:.1}", v), false);
+            return true;
+        }
+        NumericFieldId::RoshanEntHalfAngle => {
+            state.push_undo();
+            state.config.map.roshan_pit.entrance_half_angle_deg = val.clamp(0.0, 175.0);
+            let v = state.config.map.roshan_pit.entrance_half_angle_deg;
+            state.set_status(format!("RoshanPit Ent Half = {:.1}", v), false);
+            return true;
+        }
+        NumericFieldId::RoshanFloorThick => {
+            state.push_undo();
+            state.config.map.roshan_pit.floor_thickness = val.clamp(0.06, 25.0);
+            let v = state.config.map.roshan_pit.floor_thickness;
+            state.set_status(format!("RoshanPit Floor Thick = {:.2}", v), false);
+            return true;
+        }
+        NumericFieldId::RoshanClimbDist => {
+            state.push_undo();
+            state.config.map.roshan_pit.climb_enter_distance = val.clamp(0.6, 25.0);
+            let v = state.config.map.roshan_pit.climb_enter_distance;
+            state.set_status(format!("RoshanPit Climb Dist = {:.2}", v), false);
             return true;
         }
         _ => {}
@@ -4542,6 +4771,18 @@ fn set_numeric_field_value(
                         applied = true;
                     }
                 }
+                EditorCategory::RoshanPit => {
+                    let rp = &mut state.config.map.roshan_pit;
+                    match axis {
+                        0 => rp.outer_radius = val.max(rp.inner_radius + 0.5).max(1.0),
+                        1 => rp.wall_height = val.max(0.2),
+                        _ => rp.inner_radius = val.clamp(0.5, (rp.outer_radius - 0.5).max(0.5)),
+                    }
+                    if !custom_glb_exists(&rp.model_path) {
+                        state.needs_scene_rebuild = true;
+                    }
+                    applied = true;
+                }
                 _ => {}
             }
         }
@@ -4576,6 +4817,7 @@ fn set_numeric_field_value(
                 EditorCategory::Turret => state.config.map.turrets.get_mut(sel.index).map(|x| &mut x.collider_offset),
                 EditorCategory::Barracks => state.config.map.barracks.get_mut(sel.index).map(|x| &mut x.collider_offset),
                 EditorCategory::Ancient => state.config.map.ancients.get_mut(sel.index).map(|x| &mut x.collider_offset),
+                EditorCategory::RoshanPit => Some(&mut state.config.map.roshan_pit.collider_offset),
                 _ => None,
             };
             if let Some(off) = off_opt {
@@ -4959,6 +5201,52 @@ fn save_map_sections_to_config_ron(cfg: &GameConfig, path: &Path) -> Result<Path
     }
     pond_s.push_str("        ");
     text = replace_ron_field_block(&text, "        ponds: [", '[', ']', &pond_s)?;
+
+    // 4c. roshan_pit
+    let rp = &cfg.map.roshan_pit;
+    let fl = &rp.fire_lights;
+    let brazier_angles = fl
+        .brazier_angles_deg
+        .iter()
+        .map(|a| f_ron(*a))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let roshan_s = format!(
+        "\n            occlusion_fade_enabled: {},\n            enabled: {},\n            id: \"{}\",\n            model_path: \"{}\",\n            model_transform: {},\n            collider_offset: {},\n            outer_radius: {},\n            inner_radius: {},\n            wall_height: {},\n            floor_thickness: {},\n            entrance_angle_deg: {},\n            entrance_half_angle_deg: {},\n            climb_enter_anim: \"{}\",\n            climb_enter_distance: {},\n            color_rgb: {},\n            roughness: {},\n            fire_lights: RoshanPitFireLightsConfig(\n                enabled: {},\n                brazier_angles_deg: [{}],\n                brazier_radius_ratio: {},\n                brazier_height: {},\n                brazier_scale: {},\n                light_color_rgb: {},\n                light_intensity: {},\n                light_range: {},\n                center_fill_intensity: {},\n                center_fill_height: {},\n                center_fill_range: {},\n                flicker_amplitude_ratio: {},\n                flicker_speed: {},\n                flame_core_color_rgb: {},\n                flame_emissive_rgb: {},\n                brazier_bowl_color_rgb: {},\n            ),\n        ",
+        rp.occlusion_fade_enabled,
+        rp.enabled,
+        rp.id,
+        rp.model_path,
+        mtf_ron(&rp.model_transform),
+        t3_ron(rp.collider_offset),
+        f_ron(rp.outer_radius),
+        f_ron(rp.inner_radius),
+        f_ron(rp.wall_height),
+        f_ron(rp.floor_thickness),
+        f_ron(rp.entrance_angle_deg),
+        f_ron(rp.entrance_half_angle_deg),
+        rp.climb_enter_anim,
+        f_ron(rp.climb_enter_distance),
+        t3_ron(rp.color_rgb),
+        f_ron(rp.roughness),
+        fl.enabled,
+        brazier_angles,
+        f_ron(fl.brazier_radius_ratio),
+        f_ron(fl.brazier_height),
+        f_ron(fl.brazier_scale),
+        t3_ron(fl.light_color_rgb),
+        f_ron(fl.light_intensity),
+        f_ron(fl.light_range),
+        f_ron(fl.center_fill_intensity),
+        f_ron(fl.center_fill_height),
+        f_ron(fl.center_fill_range),
+        f_ron(fl.flicker_amplitude_ratio),
+        f_ron(fl.flicker_speed),
+        t3_ron(fl.flame_core_color_rgb),
+        t3_ron(fl.flame_emissive_rgb),
+        t3_ron(fl.brazier_bowl_color_rgb),
+    );
+    text = replace_ron_field_block(&text, "        roshan_pit: RoshanPitConfig(", '(', ')', &roshan_s)?;
 
     // 5. fountains
     let mut ft_s = String::from("\n");

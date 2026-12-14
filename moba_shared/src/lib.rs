@@ -2662,9 +2662,15 @@ impl GameConfig {
 
     pub fn validate_roshan_pit(&self) {
         let p = &self.map.roshan_pit;
+        assert!(
+            p.collider_offset.0.is_finite()
+                && p.collider_offset.1.is_finite()
+                && p.collider_offset.2.is_finite(),
+            "collider_offset غار روشان نامعتبر است"
+        );
         assert!(p.outer_radius > p.inner_radius && p.inner_radius > 0.5, "شعاع‌های غار روشان نامعتبر است");
-        assert!(p.wall_height > 1.0 && p.floor_thickness > 0.05, "ابعاد ارتفاعی غار روشان نامعتبر است");
-        assert!(p.entrance_half_angle_deg > 5.0 && p.entrance_half_angle_deg < 85.0, "زاویه ورودی غار روشان نامعتبر است");
+        assert!(p.wall_height > 0.1 && p.floor_thickness > 0.05, "ابعاد ارتفاعی غار روشان نامعتبر است");
+        assert!(p.entrance_half_angle_deg >= 0.0 && p.entrance_half_angle_deg <= 175.0, "زاویه ورودی غار روشان نامعتبر است");
         assert!(!p.climb_enter_anim.trim().is_empty(), "climb_enter_anim غار روشان نمی‌تواند خالی باشد");
         assert!(p.climb_enter_distance > 0.5, "climb_enter_distance غار روشان باید بزرگ‌تر از 0.5 باشد");
         let fl = &p.fire_lights;
@@ -4979,6 +4985,7 @@ pub struct RoshanPitConfig {
     pub id: String,
     pub model_path: String,
     pub model_transform: ModelTransformConfig,
+    pub collider_offset: (f32, f32, f32),
     pub outer_radius: f32,
     pub inner_radius: f32,
     pub wall_height: f32,
@@ -7305,19 +7312,29 @@ pub fn sample_waterfall_depth_offset(config: &GameConfig, wx: f32, wz: f32) -> f
 }
 
 #[inline]
+pub fn roshan_pit_collider_transform(pit: &RoshanPitConfig) -> Transform {
+    apply_collider_offset(pit.model_transform.to_transform(), pit.collider_offset)
+}
+
+#[inline]
 pub fn is_point_in_roshan_pit_circle(pit: &RoshanPitConfig, wx: f32, wz: f32, radius: f32) -> bool {
     if !pit.enabled {
         return false;
     }
-    let loc = pit.model_transform.location;
-    let dx = wx - loc.0;
-    let dz = wz - loc.2;
+    let center = roshan_pit_collider_transform(pit).translation;
+    let dx = wx - center.x;
+    let dz = wz - center.z;
     dx * dx + dz * dz <= radius * radius
 }
 
 #[inline]
+pub fn roshan_pit_floor_top_y(pit: &RoshanPitConfig) -> f32 {
+    roshan_pit_collider_transform(pit).translation.y
+}
+
+#[inline]
 pub fn is_point_inside_roshan_pit(pit: &RoshanPitConfig, wx: f32, wz: f32) -> bool {
-    is_point_in_roshan_pit_circle(pit, wx, wz, pit.inner_radius)
+    is_point_in_roshan_pit_circle(pit, wx, wz, pit.outer_radius)
 }
 
 /// بررسی قرار گرفتن یک نقطه ۳بعدی درون برکه‌ها و رودخانه‌های نقشه و برگرداندن ارتفاع سطح آب و بردار جریان
@@ -7575,7 +7592,7 @@ where
                 z,
                 config.map.roshan_pit.outer_radius,
             ) {
-                return config.map.roshan_pit.model_transform.location.1 + 0.15;
+                return roshan_pit_floor_top_y(&config.map.roshan_pit);
             }
             if config.map.canyon.enabled {
                 let ch = canyon_sample_height(&config.map.canyon, x, z);
@@ -8526,7 +8543,13 @@ impl CustomPhysicsWorld {
 
         // ۳. اعمال گرانش، بستر دره عمیق و شناوری روی سطح آب دره
         let mut adjusted_walkable_y = highest_walkable_y;
-        if inside_canyon_carve {
+        let in_roshan_pit = is_point_in_roshan_pit_circle(
+            &config.map.roshan_pit,
+            center.x,
+            center.z,
+            config.map.roshan_pit.outer_radius,
+        );
+        if inside_canyon_carve && !in_roshan_pit {
             let swim_floor = config.map.canyon.water_y - 1.15;
             let canyon_walk_y = if canyon_h_center < swim_floor {
                 swim_floor
@@ -8534,7 +8557,7 @@ impl CustomPhysicsWorld {
                 canyon_h_center
             };
             adjusted_walkable_y = Some(adjusted_walkable_y.map_or(canyon_walk_y, |y| y.max(canyon_walk_y)));
-        } else if canyon_h_center > 0.05 {
+        } else if !in_roshan_pit && canyon_h_center > 0.05 {
             if canyon_h_center <= feet_y + autostep_max_h + 0.12 {
                 adjusted_walkable_y = Some(adjusted_walkable_y.map_or(canyon_h_center, |y| y.max(canyon_h_center)));
             }
@@ -9827,7 +9850,7 @@ pub fn roshan_pit_physics_bundles(
         return Vec::new();
     }
     let mut bundles = Vec::new();
-    let tf = pit.model_transform.to_transform();
+    let tf = roshan_pit_collider_transform(pit);
     let base_pos = tf.translation;
     let base_rot = tf.rotation;
     let mat = SurfaceMaterial {
@@ -9839,13 +9862,20 @@ pub fn roshan_pit_physics_bundles(
         restitution: config.physics.obstacle_restitution,
     };
 
-    // ۱. کف خشک غار (روی سطح آب رودخانه)
-    let floor_top_y = base_pos.y + 0.15;
-    let floor_center_y = floor_top_y - pit.floor_thickness * 0.5;
+    // ۱. کف خشک غار با فونداسیون یکپارچه تا زیر بستر رودخانه (تا کسی نتواند از زیر کف وارد غار شود)
+    let floor_top_y = roshan_pit_floor_top_y(pit);
+    let min_foundation_y = if config.map.canyon.enabled {
+        config.map.canyon.floor_depth - 2.0
+    } else {
+        floor_top_y - pit.floor_thickness
+    };
+    let floor_bottom_y = (floor_top_y - pit.floor_thickness).min(min_foundation_y);
+    let floor_total_height = (floor_top_y - floor_bottom_y).max(pit.floor_thickness);
+    let floor_center_y = floor_top_y - floor_total_height * 0.5;
     bundles.push((
         MapObjectId(format!("{}_floor", pit.id)),
         CustomRigidBody::Fixed,
-        CustomCollider::cylinder(pit.floor_thickness * 0.5, pit.outer_radius),
+        CustomCollider::cylinder(floor_total_height * 0.5, pit.outer_radius),
         mat,
         world_collision_groups(),
         Transform::from_xyz(base_pos.x, floor_center_y, base_pos.z),
@@ -9861,7 +9891,7 @@ pub fn roshan_pit_physics_bundles(
     let r_mid = 0.5 * (pit.inner_radius + pit.outer_radius);
     let wall_thick = (pit.outer_radius - pit.inner_radius).max(0.5);
     let seg_len = 2.0 * r_mid * (step_ang * 0.5).sin() + 0.35;
-    let wall_center_y = base_pos.y + pit.wall_height * 0.5;
+    let wall_center_y = floor_top_y + pit.wall_height * 0.5;
 
     for i in 0..segments {
         let ang = start_ang + (i as f32 + 0.5) * step_ang;
@@ -10852,7 +10882,7 @@ impl SharedFogOfWar {
                     wz,
                     config.map.roshan_pit.outer_radius,
                 ) {
-                    ground_y = config.map.roshan_pit.model_transform.location.1 + 0.15;
+                    ground_y = roshan_pit_floor_top_y(&config.map.roshan_pit);
                 }
 
                 let best_y = ground_y.max(bridge_y);
@@ -20178,12 +20208,27 @@ fn sample_ground_and_deep_water_at(
             },
         )
         .filter(|(ent, hit)| {
-            *ent != Entity::PLACEHOLDER && hit.point.y >= config.map.canyon.water_y - 0.25
+            let in_pit = is_point_in_roshan_pit_circle(
+                &config.map.roshan_pit,
+                probe_xz.x,
+                probe_xz.y,
+                config.map.roshan_pit.outer_radius,
+            );
+            *ent != Entity::PLACEHOLDER
+                && (in_pit || hit.point.y >= config.map.canyon.water_y - 0.25)
         })
         .map(|(_, hit)| hit.point.y);
 
+    let in_roshan_pit_landing = is_point_in_roshan_pit_circle(
+        &config.map.roshan_pit,
+        probe_xz.x,
+        probe_xz.y,
+        config.map.roshan_pit.outer_radius,
+    );
     let effective_landing_y = if let Some(hit_y) = bridge_or_ground_hit {
         hit_y
+    } else if in_roshan_pit_landing {
+        roshan_pit_floor_top_y(&config.map.roshan_pit)
     } else if inside_canyon_carve {
         let swim_floor = config.map.canyon.water_y - 1.15;
         canyon_bed.max(swim_floor)
@@ -20547,13 +20592,17 @@ fn step_traversal_custom(
             }
         } else if world.traversal.kind == TraversalKind::PitClimb {
             controller.translation = None;
-            let smooth_y = world.traversal.start_pos.y.lerp(world.traversal.target_pos.y, frac);
+            let rise_t = (frac / 0.65).clamp(0.0, 1.0);
+            let step_t = ((frac - 0.50) / 0.50).clamp(0.0, 1.0);
+            let smooth_y = world.traversal.start_pos.y.lerp(world.traversal.target_pos.y, rise_t);
+            let smooth_x = world.traversal.start_pos.x.lerp(world.traversal.target_pos.x, step_t);
+            let smooth_z = world.traversal.start_pos.z.lerp(world.traversal.target_pos.z, step_t);
             soldier_tf.translation = Vec3::new(
-                current_pos.x,
+                smooth_x,
                 smooth_y + config.physics.soldier_capsule_center_y * world.hero_scale,
-                current_pos.z,
+                smooth_z,
             );
-            world.soldier_pos = Vec3::new(current_pos.x, smooth_y, current_pos.z);
+            world.soldier_pos = Vec3::new(smooth_x, smooth_y, smooth_z);
         } else if world.traversal.kind == TraversalKind::ClimbToTop {
             controller.translation = None;
             let rise_t = (frac / 0.65).clamp(0.0, 1.0);
@@ -20700,47 +20749,62 @@ fn step_traversal_custom(
         return;
     }
 
-    // ورود به غار روشان از دم در ورودی با فشردن Space و اجرای انیمیشن Freehang Climb
+    // ورود به غار روشان از دهانه ورودی با فشردن Space (بالا آمدن در همان نقطه و یک قدم کوتاه به داخل کف غار)
     if input.space_just_pressed && config.map.roshan_pit.enabled {
         let pit = &config.map.roshan_pit;
-        if !is_point_in_roshan_pit_circle(pit, world.soldier_pos.x, world.soldier_pos.z, pit.inner_radius) {
-            let pit_tf = pit.model_transform.to_transform();
-            let pit_center = pit_tf.translation;
-            let ent_rad = pit.entrance_angle_deg.to_radians();
-            let local_dir = Vec3::new(ent_rad.cos(), 0.0, ent_rad.sin());
-            let outward_dir = (pit_tf.rotation * local_dir).normalize_or_zero();
-            let ent_world = pit_center + outward_dir * pit.outer_radius;
-            let dist_to_ent = Vec2::new(
-                world.soldier_pos.x - ent_world.x,
-                world.soldier_pos.z - ent_world.z,
-            ).length();
-            let floor_top_y = pit_center.y + 0.15;
+        let pit_tf = roshan_pit_collider_transform(pit);
+        let pit_center = pit_tf.translation;
+        let floor_top_y = pit_center.y;
+        let to_player = Vec3::new(
+            world.soldier_pos.x - pit_center.x,
+            0.0,
+            world.soldier_pos.z - pit_center.z,
+        );
+        let player_r = to_player.length();
+        let ent_rad = pit.entrance_angle_deg.to_radians();
+        let local_dir = Vec3::new(ent_rad.cos(), 0.0, ent_rad.sin());
+        let outward_dir = (pit_tf.rotation * local_dir).normalize_or_zero();
+        let player_radial_dir = if player_r > 0.001 {
+            to_player / player_r
+        } else {
+            outward_dir
+        };
+        let ang_diff_deg = player_radial_dir
+            .dot(outward_dir)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        let at_entrance_arc = ang_diff_deg <= pit.entrance_half_angle_deg + 8.0;
+        let outside_or_at_rim = player_r >= pit.outer_radius - 0.5;
+        let within_enter_dist = player_r <= pit.outer_radius + pit.climb_enter_distance;
+        let below_or_at_floor = world.soldier_pos.y <= floor_top_y + 0.35;
 
-            if dist_to_ent <= pit.climb_enter_distance && world.soldier_pos.y <= floor_top_y + 0.5 {
-                let anim = pit.climb_enter_anim.clone();
-                let dur = config.exact_anim_duration(&anim);
-                let inward_dir = -outward_dir;
-                let inside_r = (pit.inner_radius - 1.5).max(1.0);
-                let target_pos = Vec3::new(
-                    pit_center.x + outward_dir.x * inside_r,
-                    floor_top_y,
-                    pit_center.z + outward_dir.z * inside_r,
-                );
-                world.traversal.is_active = true;
-                world.traversal.kind = TraversalKind::PitClimb;
-                world.traversal.anim_name = anim;
-                world.traversal.elapsed = 0.0;
-                world.traversal.duration = dur;
-                world.traversal.start_pos = world.soldier_pos;
-                world.traversal.target_pos = target_pos;
-                world.traversal.travel_dir = inward_dir;
-                world.traversal.chain_dive_after = false;
-                world.soldier_facing_dir = inward_dir;
-                world.space_hold_secs = None;
-                world.firing_anim_remaining = None;
-                world.reload_remaining = None;
-                return;
-            }
+        if at_entrance_arc && outside_or_at_rim && within_enter_dist && below_or_at_floor {
+            let anim = pit.climb_enter_anim.clone();
+            let dur = config.exact_anim_duration(&anim);
+            let inward_dir = -player_radial_dir;
+            // فقط به اندازه یک قدم کوتاه روی لبه کف غار جلو می‌رود (نه تا مرکز غار)
+            let step_past_rim = config.soldier.player_radius * world.hero_scale + 0.5;
+            let target_r = (pit.outer_radius - step_past_rim).max(0.0);
+            let target_pos = Vec3::new(
+                pit_center.x + player_radial_dir.x * target_r,
+                floor_top_y,
+                pit_center.z + player_radial_dir.z * target_r,
+            );
+            world.traversal.is_active = true;
+            world.traversal.kind = TraversalKind::PitClimb;
+            world.traversal.anim_name = anim;
+            world.traversal.elapsed = 0.0;
+            world.traversal.duration = dur;
+            world.traversal.start_pos = world.soldier_pos;
+            world.traversal.target_pos = target_pos;
+            world.traversal.travel_dir = inward_dir;
+            world.traversal.chain_dive_after = false;
+            world.soldier_facing_dir = inward_dir;
+            world.space_hold_secs = None;
+            world.firing_anim_remaining = None;
+            world.reload_remaining = None;
+            return;
         }
     }
 
@@ -26530,7 +26594,7 @@ fn shared_authoritative_react_system(
                 pos.z,
                 config.map.roshan_pit.outer_radius,
             ) {
-                config.map.roshan_pit.model_transform.location.1 + 0.15 + rd.fire_zone_ground_y_offset
+                roshan_pit_floor_top_y(&config.map.roshan_pit) + rd.fire_zone_ground_y_offset
             } else {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
@@ -30025,7 +30089,17 @@ fn step_lane_creeps_system(
             for (i, tid) in camp.creep_type_ids.iter().enumerate() {
                 let ct = &config.neutral_camps.creep_types[tid];
                 let offset_idx = (i as f32) - ((count.saturating_sub(1) as f32) * 0.5);
-                let spawn_pos = camp_center + side * (offset_idx * config.neutral_camps.spawn_spacing);
+                let mut spawn_pos = camp_center + side * (offset_idx * config.neutral_camps.spawn_spacing);
+                if is_roshan_camp
+                    && is_point_in_roshan_pit_circle(
+                        &config.map.roshan_pit,
+                        spawn_pos.x,
+                        spawn_pos.z,
+                        config.map.roshan_pit.outer_radius,
+                    )
+                {
+                    spawn_pos.y = roshan_pit_floor_top_y(&config.map.roshan_pit);
+                }
                 let id = world.next_creep_id;
                 world.next_creep_id += 1;
                 world.creeps.push(LaneCreepState {
@@ -30259,7 +30333,7 @@ fn step_lane_creeps_system(
                     my_pos.z,
                     config.map.roshan_pit.outer_radius,
                 ) {
-                    config.map.roshan_pit.model_transform.location.1 + 0.15
+                    roshan_pit_floor_top_y(&config.map.roshan_pit)
                 } else {
                     my_pos.y
                 };
@@ -31329,7 +31403,15 @@ fn step_lane_creeps_system(
                 true
             },
         );
-        let min_safe_ground_y = if config.map.canyon.enabled {
+        let creep_in_roshan_pit = is_point_in_roshan_pit_circle(
+            &config.map.roshan_pit,
+            world.creeps[idx].pos.x,
+            world.creeps[idx].pos.z,
+            config.map.roshan_pit.outer_radius,
+        );
+        let min_safe_ground_y = if creep_in_roshan_pit {
+            roshan_pit_floor_top_y(&config.map.roshan_pit) - 0.5
+        } else if config.map.canyon.enabled {
             config.map.canyon.water_y + 0.5
         } else {
             f32::NEG_INFINITY

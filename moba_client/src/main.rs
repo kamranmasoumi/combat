@@ -28,7 +28,7 @@ use bevy::transform::TransformSystems;
 use bevy::window::{CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowResolution};
 use moba_shared::{
     WeatherKind,
-    ancient_physics_bundle, barracks_physics_bundle, center_bridge_physics_bundle, is_point_in_roshan_pit_circle, roshan_pit_physics_bundles, create_shared_renet_client,
+    ancient_physics_bundle, barracks_physics_bundle, center_bridge_physics_bundle, is_point_in_roshan_pit_circle, roshan_pit_collider_transform, roshan_pit_physics_bundles, create_shared_renet_client,
     custom_stair_physics_bundle, entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
     mountain_physics_bundle, obstacle_physics_bundle, orient_soldier_towards,
     particle_physics_bundle, ramp_physics_bundle, reconcile_soldier_physics_pos,
@@ -2987,9 +2987,10 @@ fn setup_scene(
         // ۶-ج. مشعل‌ها و نور آتش گرم داخل غار روشان (الهام‌گرفته از نور ارتقای لول)
         let fl = &pit.fire_lights;
         if fl.enabled {
-            let base_pos = pit_tf.translation;
-            let base_rot = pit_tf.rotation;
-            let floor_top_y = base_pos.y + 0.15;
+            let col_tf = roshan_pit_collider_transform(pit);
+            let base_pos = col_tf.translation;
+            let base_rot = col_tf.rotation;
+            let floor_top_y = base_pos.y;
             let fire_col = Color::srgb(fl.light_color_rgb.0, fl.light_color_rgb.1, fl.light_color_rgb.2);
             let bowl_mat = materials.add(StandardMaterial {
                 base_color: Color::srgb(

@@ -12,7 +12,7 @@ use bevy_hanabi::prelude::{
     SpawnerSettings,
 };
 use moba_shared::{particle_physics_bundle, BulletVfxSource, GameConfig, GrenadeKind, ImpactSurface, WeaponKind, WeaponVfxProfile, WeatherKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // -----------------------------------------------------------------------------
 // شیدرهای اختصاصی WESL: آب، تیرهای منحصر‌به‌فرد هیروها، خط تیر، شعله و موج شوک
@@ -1757,6 +1757,10 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<SoulOrbMaterial>::default())
             .add_plugins(MaterialPlugin::<SoulOrbBurstMaterial>::default())
             .add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, SnowAccumulationExtension>>::default())
+            .add_plugins(MaterialPlugin::<SnowGroundTrackMaterial>::default())
+            .add_plugins(MaterialPlugin::<SnowSprayMaterial>::default())
+            .add_plugins(MaterialPlugin::<TerrainActionTrackMaterial>::default())
+            .add_plugins(MaterialPlugin::<TerrainActionSprayMaterial>::default())
             .init_resource::<VfxEventQueue>()
             .init_resource::<GrenadeInterceptVfxQueue>()
             .init_resource::<LatestSoulOrbs>()
@@ -1771,6 +1775,9 @@ impl Plugin for MobaVfxPlugin {
             .init_resource::<TremorSmokeState>()
             .init_resource::<BiomeWalkersState>()
             .init_resource::<SnowAccumulationState>()
+            .init_resource::<SnowInteractionRuntimeState>()
+            .init_resource::<TerrainActionFxRuntimeState>()
+            .init_resource::<TreeImpactQueue>()
             .init_resource::<VfxMaterialPool>()
             .init_resource::<BulletVfxRegistry>()
             .init_resource::<WeatherVfxState>()
@@ -1822,6 +1829,27 @@ impl Plugin for MobaVfxPlugin {
                     update_grenade_intercept_vfx_system,
                 )
                     .chain()
+                    .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (
+                    update_snow_interaction_vfx_system,
+                    update_tree_hit_shake_and_snow_system,
+                    animate_snow_interaction_vfx_system,
+                )
+                    .chain()
+                    .after(update_snow_accumulation_system)
+                    .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
+            )
+            .add_systems(
+                Update,
+                (
+                    update_terrain_action_vfx_system,
+                    animate_terrain_action_vfx_system,
+                )
+                    .chain()
+                    .after(update_snow_accumulation_system)
                     .run_if(in_state(crate::pregame_ui::AppScreenState::InGame)),
             )
             .add_systems(
@@ -3475,6 +3503,7 @@ fn process_vfx_events_system(
     handles: Option<Res<HanabiEffectHandles>>,
     mut queue: ResMut<VfxEventQueue>,
     mut pool: ResMut<VfxMaterialPool>,
+    mut tree_impacts: ResMut<TreeImpactQueue>,
     active_counts: VfxActiveCounts,
     mut mats: VfxProcessMaterials,
     mut rng_seed: Local<u32>,
@@ -3760,6 +3789,13 @@ fn process_vfx_events_system(
                         ..
                     }
                 );
+                if surface == ImpactSurface::Tree {
+                    tree_impacts.0.push(TreeImpactEvent {
+                        impact_pos: pos,
+                        bullet_dir,
+                        strength: if is_boulder_hit { 1.55 } else { 1.0 },
+                    });
+                }
                 if surface == ImpactSurface::StoneWall || is_boulder_hit {
                     let chunk_count: usize = if is_boulder_hit { 14 } else { 8 };
                     for ci in 0..chunk_count {
@@ -12354,6 +12390,9 @@ fn cleanup_snow_and_biome_on_exit_system(
     mut commands: Commands,
     config: Res<moba_shared::GameConfig>,
     mut snow_state: ResMut<SnowAccumulationState>,
+    mut snow_inter: ResMut<SnowInteractionRuntimeState>,
+    mut terrain_fx: ResMut<TerrainActionFxRuntimeState>,
+    mut tree_impacts: ResMut<TreeImpactQueue>,
     mut snow_materials: ResMut<Assets<SnowExtendedMaterial>>,
     mut leaf_materials: ResMut<Assets<AutumnLeafMaterial>>,
     mut biome_walkers: ResMut<BiomeWalkersState>,
@@ -12367,6 +12406,10 @@ fn cleanup_snow_and_biome_on_exit_system(
             With<GrenadeInterceptParticle>,
             With<OverrideHackHeroVfx>,
             With<BlackoutNearsightHeroVfx>,
+            With<SnowGroundTrackEntity>,
+            With<SnowSprayParticleEntity>,
+            With<TerrainActionTrackEntity>,
+            With<TerrainActionSprayEntity>,
         )>,
     >,
 ) {
@@ -12375,6 +12418,13 @@ fn cleanup_snow_and_biome_on_exit_system(
     snow_state.last_pushed_snow = 0.0;
     snow_state.last_pushed_night = 0.0;
     snow_state.converted_map.clear();
+    snow_inter.heroes.clear();
+    snow_inter.authoritative_tracks.clear();
+    snow_inter.players.clear();
+    snow_inter.rng_counter = 1;
+    terrain_fx.players.clear();
+    terrain_fx.rng_counter = 1;
+    tree_impacts.0.clear();
 
     for (ent, conv) in &converted_q {
         commands
@@ -12400,5 +12450,1901 @@ fn cleanup_snow_and_biome_on_exit_system(
 
     for ent in &extra_vfx_q {
         safe_despawn(&mut commands, ent);
+    }
+}
+
+
+// =============================================================================
+// سیستم افکت‌های چندلایه تعامل با برف (رد پا، برف‌روبی اسلاید، فرود/پرش) با شیدر WESL
+// =============================================================================
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct SnowGroundTrackUniforms {
+    pub rim_color: Vec4,
+    pub shadow_color: Vec4,
+    pub params: Vec4,
+    pub meta: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SnowGroundTrackMaterial {
+    #[uniform(0)]
+    pub uniforms: SnowGroundTrackUniforms,
+}
+
+impl Material for SnowGroundTrackMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_snow_ground_track.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct SnowSprayUniforms {
+    pub core_color: Vec4,
+    pub shadow_color: Vec4,
+    pub params: Vec4,
+    pub meta: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SnowSprayMaterial {
+    #[uniform(0)]
+    pub uniforms: SnowSprayUniforms,
+}
+
+impl Material for SnowSprayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_snow_spray.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct SnowGroundTrackEntity {
+    track_id: u64,
+    elapsed: f32,
+    lifetime: f32,
+}
+
+#[derive(Component)]
+struct SnowSprayParticleEntity {
+    vel: Vec3,
+    elapsed: f32,
+    lifetime: f32,
+    base_size: f32,
+    end_scale_mult: f32,
+    spin_speed: f32,
+    gravity_mult: f32,
+    drag_mult: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct SnowHeroSnapshot {
+    pub slot_index: usize,
+    pub pos: Vec3,
+    pub facing_dir: Vec3,
+    pub hero_scale: f32,
+    pub ground_speed_xz: f32,
+    pub current_locomotion: String,
+    pub traversal_active: bool,
+    pub traversal_anim_name: String,
+    pub in_water: bool,
+}
+
+#[derive(Default, Clone, Debug)]
+struct SnowPlayerTracker {
+    last_pos: Option<Vec3>,
+    step_accum: f32,
+    next_foot_sign: f32,
+    slide_trench_accum: f32,
+    slide_plow_timer: f32,
+    was_traversal_active: bool,
+    was_jump_impact_traversal: bool,
+    last_travel_dir: Vec3,
+}
+
+#[derive(Resource)]
+pub struct SnowInteractionRuntimeState {
+    pub heroes: Vec<SnowHeroSnapshot>,
+    pub authoritative_tracks: Vec<moba_shared::SnowTrackSnapshot>,
+    players: HashMap<usize, SnowPlayerTracker>,
+    quad_mesh: Option<Handle<Mesh>>,
+    ground_quad_mesh: Option<Handle<Mesh>>,
+    rng_counter: u64,
+}
+
+impl Default for SnowInteractionRuntimeState {
+    fn default() -> Self {
+        Self {
+            heroes: Vec::new(),
+            authoritative_tracks: Vec::new(),
+            players: HashMap::new(),
+            quad_mesh: None,
+            ground_quad_mesh: None,
+            rng_counter: 1,
+        }
+    }
+}
+
+impl SnowInteractionRuntimeState {
+    #[inline]
+    fn next_rand01(&mut self) -> f32 {
+        self.rng_counter = self
+            .rng_counter
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let bits = ((self.rng_counter >> 33) as u32) & 0x00ff_ffff;
+        (bits as f32) / 16777215.0
+    }
+
+    #[inline]
+    fn rand_range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next_rand01()
+    }
+}
+
+#[inline]
+fn snow_is_valid_ground_locomotion(loco: &str) -> bool {
+    loco != "swimming"
+        && loco != "treading_water"
+        && loco != "climbing_up_wall"
+        && loco != "climbing_down_wall"
+        && loco != "wall_hang"
+}
+
+#[inline]
+fn snow_is_slide_anim(anim_name: &str) -> bool {
+    let lower = anim_name.to_ascii_lowercase();
+    lower.contains("slide")
+}
+
+#[inline]
+fn snow_is_jump_impact_anim(anim_name: &str) -> bool {
+    let lower = anim_name.to_ascii_lowercase();
+    !lower.contains("slide")
+        && !lower.contains("climb")
+        && !lower.contains("swing")
+        && (lower.contains("jump")
+            || lower.contains("vault")
+            || lower.contains("roll")
+            || lower.contains("dive"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_authoritative_snow_ground_track(
+    commands: &mut Commands,
+    materials: &mut Assets<SnowGroundTrackMaterial>,
+    ground_mesh: &Handle<Mesh>,
+    config: &moba_shared::GameConfig,
+    snow_amount: f32,
+    night_blend: f32,
+    st: &moba_shared::SnowTrackSnapshot,
+) {
+    let s_cfg = &config.weather.snow_accumulation;
+    let si = &s_cfg.interaction;
+    let rim = Color::srgb(s_cfg.snow_color_rgb.0, s_cfg.snow_color_rgb.1, s_cfg.snow_color_rgb.2).to_linear();
+    let shd = Color::srgb(
+        s_cfg.snow_shadow_tint_rgb.0,
+        s_cfg.snow_shadow_tint_rgb.1,
+        s_cfg.snow_shadow_tint_rgb.2,
+    )
+    .to_linear();
+
+    let prog = (st.age_secs / st.lifetime_secs.max(0.05)).clamp(0.0, 1.0);
+    let mat = materials.add(SnowGroundTrackMaterial {
+        uniforms: SnowGroundTrackUniforms {
+            rim_color: Vec4::new(rim.red, rim.green, rim.blue, 0.92),
+            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, snow_amount),
+            params: Vec4::new(prog, st.seed * 100.0, st.mode as f32, st.side_sign),
+            meta: Vec4::new(0.0, night_blend, s_cfg.sparkle_strength, 0.0),
+        },
+    });
+
+    commands.spawn((
+        SnowGroundTrackEntity {
+            track_id: st.id,
+            elapsed: st.age_secs,
+            lifetime: st.lifetime_secs,
+        },
+        Mesh3d(ground_mesh.clone()),
+        MeshMaterial3d(mat),
+        Transform {
+            translation: Vec3::new(st.pos.x, st.pos.y + si.track_y_offset, st.pos.z),
+            rotation: Quat::from_rotation_y(st.yaw),
+            scale: Vec3::new(st.size_xz.x, 1.0, st.size_xz.y),
+        },
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_snow_spray_particle(
+    commands: &mut Commands,
+    materials: &mut Assets<SnowSprayMaterial>,
+    quad_mesh: &Handle<Mesh>,
+    config: &moba_shared::GameConfig,
+    night_blend: f32,
+    pos: Vec3,
+    vel: Vec3,
+    base_size: f32,
+    end_scale_mult: f32,
+    lifetime: f32,
+    mode: f32,
+    opacity: f32,
+    gravity_mult: f32,
+    drag_mult: f32,
+    spin_speed: f32,
+    seed: f32,
+    active_particles: &mut usize,
+) {
+    let si = &config.weather.snow_accumulation.interaction;
+    if *active_particles >= si.max_active_particles {
+        return;
+    }
+    *active_particles += 1;
+
+    let s_cfg = &config.weather.snow_accumulation;
+    let core = Color::srgb(s_cfg.snow_color_rgb.0, s_cfg.snow_color_rgb.1, s_cfg.snow_color_rgb.2).to_linear();
+    let shd = Color::srgb(
+        s_cfg.snow_shadow_tint_rgb.0,
+        s_cfg.snow_shadow_tint_rgb.1,
+        s_cfg.snow_shadow_tint_rgb.2,
+    )
+    .to_linear();
+
+    let mat = materials.add(SnowSprayMaterial {
+        uniforms: SnowSprayUniforms {
+            core_color: Vec4::new(core.red, core.green, core.blue, opacity),
+            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, night_blend),
+            params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
+            meta: Vec4::new(0.0, s_cfg.sparkle_strength, 0.0, 0.0),
+        },
+    });
+
+    commands.spawn((
+        SnowSprayParticleEntity {
+            vel,
+            elapsed: 0.0,
+            lifetime,
+            base_size,
+            end_scale_mult,
+            spin_speed,
+            gravity_mult,
+            drag_mult,
+        },
+        Mesh3d(quad_mesh.clone()),
+        MeshMaterial3d(mat),
+        Transform::from_translation(pos).with_scale(Vec3::splat(base_size)),
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_snow_interaction_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    snow_state: Res<SnowAccumulationState>,
+    mut inter: ResMut<SnowInteractionRuntimeState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut track_mats: ResMut<Assets<SnowGroundTrackMaterial>>,
+    mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
+    mut existing_tracks_q: Query<(Entity, &mut SnowGroundTrackEntity)>,
+    existing_particles_q: Query<(), With<SnowSprayParticleEntity>>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let s_cfg = &config.weather.snow_accumulation;
+    let si = &s_cfg.interaction;
+    if !s_cfg.enabled || !si.enabled || snow_state.snow_amount < si.min_snow_amount {
+        inter.players.clear();
+        for (ent, _) in &existing_tracks_q {
+            safe_despawn(&mut commands, ent);
+        }
+        return;
+    }
+
+    if inter.quad_mesh.is_none() {
+        inter.quad_mesh = Some(meshes.add(Rectangle::new(1.0, 1.0)));
+    }
+    if inter.ground_quad_mesh.is_none() {
+        inter.ground_quad_mesh = Some(meshes.add(Plane3d::default().mesh().size(1.0, 1.0)));
+    }
+    let quad_mesh = inter.quad_mesh.clone().unwrap();
+    let ground_mesh = inter.ground_quad_mesh.clone().unwrap();
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let snow_amount = snow_state.snow_amount;
+    let night_blend = snow_state.night_blend;
+
+    // همگام‌سازی کامل ردپاها، شیارهای اسلاید و گودال‌های پرش از اسنپ‌شات مرجع سرور (فیلترشده با مه جنگ)
+    let auth_tracks = inter.authoritative_tracks.clone();
+    let mut seen_ids: HashMap<u64, (f32, f32)> = HashMap::with_capacity(auth_tracks.len());
+    for st in &auth_tracks {
+        seen_ids.insert(st.id, (st.age_secs, st.lifetime_secs));
+    }
+    let mut spawned_ids: HashSet<u64> = HashSet::with_capacity(auth_tracks.len());
+    for (ent, mut trk) in &mut existing_tracks_q {
+        if let Some(&(age, life)) = seen_ids.get(&trk.track_id) {
+            trk.elapsed = age;
+            trk.lifetime = life;
+            spawned_ids.insert(trk.track_id);
+        } else {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+    for st in &auth_tracks {
+        if !spawned_ids.contains(&st.id) {
+            spawn_authoritative_snow_ground_track(
+                &mut commands,
+                &mut track_mats,
+                &ground_mesh,
+                &config,
+                snow_amount,
+                night_blend,
+                st,
+            );
+        }
+    }
+
+    if inter.heroes.is_empty() {
+        return;
+    }
+    let mut active_particles = existing_particles_q.iter().count();
+
+    let heroes_snap = inter.heroes.clone();
+    for p in &heroes_snap {
+        let feet_pos = p.pos;
+        let on_water = p.in_water
+            || moba_shared::sample_water_surface_at(&config, feet_pos).is_some()
+            || feet_pos.y < config.map.canyon.water_y + s_cfg.water_exclusion_margin * 0.25;
+        let valid_loco = snow_is_valid_ground_locomotion(&p.current_locomotion);
+        let scale = p.hero_scale.max(0.5);
+
+        let mut tracker = inter.players.remove(&p.slot_index).unwrap_or_else(|| SnowPlayerTracker {
+            next_foot_sign: 1.0,
+            ..default()
+        });
+
+        let prev_pos = tracker.last_pos.unwrap_or(feet_pos);
+        let delta_xz = Vec3::new(feet_pos.x - prev_pos.x, 0.0, feet_pos.z - prev_pos.z);
+        let moved_dist = delta_xz.length();
+        // Reset on teleport / respawn jump
+        if moved_dist > 8.0 {
+            tracker.last_pos = Some(feet_pos);
+            tracker.step_accum = 0.0;
+            tracker.slide_trench_accum = 0.0;
+            tracker.was_traversal_active = p.traversal_active;
+            tracker.was_jump_impact_traversal = false;
+            inter.players.insert(p.slot_index, tracker);
+            continue;
+        }
+
+        let move_dir = if moved_dist > 0.002 {
+            delta_xz / moved_dist
+        } else if tracker.last_travel_dir.length_squared() > 0.001 && p.traversal_active {
+            tracker.last_travel_dir
+        } else {
+            Vec3::new(p.facing_dir.x, 0.0, p.facing_dir.z).normalize_or_zero()
+        };
+        let right_dir = Vec3::new(move_dir.z, 0.0, -move_dir.x).normalize_or_zero();
+
+        let is_trav = p.traversal_active;
+        let is_sliding = is_trav && snow_is_slide_anim(&p.traversal_anim_name);
+        let is_jump_act = is_trav && snow_is_jump_impact_anim(&p.traversal_anim_name);
+
+        // ---------------------------------------------------------------------
+        // ۱. شروع اکشن Jump Over / Vault / Roll -> اثر جهش روی برف + پاشش برف عقب
+        // ---------------------------------------------------------------------
+        if is_jump_act && !tracker.was_traversal_active && !on_water && valid_loco {
+
+            let takeoff_count = (si.jump_landing_spray_count / 2).max(4);
+            for i in 0..takeoff_count {
+                let layer = i % 3;
+                let ang = inter.rand_range(-0.95, 0.95);
+                let back = -move_dir;
+                let rot_back = Vec3::new(
+                    back.x * ang.cos() - back.z * ang.sin(),
+                    0.0,
+                    back.x * ang.sin() + back.z * ang.cos(),
+                );
+                let spd = inter.rand_range(si.jump_landing_spray_speed_min * 0.7, si.jump_landing_spray_speed_max * 0.85);
+                let up = inter.rand_range(si.slide_plow_up_speed_min * 0.7, si.slide_plow_up_speed_max * 0.95);
+                let vel = rot_back * spd + Vec3::Y * up;
+                let jitter = Vec3::new(inter.rand_range(-0.35, 0.35), 0.12, inter.rand_range(-0.35, 0.35));
+                let life = inter.rand_range(si.spray_lifetime_min_secs, si.spray_lifetime_max_secs);
+                let (mode, size, end_mult, op, gm, dm) = match layer {
+                    0 => (0.0, inter.rand_range(si.spray_size_max * 0.65, si.spray_size_max * 1.15), 2.1, 0.62, 0.25, 1.4),
+                    1 => (1.0, inter.rand_range(si.spray_size_min, si.spray_size_max * 0.55), 0.85, 0.90, 1.0, 0.65),
+                    _ => (2.0, inter.rand_range(si.spray_size_min * 0.8, si.spray_size_min * 1.6), 0.55, 0.88, 0.35, 1.2),
+                };
+                let spin = inter.rand_range(-6.0, 6.0);
+                let pseed = inter.next_rand01() * 100.0;
+                spawn_snow_spray_particle(
+                    &mut commands,
+                    &mut spray_mats,
+                    &quad_mesh,
+                    &config,
+                    night_blend,
+                    feet_pos + jitter,
+                    vel,
+                    size,
+                    end_mult,
+                    life,
+                    mode,
+                    op,
+                    gm,
+                    dm,
+                    spin,
+                    pseed,
+                    &mut active_particles,
+                );
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // ۲. پایان اکشن Jump Over / Vault / Roll -> گودال فرود + انفجار شعاعی ۳۶۰ درجه برف
+        // ---------------------------------------------------------------------
+        if !is_trav
+            && tracker.was_traversal_active
+            && tracker.was_jump_impact_traversal
+            && !on_water
+            && valid_loco
+        {
+
+            for i in 0..si.jump_landing_spray_count {
+                let base_ang = (i as f32 / si.jump_landing_spray_count.max(1) as f32) * std::f32::consts::TAU;
+                let ang = base_ang + inter.rand_range(-0.22, 0.22);
+                let radial = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let spd = inter.rand_range(si.jump_landing_spray_speed_min, si.jump_landing_spray_speed_max);
+                let layer = i % 3;
+                let (mode, size, end_mult, op, up_mult, gm, dm) = match layer {
+                    0 => (0.0, inter.rand_range(si.spray_size_max * 0.75, si.spray_size_max * 1.35), 2.35, 0.68, 0.55, 0.22, 1.5),
+                    1 => (1.0, inter.rand_range(si.spray_size_min * 1.1, si.spray_size_max * 0.62), 0.85, 0.94, 1.15, 1.05, 0.55),
+                    _ => (2.0, inter.rand_range(si.spray_size_min * 0.9, si.spray_size_min * 1.8), 0.50, 0.92, 0.95, 0.30, 1.1),
+                };
+                let up = inter.rand_range(si.slide_plow_up_speed_min, si.slide_plow_up_speed_max) * up_mult;
+                let vel = radial * spd + Vec3::Y * up;
+                let offset = radial * inter.rand_range(0.15, 0.55) + Vec3::Y * 0.14;
+                let life = inter.rand_range(si.spray_lifetime_min_secs * 1.1, si.spray_lifetime_max_secs * 1.25);
+                let spin = inter.rand_range(-7.5, 7.5);
+                let pseed = inter.next_rand01() * 100.0;
+                spawn_snow_spray_particle(
+                    &mut commands,
+                    &mut spray_mats,
+                    &quad_mesh,
+                    &config,
+                    night_blend,
+                    feet_pos + offset,
+                    vel,
+                    size,
+                    end_mult,
+                    life,
+                    mode,
+                    op,
+                    gm,
+                    dm,
+                    spin,
+                    pseed,
+                    &mut active_particles,
+                );
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // ۳. اسلاید کردن روی برف -> شیار برف‌روبی ممتد + پاشش V شکل دوطرفه مثل برف‌روب!
+        // ---------------------------------------------------------------------
+        if is_sliding && !on_water && valid_loco {
+
+            tracker.slide_plow_timer += dt;
+            if tracker.slide_plow_timer >= si.slide_plow_interval_secs {
+                tracker.slide_plow_timer = 0.0;
+                // پاشش همزمان به سمت چپ و راست (مانند تیغه برف‌روب)
+                for side in [-1.0_f32, 1.0_f32] {
+                    let side_vec = right_dir * side;
+                    for i in 0..si.slide_plow_particles_per_side {
+                        let layer = i % 3;
+                        let side_spd = inter.rand_range(si.slide_plow_side_speed_min, si.slide_plow_side_speed_max);
+                        let fwd_spd = inter.rand_range(0.6, 2.4);
+                        let up_spd = inter.rand_range(si.slide_plow_up_speed_min, si.slide_plow_up_speed_max);
+                        let (mode, size, end_mult, op, up_m, gm, dm) = match layer {
+                            0 => (0.0, inter.rand_range(si.spray_size_max * 0.72, si.spray_size_max * 1.28), 2.30, 0.64, 0.65, 0.24, 1.45),
+                            1 => (1.0, inter.rand_range(si.spray_size_min * 1.15, si.spray_size_max * 0.60), 0.88, 0.94, 1.15, 1.05, 0.55),
+                            _ => (2.0, inter.rand_range(si.spray_size_min * 0.85, si.spray_size_min * 1.65), 0.55, 0.90, 1.05, 0.30, 1.15),
+                        };
+                        let vel = side_vec * side_spd + move_dir * fwd_spd + Vec3::Y * (up_spd * up_m);
+                        let spawn_off = side_vec * inter.rand_range(0.28, 0.62)
+                            + move_dir * inter.rand_range(-0.35, 0.45)
+                            + Vec3::Y * inter.rand_range(0.08, 0.24);
+                        let life = inter.rand_range(si.spray_lifetime_min_secs, si.spray_lifetime_max_secs * 1.15);
+                        let spin = inter.rand_range(-8.0, 8.0) * side;
+                        let pseed = inter.next_rand01() * 100.0;
+                        spawn_snow_spray_particle(
+                            &mut commands,
+                            &mut spray_mats,
+                            &quad_mesh,
+                            &config,
+                            night_blend,
+                            feet_pos + spawn_off,
+                            vel,
+                            size,
+                            end_mult,
+                            life,
+                            mode,
+                            op,
+                            gm,
+                            dm,
+                            spin,
+                            pseed,
+                            &mut active_particles,
+                        );
+                    }
+                }
+            }
+        } else {
+            tracker.slide_plow_timer = 0.0;
+        }
+
+        // ---------------------------------------------------------------------
+        // ۴. راه رفتن / دویدن روی برف -> رد پای چپ و راست + پاشش چندلایه برف پشت پاشنه
+        // ---------------------------------------------------------------------
+        if !is_trav && !on_water && valid_loco && moved_dist > 0.002 {
+            tracker.step_accum += moved_dist;
+            let step_dist = (si.footprint_step_distance * scale).max(0.25);
+            if tracker.step_accum >= step_dist {
+                tracker.step_accum -= step_dist;
+                let foot_sign = if tracker.next_foot_sign < 0.0 { -1.0 } else { 1.0 };
+                tracker.next_foot_sign = -foot_sign;
+
+                let foot_pos = feet_pos + right_dir * (si.footprint_lateral_offset * scale * foot_sign);
+
+                // پاشش چندلایه ذرات برف از پشت پاشنه متناسب با سرعت حرکت
+                let speed_xz = p.ground_speed_xz.max(moved_dist / dt.max(0.001));
+                let speed_factor = (speed_xz / 5.5).clamp(0.45, 1.45);
+                for i in 0..si.footprint_spray_count {
+                    let layer = i % 3;
+                    let spread = inter.rand_range(-0.75, 0.75);
+                    let back = -move_dir;
+                    let dir_out = Vec3::new(
+                        back.x * spread.cos() - back.z * spread.sin(),
+                        0.0,
+                        back.x * spread.sin() + back.z * spread.cos(),
+                    );
+                    let (mode, size, end_mult, op, spd_m, up_m, gm, dm) = match layer {
+                        0 => (0.0, inter.rand_range(si.spray_size_max * 0.45, si.spray_size_max * 0.80), 1.95, 0.50, 0.55, 0.48, 0.22, 1.6),
+                        1 => (1.0, inter.rand_range(si.spray_size_min * 0.85, si.spray_size_max * 0.38), 0.85, 0.86, 0.95, 0.90, 1.0, 0.70),
+                        _ => (2.0, inter.rand_range(si.spray_size_min * 0.70, si.spray_size_min * 1.35), 0.55, 0.80, 0.70, 0.85, 0.30, 1.25),
+                    };
+                    let spd = inter.rand_range(0.9, 2.5) * speed_factor * spd_m;
+                    let up = inter.rand_range(0.8, 2.2) * speed_factor * up_m;
+                    let vel = dir_out * spd + right_dir * (foot_sign * inter.rand_range(0.2, 0.8)) + Vec3::Y * up;
+                    let life = inter.rand_range(si.spray_lifetime_min_secs * 0.75, si.spray_lifetime_max_secs * 0.85);
+                    let spin = inter.rand_range(-5.5, 5.5);
+                    let pseed = inter.next_rand01() * 100.0;
+                    spawn_snow_spray_particle(
+                        &mut commands,
+                        &mut spray_mats,
+                        &quad_mesh,
+                        &config,
+                        night_blend,
+                        foot_pos + Vec3::Y * 0.08,
+                        vel,
+                        size,
+                        end_mult,
+                        life,
+                        mode,
+                        op,
+                        gm,
+                        dm,
+                        spin,
+                        pseed,
+                        &mut active_particles,
+                    );
+                }
+            }
+        }
+
+        tracker.last_pos = Some(feet_pos);
+        tracker.was_traversal_active = is_trav;
+        tracker.was_jump_impact_traversal = is_jump_act;
+        tracker.last_travel_dir = move_dir;
+        inter.players.insert(p.slot_index, tracker);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn animate_snow_interaction_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    snow_state: Res<SnowAccumulationState>,
+    camera_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut track_mats: ResMut<Assets<SnowGroundTrackMaterial>>,
+    mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
+    mut tracks_q: Query<(Entity, &mut SnowGroundTrackEntity, &MeshMaterial3d<SnowGroundTrackMaterial>)>,
+    mut particles_q: Query<(
+        Entity,
+        &mut SnowSprayParticleEntity,
+        &mut Transform,
+        &MeshMaterial3d<SnowSprayMaterial>,
+    )>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let elapsed_secs = time.elapsed_secs();
+    let si = &config.weather.snow_accumulation.interaction;
+    let snow_amount = snow_state.snow_amount;
+    let night_blend = snow_state.night_blend;
+    let cam_rot = camera_q
+        .iter()
+        .next()
+        .map(|gt| gt.to_scale_rotation_translation().1)
+        .unwrap_or(Quat::IDENTITY);
+
+    for (ent, mut trk, mat_h) in &mut tracks_q {
+        trk.elapsed += dt;
+        if trk.elapsed >= trk.lifetime || snow_amount < 0.02 {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let prog = (trk.elapsed / trk.lifetime.max(0.05)).clamp(0.0, 1.0);
+        if let Some(mut mat) = track_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = prog;
+            mat.uniforms.shadow_color.w = snow_amount;
+            mat.uniforms.meta.x = elapsed_secs;
+            mat.uniforms.meta.y = night_blend;
+        }
+    }
+
+    for (ent, mut pt, mut tf, mat_h) in &mut particles_q {
+        pt.elapsed += dt;
+        if pt.elapsed >= pt.lifetime {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let prog = (pt.elapsed / pt.lifetime.max(0.05)).clamp(0.0, 1.0);
+        let drag = (1.0 - si.spray_drag * pt.drag_mult * dt).clamp(0.0, 1.0);
+        pt.vel.x *= drag;
+        pt.vel.z *= drag;
+        pt.vel.y -= si.spray_gravity * pt.gravity_mult * dt;
+        tf.translation += pt.vel * dt;
+        tf.rotation = cam_rot;
+
+        let cur_scale = pt.base_size * (1.0 + (pt.end_scale_mult - 1.0) * prog);
+        tf.scale = Vec3::splat(cur_scale.max(0.01));
+
+        if let Some(mut mat) = spray_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = prog;
+            mat.uniforms.params.w += pt.spin_speed * dt;
+            mat.uniforms.shadow_color.w = night_blend;
+            mat.uniforms.meta.x = elapsed_secs;
+        }
+    }
+}
+// =============================================================================
+//  MULTI-LAYER WESL SLIDE & JUMP-OVER VFX FOR CLEAR (DRY DUST) & RAINY (WET MUD/SPLASH)
+// =============================================================================
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct TerrainActionTrackUniforms {
+    pub primary_color: Vec4,
+    pub secondary_color: Vec4,
+    pub params: Vec4,
+    pub fx_data: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TerrainActionTrackMaterial {
+    #[uniform(0)]
+    pub uniforms: TerrainActionTrackUniforms,
+}
+
+impl Material for TerrainActionTrackMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_terrain_action_track.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Clone, Copy, Debug)]
+pub struct TerrainActionSprayUniforms {
+    pub core_color: Vec4,
+    pub shadow_color: Vec4,
+    pub params: Vec4,
+    pub fx_data: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct TerrainActionSprayMaterial {
+    #[uniform(0)]
+    pub uniforms: TerrainActionSprayUniforms,
+}
+
+impl Material for TerrainActionSprayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_terrain_action_spray.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Component)]
+struct TerrainActionTrackEntity {
+    elapsed: f32,
+    lifetime: f32,
+}
+
+#[derive(Component)]
+struct TerrainActionSprayEntity {
+    vel: Vec3,
+    elapsed: f32,
+    lifetime: f32,
+    base_size: f32,
+    end_scale_mult: f32,
+    spin_speed: f32,
+    gravity_mult: f32,
+    drag_mult: f32,
+}
+
+#[derive(Default, Clone, Debug)]
+struct TerrainActionPlayerTracker {
+    last_pos: Option<Vec3>,
+    slide_track_accum: f32,
+    slide_spray_timer: f32,
+    was_traversal_active: bool,
+    was_jump_impact_traversal: bool,
+    last_travel_dir: Vec3,
+}
+
+#[derive(Resource)]
+pub struct TerrainActionFxRuntimeState {
+    players: HashMap<usize, TerrainActionPlayerTracker>,
+    quad_mesh: Option<Handle<Mesh>>,
+    ground_quad_mesh: Option<Handle<Mesh>>,
+    rng_counter: u64,
+}
+
+impl Default for TerrainActionFxRuntimeState {
+    fn default() -> Self {
+        Self {
+            players: HashMap::new(),
+            quad_mesh: None,
+            ground_quad_mesh: None,
+            rng_counter: 1,
+        }
+    }
+}
+
+impl TerrainActionFxRuntimeState {
+    #[inline]
+    fn next_rand01(&mut self) -> f32 {
+        self.rng_counter = self
+            .rng_counter
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let bits = ((self.rng_counter >> 33) as u32) & 0x00ff_ffff;
+        (bits as f32) / 16777215.0
+    }
+
+    #[inline]
+    fn rand_range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next_rand01()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_terrain_action_track(
+    commands: &mut Commands,
+    materials: &mut Assets<TerrainActionTrackMaterial>,
+    ground_mesh: &Handle<Mesh>,
+    config: &moba_shared::GameConfig,
+    is_rainy: bool,
+    night_blend: f32,
+    pos: Vec3,
+    forward_xz: Vec3,
+    size_xz: Vec2,
+    lifetime: f32,
+    mode: f32,
+    seed: f32,
+    active_tracks: &mut usize,
+) {
+    let ta = &config.weather.terrain_action_fx;
+    if *active_tracks >= ta.max_active_tracks {
+        return;
+    }
+    *active_tracks += 1;
+
+    let (prim_rgb, sec_rgb) = if is_rainy {
+        (ta.rain_splash_color_rgb, ta.rain_mud_color_rgb)
+    } else {
+        (ta.dry_dust_color_rgb, ta.dry_earth_color_rgb)
+    };
+    let prim = Color::srgb(prim_rgb.0, prim_rgb.1, prim_rgb.2).to_linear();
+    let sec = Color::srgb(sec_rgb.0, sec_rgb.1, sec_rgb.2).to_linear();
+
+    let dir = Vec3::new(forward_xz.x, 0.0, forward_xz.z).normalize_or_zero();
+    let yaw = if dir.length_squared() > 0.0001 {
+        dir.x.atan2(dir.z)
+    } else {
+        0.0
+    };
+
+    let mat = materials.add(TerrainActionTrackMaterial {
+        uniforms: TerrainActionTrackUniforms {
+            primary_color: Vec4::new(prim.red, prim.green, prim.blue, 0.90),
+            secondary_color: Vec4::new(sec.red, sec.green, sec.blue, 1.0),
+            params: Vec4::new(0.0, seed, mode, if is_rainy { 1.0 } else { 0.0 }),
+            fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
+        },
+    });
+
+    commands.spawn((
+        TerrainActionTrackEntity {
+            elapsed: 0.0,
+            lifetime,
+        },
+        Mesh3d(ground_mesh.clone()),
+        MeshMaterial3d(mat),
+        Transform {
+            translation: Vec3::new(pos.x, pos.y + ta.track_y_offset, pos.z),
+            rotation: Quat::from_rotation_y(yaw),
+            scale: Vec3::new(size_xz.x, 1.0, size_xz.y),
+        },
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_terrain_action_spray(
+    commands: &mut Commands,
+    materials: &mut Assets<TerrainActionSprayMaterial>,
+    quad_mesh: &Handle<Mesh>,
+    config: &moba_shared::GameConfig,
+    is_rainy: bool,
+    night_blend: f32,
+    pos: Vec3,
+    vel: Vec3,
+    base_size: f32,
+    end_scale_mult: f32,
+    lifetime: f32,
+    mode: f32,
+    opacity: f32,
+    gravity_mult: f32,
+    drag_mult: f32,
+    spin_speed: f32,
+    seed: f32,
+    active_particles: &mut usize,
+) {
+    let ta = &config.weather.terrain_action_fx;
+    if *active_particles >= ta.max_active_particles {
+        return;
+    }
+    *active_particles += 1;
+
+    let (core_rgb, shd_rgb) = if is_rainy {
+        (ta.rain_splash_color_rgb, ta.rain_mud_color_rgb)
+    } else {
+        (ta.dry_dust_color_rgb, ta.dry_earth_color_rgb)
+    };
+    let core = Color::srgb(core_rgb.0, core_rgb.1, core_rgb.2).to_linear();
+    let shd = Color::srgb(shd_rgb.0, shd_rgb.1, shd_rgb.2).to_linear();
+
+    let mat = materials.add(TerrainActionSprayMaterial {
+        uniforms: TerrainActionSprayUniforms {
+            core_color: Vec4::new(core.red, core.green, core.blue, opacity),
+            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, 1.0),
+            params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
+            fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
+        },
+    });
+
+    commands.spawn((
+        TerrainActionSprayEntity {
+            vel,
+            elapsed: 0.0,
+            lifetime,
+            base_size,
+            end_scale_mult,
+            spin_speed,
+            gravity_mult,
+            drag_mult,
+        },
+        Mesh3d(quad_mesh.clone()),
+        MeshMaterial3d(mat),
+        Transform::from_translation(pos).with_scale(Vec3::splat(base_size)),
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_terrain_action_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    weather_vfx: Res<WeatherVfxState>,
+    snow_state: Res<SnowAccumulationState>,
+    snow_inter: Res<SnowInteractionRuntimeState>,
+    mut fx: ResMut<TerrainActionFxRuntimeState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut track_mats: ResMut<Assets<TerrainActionTrackMaterial>>,
+    mut spray_mats: ResMut<Assets<TerrainActionSprayMaterial>>,
+    existing_tracks_q: Query<(), With<TerrainActionTrackEntity>>,
+    existing_particles_q: Query<(), With<TerrainActionSprayEntity>>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let s_cfg = &config.weather.snow_accumulation;
+    let si = &s_cfg.interaction;
+    let ta = &config.weather.terrain_action_fx;
+    let snow_is_active = s_cfg.enabled && si.enabled && snow_state.snow_amount >= si.min_snow_amount;
+    // فقط در هوای صاف و بارانی اجرا شود (در هوای برفی سیستم برف مسئول است)
+    if !ta.enabled || snow_is_active {
+        fx.players.clear();
+        return;
+    }
+
+    if snow_inter.heroes.is_empty() {
+        return;
+    }
+
+    if fx.quad_mesh.is_none() {
+        fx.quad_mesh = Some(meshes.add(Rectangle::new(1.0, 1.0)));
+    }
+    if fx.ground_quad_mesh.is_none() {
+        fx.ground_quad_mesh = Some(meshes.add(Plane3d::default().mesh().size(1.0, 1.0)));
+    }
+    let quad_mesh = fx.quad_mesh.clone().unwrap();
+    let ground_mesh = fx.ground_quad_mesh.clone().unwrap();
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let is_rainy = weather_vfx.active_weather == Some(moba_shared::WeatherKind::Rainy);
+    let night_blend = snow_state.night_blend;
+    let mut active_tracks = existing_tracks_q.iter().count();
+    let mut active_particles = existing_particles_q.iter().count();
+
+    let mode_offset = if is_rainy { 3.0_f32 } else { 0.0_f32 };
+    let slide_track_mode = if is_rainy { 2.0_f32 } else { 0.0_f32 };
+    let jump_track_mode = if is_rainy { 3.0_f32 } else { 1.0_f32 };
+
+    for p in &snow_inter.heroes {
+        let feet_pos = p.pos;
+        let on_water = p.in_water
+            || moba_shared::sample_water_surface_at(&config, feet_pos).is_some()
+            || feet_pos.y < config.map.canyon.water_y + s_cfg.water_exclusion_margin * 0.25;
+        let valid_loco = snow_is_valid_ground_locomotion(&p.current_locomotion);
+        let scale = p.hero_scale.max(0.5);
+
+        let mut tracker = fx.players.remove(&p.slot_index).unwrap_or_default();
+        let prev_pos = tracker.last_pos.unwrap_or(feet_pos);
+        let delta_xz = Vec3::new(feet_pos.x - prev_pos.x, 0.0, feet_pos.z - prev_pos.z);
+        let moved_dist = delta_xz.length();
+        if moved_dist > 8.0 {
+            tracker.last_pos = Some(feet_pos);
+            tracker.slide_track_accum = 0.0;
+            tracker.slide_spray_timer = 0.0;
+            tracker.was_traversal_active = p.traversal_active;
+            tracker.was_jump_impact_traversal = false;
+            fx.players.insert(p.slot_index, tracker);
+            continue;
+        }
+
+        let move_dir = if moved_dist > 0.002 {
+            delta_xz / moved_dist
+        } else if tracker.last_travel_dir.length_squared() > 0.001 && p.traversal_active {
+            tracker.last_travel_dir
+        } else {
+            Vec3::new(p.facing_dir.x, 0.0, p.facing_dir.z).normalize_or_zero()
+        };
+        let right_dir = Vec3::new(move_dir.z, 0.0, -move_dir.x).normalize_or_zero();
+
+        let is_trav = p.traversal_active;
+        let is_sliding = is_trav && snow_is_slide_anim(&p.traversal_anim_name);
+        let is_jump_act = is_trav && snow_is_jump_impact_anim(&p.traversal_anim_name);
+
+        // ۱. تیک‌آف Jump Over / Vault / Roll در هوای صاف (گردوخاک و سنگریزه) یا بارانی (پاشش آب و گل)
+        if is_jump_act && !tracker.was_traversal_active && !on_water && valid_loco {
+            let r = ta.jump_takeoff_scuff_radius * scale;
+            let seed = fx.next_rand01() * 100.0;
+            spawn_terrain_action_track(
+                &mut commands,
+                &mut track_mats,
+                &ground_mesh,
+                &config,
+                is_rainy,
+                night_blend,
+                feet_pos,
+                move_dir,
+                Vec2::splat(r * 1.5),
+                ta.jump_scuff_lifetime_secs,
+                jump_track_mode,
+                seed,
+                &mut active_tracks,
+            );
+
+            let takeoff_count = (ta.jump_landing_spray_count / 2).max(5);
+            for i in 0..takeoff_count {
+                let layer = i % 3;
+                let ang = fx.rand_range(-0.95, 0.95);
+                let back = -move_dir;
+                let rot_back = Vec3::new(
+                    back.x * ang.cos() - back.z * ang.sin(),
+                    0.0,
+                    back.x * ang.sin() + back.z * ang.cos(),
+                );
+                let spd = fx.rand_range(ta.jump_landing_spray_speed_min * 0.65, ta.jump_landing_spray_speed_max * 0.85);
+                let up = fx.rand_range(ta.slide_spray_up_speed_min * 0.75, ta.slide_spray_up_speed_max * 0.95);
+                let vel = rot_back * spd + Vec3::Y * up;
+                let jitter = Vec3::new(fx.rand_range(-0.35, 0.35), 0.12, fx.rand_range(-0.35, 0.35));
+                let life = fx.rand_range(ta.spray_lifetime_min_secs, ta.spray_lifetime_max_secs);
+                let (mode, size, end_mult, op, gm, dm) = match layer {
+                    0 => (mode_offset + 0.0, fx.rand_range(ta.spray_size_max * 0.65, ta.spray_size_max * 1.15), 2.25, 0.66, 0.20, 1.45),
+                    1 => (mode_offset + 1.0, fx.rand_range(ta.spray_size_min, ta.spray_size_max * 0.52), 0.85, 0.92, 1.05, 0.60),
+                    _ => (mode_offset + 2.0, fx.rand_range(ta.spray_size_min * 0.8, ta.spray_size_min * 1.5), 0.55, 0.88, 0.35, 1.15),
+                };
+                let spin = fx.rand_range(-6.5, 6.5);
+                let pseed = fx.next_rand01() * 100.0;
+                spawn_terrain_action_spray(
+                    &mut commands,
+                    &mut spray_mats,
+                    &quad_mesh,
+                    &config,
+                    is_rainy,
+                    night_blend,
+                    feet_pos + jitter,
+                    vel,
+                    size,
+                    end_mult,
+                    life,
+                    mode,
+                    op,
+                    gm,
+                    dm,
+                    spin,
+                    pseed,
+                    &mut active_particles,
+                );
+            }
+        }
+
+        // ۲. فرود Jump Over / Vault / Roll -> موج ضربه ۳۶۰ درجه گردوخاک یا حلقه‌های پاشش باران
+        if !is_trav
+            && tracker.was_traversal_active
+            && tracker.was_jump_impact_traversal
+            && !on_water
+            && valid_loco
+        {
+            let r = ta.jump_landing_scuff_radius * scale;
+            let seed = fx.next_rand01() * 100.0;
+            spawn_terrain_action_track(
+                &mut commands,
+                &mut track_mats,
+                &ground_mesh,
+                &config,
+                is_rainy,
+                night_blend,
+                feet_pos,
+                move_dir,
+                Vec2::splat(r * 1.75),
+                ta.jump_scuff_lifetime_secs,
+                jump_track_mode,
+                seed,
+                &mut active_tracks,
+            );
+
+            for i in 0..ta.jump_landing_spray_count {
+                let base_ang = (i as f32 / ta.jump_landing_spray_count.max(1) as f32) * std::f32::consts::TAU;
+                let ang = base_ang + fx.rand_range(-0.22, 0.22);
+                let radial = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let spd = fx.rand_range(ta.jump_landing_spray_speed_min, ta.jump_landing_spray_speed_max);
+                let layer = i % 3;
+                let (mode, size, end_mult, op, up_mult, gm, dm) = match layer {
+                    0 => (mode_offset + 0.0, fx.rand_range(ta.spray_size_max * 0.78, ta.spray_size_max * 1.40), 2.45, 0.70, 0.55, 0.18, 1.55),
+                    1 => (mode_offset + 1.0, fx.rand_range(ta.spray_size_min * 1.1, ta.spray_size_max * 0.58), 0.88, 0.94, 1.15, 1.08, 0.52),
+                    _ => (mode_offset + 2.0, fx.rand_range(ta.spray_size_min * 0.9, ta.spray_size_min * 1.7), 0.52, 0.90, 0.95, 0.30, 1.10),
+                };
+                let up = fx.rand_range(ta.slide_spray_up_speed_min, ta.slide_spray_up_speed_max) * up_mult;
+                let vel = radial * spd + Vec3::Y * up;
+                let offset = radial * fx.rand_range(0.15, 0.55) + Vec3::Y * 0.14;
+                let life = fx.rand_range(ta.spray_lifetime_min_secs * 1.1, ta.spray_lifetime_max_secs * 1.25);
+                let spin = fx.rand_range(-7.5, 7.5);
+                let pseed = fx.next_rand01() * 100.0;
+                spawn_terrain_action_spray(
+                    &mut commands,
+                    &mut spray_mats,
+                    &quad_mesh,
+                    &config,
+                    is_rainy,
+                    night_blend,
+                    feet_pos + offset,
+                    vel,
+                    size,
+                    end_mult,
+                    life,
+                    mode,
+                    op,
+                    gm,
+                    dm,
+                    spin,
+                    pseed,
+                    &mut active_particles,
+                );
+            }
+        }
+
+        // ۳. اسلاید در هوای صاف (رد کشیدگی خاک + توده‌های غبار و سنگریزه) یا بارانی (شیار گل‌آلود + پاشش V شکل آب و قطرات)
+        if is_sliding && !on_water && valid_loco {
+            tracker.slide_track_accum += moved_dist;
+            if tracker.slide_track_accum >= ta.slide_track_step_distance || !tracker.was_traversal_active {
+                tracker.slide_track_accum = 0.0;
+                let seed = fx.next_rand01() * 100.0;
+                spawn_terrain_action_track(
+                    &mut commands,
+                    &mut track_mats,
+                    &ground_mesh,
+                    &config,
+                    is_rainy,
+                    night_blend,
+                    feet_pos,
+                    move_dir,
+                    Vec2::new(ta.slide_track_size.0 * scale, ta.slide_track_size.1 * scale),
+                    ta.slide_track_lifetime_secs,
+                    slide_track_mode,
+                    seed,
+                    &mut active_tracks,
+                );
+            }
+
+            tracker.slide_spray_timer += dt;
+            if tracker.slide_spray_timer >= ta.slide_spray_interval_secs {
+                tracker.slide_spray_timer = 0.0;
+                for side in [-1.0_f32, 1.0_f32] {
+                    let side_vec = right_dir * side;
+                    for i in 0..ta.slide_spray_particles_per_side {
+                        let layer = i % 3;
+                        let side_spd = fx.rand_range(ta.slide_spray_side_speed_min, ta.slide_spray_side_speed_max);
+                        let fwd_spd = fx.rand_range(0.5, 2.2);
+                        let up_spd = fx.rand_range(ta.slide_spray_up_speed_min, ta.slide_spray_up_speed_max);
+                        let (mode, size, end_mult, op, up_m, gm, dm) = match layer {
+                            0 => (mode_offset + 0.0, fx.rand_range(ta.spray_size_max * 0.72, ta.spray_size_max * 1.32), 2.35, 0.66, 0.65, 0.20, 1.48),
+                            1 => (mode_offset + 1.0, fx.rand_range(ta.spray_size_min * 1.15, ta.spray_size_max * 0.56), 0.88, 0.94, 1.15, 1.08, 0.52),
+                            _ => (mode_offset + 2.0, fx.rand_range(ta.spray_size_min * 0.85, ta.spray_size_min * 1.65), 0.55, 0.90, 1.05, 0.30, 1.15),
+                        };
+                        let vel = side_vec * side_spd + move_dir * fwd_spd + Vec3::Y * (up_spd * up_m);
+                        let spawn_off = side_vec * fx.rand_range(0.28, 0.62)
+                            + move_dir * fx.rand_range(-0.35, 0.45)
+                            + Vec3::Y * fx.rand_range(0.08, 0.24);
+                        let life = fx.rand_range(ta.spray_lifetime_min_secs, ta.spray_lifetime_max_secs * 1.15);
+                        let spin = fx.rand_range(-8.0, 8.0) * side;
+                        let pseed = fx.next_rand01() * 100.0;
+                        spawn_terrain_action_spray(
+                            &mut commands,
+                            &mut spray_mats,
+                            &quad_mesh,
+                            &config,
+                            is_rainy,
+                            night_blend,
+                            feet_pos + spawn_off,
+                            vel,
+                            size,
+                            end_mult,
+                            life,
+                            mode,
+                            op,
+                            gm,
+                            dm,
+                            spin,
+                            pseed,
+                            &mut active_particles,
+                        );
+                    }
+                }
+            }
+        } else {
+            tracker.slide_spray_timer = 0.0;
+        }
+
+        tracker.last_pos = Some(feet_pos);
+        tracker.was_traversal_active = is_trav;
+        tracker.was_jump_impact_traversal = is_jump_act;
+        tracker.last_travel_dir = move_dir;
+        fx.players.insert(p.slot_index, tracker);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn animate_terrain_action_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    snow_state: Res<SnowAccumulationState>,
+    camera_q: Query<&GlobalTransform, With<Camera3d>>,
+    mut track_mats: ResMut<Assets<TerrainActionTrackMaterial>>,
+    mut spray_mats: ResMut<Assets<TerrainActionSprayMaterial>>,
+    mut tracks_q: Query<(Entity, &mut TerrainActionTrackEntity, &MeshMaterial3d<TerrainActionTrackMaterial>)>,
+    mut particles_q: Query<(
+        Entity,
+        &mut TerrainActionSprayEntity,
+        &mut Transform,
+        &MeshMaterial3d<TerrainActionSprayMaterial>,
+    )>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let elapsed_secs = time.elapsed_secs();
+    let ta = &config.weather.terrain_action_fx;
+    let night_blend = snow_state.night_blend;
+    let cam_rot = camera_q
+        .iter()
+        .next()
+        .map(|gt| gt.to_scale_rotation_translation().1)
+        .unwrap_or(Quat::IDENTITY);
+
+    for (ent, mut trk, mat_h) in &mut tracks_q {
+        trk.elapsed += dt;
+        if trk.elapsed >= trk.lifetime {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let prog = (trk.elapsed / trk.lifetime.max(0.05)).clamp(0.0, 1.0);
+        if let Some(mut mat) = track_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = prog;
+            mat.uniforms.fx_data.x = elapsed_secs;
+            mat.uniforms.fx_data.y = night_blend;
+        }
+    }
+
+    for (ent, mut pt, mut tf, mat_h) in &mut particles_q {
+        pt.elapsed += dt;
+        if pt.elapsed >= pt.lifetime {
+            safe_despawn(&mut commands, ent);
+            continue;
+        }
+        let prog = (pt.elapsed / pt.lifetime.max(0.05)).clamp(0.0, 1.0);
+        let drag = (1.0 - ta.spray_drag * pt.drag_mult * dt).clamp(0.0, 1.0);
+        pt.vel.x *= drag;
+        pt.vel.z *= drag;
+        pt.vel.y -= ta.spray_gravity * pt.gravity_mult * dt;
+        tf.translation += pt.vel * dt;
+        tf.rotation = cam_rot;
+
+        let cur_scale = pt.base_size * (1.0 + (pt.end_scale_mult - 1.0) * prog);
+        tf.scale = Vec3::splat(cur_scale.max(0.01));
+
+        if let Some(mut mat) = spray_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = prog;
+            mat.uniforms.params.w += pt.spin_speed * dt;
+            mat.uniforms.fx_data.x = elapsed_secs;
+            mat.uniforms.fx_data.y = night_blend;
+        }
+    }
+}
+// =============================================================================
+//  TREE BULLET-IMPACT SHAKE (UPPER 3/4 VERTEX BEND) & WINTER CANOPY SNOW SCATTER
+// =============================================================================
+
+#[derive(Clone, Copy, Debug)]
+pub struct TreeImpactEvent {
+    pub impact_pos: Vec3,
+    pub bullet_dir: Vec3,
+    pub strength: f32,
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct TreeImpactQueue(pub Vec<TreeImpactEvent>);
+
+#[derive(Clone, Debug)]
+struct TreeShakeMeshClone {
+    entity: Entity,
+    original_mesh: Handle<Mesh>,
+    cloned_mesh: Handle<Mesh>,
+    base_positions: Vec<[f32; 3]>,
+    bend_weights: Vec<f32>,
+    world_to_local_dir: Mat3,
+}
+
+#[derive(Component, Clone, Debug)]
+pub struct TreeHitShakeVisual {
+    pub base_translation: Vec3,
+    pub trunk_radius: f32,
+    pub canopy_radius: f32,
+    pub trunk_height: f32,
+    pub canopy_height: f32,
+    pub amplitude: f32,
+    pub elapsed: f32,
+    pub hit_dir_world: Vec3,
+    pub aftershock_snow_timer: f32,
+    pub aftershock_drop_accum: f32,
+    /// واقعی‌ترین ارتفاع و شعاع تاج اندازه‌گیری‌شده از ورتکس‌های واقعی مدل GLB در فضای جهان
+    pub measured_min_y: Option<f32>,
+    pub measured_max_y: Option<f32>,
+    pub measured_canopy_radius: Option<f32>,
+    active_clones: Vec<TreeShakeMeshClone>,
+}
+
+impl TreeHitShakeVisual {
+    pub fn new(
+        base_translation: Vec3,
+        trunk_radius: f32,
+        canopy_radius: f32,
+        trunk_height: f32,
+        canopy_height: f32,
+    ) -> Self {
+        Self {
+            base_translation,
+            trunk_radius: trunk_radius.max(0.35),
+            canopy_radius: canopy_radius.max(1.2),
+            trunk_height: trunk_height.max(1.5),
+            canopy_height: canopy_height.max(1.5),
+            amplitude: 0.0,
+            elapsed: 0.0,
+            hit_dir_world: Vec3::Z,
+            aftershock_snow_timer: 0.0,
+            aftershock_drop_accum: 0.0,
+            measured_min_y: None,
+            measured_max_y: None,
+            measured_canopy_radius: None,
+            active_clones: Vec::new(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_tree_snow_falloff_burst(
+    commands: &mut Commands,
+    spray_mats: &mut Assets<SnowSprayMaterial>,
+    quad_mesh: &Handle<Mesh>,
+    config: &moba_shared::GameConfig,
+    inter: &mut SnowInteractionRuntimeState,
+    night_blend: f32,
+    tree_center_xz: Vec2,
+    canopy_min_y: f32,
+    canopy_max_y: f32,
+    canopy_radius: f32,
+    impact_pos: Vec3,
+    bullet_dir_xz: Vec3,
+    impact_count: usize,
+    canopy_count: usize,
+    active_particles: &mut usize,
+) {
+    let si = &config.weather.snow_accumulation.interaction;
+    let max_cap = si.max_active_particles.saturating_add(110);
+
+    // ۱. پاشش مستقیم برف از نقطه برخورد تیر روی تنه / شاخه
+    for i in 0..impact_count {
+        if *active_particles >= max_cap {
+            break;
+        }
+        let layer = i % 3;
+        let ang = inter.rand_range(0.0, std::f32::consts::TAU);
+        let spread = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let out_dir = (spread * 0.72 - bullet_dir_xz * 0.45).normalize_or_zero();
+        let (mode, size, end_mult, op, spd_m, up_m, gm, dm) = match layer {
+            0 => (0.0, inter.rand_range(si.spray_size_max * 0.70, si.spray_size_max * 1.25), 2.15, 0.78, 0.65, 0.55, 0.22, 1.45),
+            1 => (1.0, inter.rand_range(si.spray_size_min * 1.2, si.spray_size_max * 0.64), 0.88, 0.96, 1.05, 0.95, 0.92, 0.55),
+            _ => (2.0, inter.rand_range(si.spray_size_min * 0.95, si.spray_size_min * 1.75), 0.58, 0.94, 0.85, 0.85, 0.30, 1.10),
+        };
+        let spd = inter.rand_range(1.4, 3.8) * spd_m;
+        let up = inter.rand_range(0.7, 2.3) * up_m;
+        let vel = out_dir * spd + Vec3::Y * up;
+        let jitter = Vec3::new(
+            inter.rand_range(-0.28, 0.28),
+            inter.rand_range(-0.20, 0.26),
+            inter.rand_range(-0.28, 0.28),
+        );
+        let life = inter.rand_range(si.spray_lifetime_min_secs * 1.15, si.spray_lifetime_max_secs * 1.45);
+        let spin = inter.rand_range(-7.0, 7.0);
+        let pseed = inter.next_rand01() * 100.0;
+        let mut temp_count = (*active_particles).min(si.max_active_particles.saturating_sub(1));
+        spawn_snow_spray_particle(
+            commands,
+            spray_mats,
+            quad_mesh,
+            config,
+            night_blend,
+            impact_pos + jitter,
+            vel,
+            size,
+            end_mult,
+            life,
+            mode,
+            op,
+            gm,
+            dm,
+            spin,
+            pseed,
+            &mut temp_count,
+        );
+        *active_particles += 1;
+    }
+
+    // ۲. ریزش و پخش‌شدن برف دقیقاً از ارتفاع واقعی شاخه‌ها و تاج درخت به اطراف و پایین
+    let safe_max_y = canopy_max_y.max(canopy_min_y + 0.5);
+    for i in 0..canopy_count {
+        if *active_particles >= max_cap {
+            break;
+        }
+        let layer = i % 3;
+        let ang = (i as f32 / canopy_count.max(1) as f32) * std::f32::consts::TAU
+            + inter.rand_range(-0.35, 0.35);
+        let rad_frac = inter.rand_range(0.18, 0.88);
+        let radial = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let spawn_y = inter.rand_range(canopy_min_y, safe_max_y);
+        let spawn_pos = Vec3::new(
+            tree_center_xz.x + radial.x * canopy_radius * rad_frac,
+            spawn_y,
+            tree_center_xz.y + radial.z * canopy_radius * rad_frac,
+        );
+
+        let (mode, size, end_mult, op, out_spd, up_spd, gm, dm, life_mult) = match layer {
+            // ابر نرم پودر برف که از شاخه‌ها کنده شده و به اطراف پخش می‌شود
+            0 => (
+                0.0,
+                inter.rand_range(si.spray_size_max * 0.90, si.spray_size_max * 1.65),
+                2.30,
+                0.76,
+                inter.rand_range(1.1, 2.9),
+                inter.rand_range(-0.6, 0.7),
+                0.24,
+                1.30,
+                1.65,
+            ),
+            // توده‌های برف سنگین‌تر که از شاخه‌ها روی زمین اطراف درخت می‌ریزند
+            1 => (
+                1.0,
+                inter.rand_range(si.spray_size_min * 1.35, si.spray_size_max * 0.74),
+                0.88,
+                0.96,
+                inter.rand_range(1.3, 3.3),
+                inter.rand_range(-0.2, 1.1),
+                0.82,
+                0.45,
+                1.45,
+            ),
+            // ذرات درخشان کریستال برف معلق در هوا
+            _ => (
+                2.0,
+                inter.rand_range(si.spray_size_min * 1.0, si.spray_size_min * 1.95),
+                0.58,
+                0.94,
+                inter.rand_range(0.9, 2.5),
+                inter.rand_range(-0.4, 0.9),
+                0.28,
+                1.00,
+                1.70,
+            ),
+        };
+        let vel = radial * out_spd + bullet_dir_xz * inter.rand_range(0.25, 1.0) + Vec3::Y * up_spd;
+        let life = inter.rand_range(si.spray_lifetime_min_secs, si.spray_lifetime_max_secs) * life_mult;
+        let spin = inter.rand_range(-6.5, 6.5);
+        let pseed = inter.next_rand01() * 100.0;
+        let mut temp_count = (*active_particles).min(si.max_active_particles.saturating_sub(1));
+        spawn_snow_spray_particle(
+            commands,
+            spray_mats,
+            quad_mesh,
+            config,
+            night_blend,
+            spawn_pos,
+            vel,
+            size,
+            end_mult,
+            life,
+            mode,
+            op,
+            gm,
+            dm,
+            spin,
+            pseed,
+            &mut temp_count,
+        );
+        *active_particles += 1;
+    }
+}
+
+/// آماده‌سازی کلون موقت مش‌های درخت برای خم‌شدن واقعی ۳/۴ بالایی (با قفل کامل ۱/۴ پایینی تنه و ریشه)
+fn ensure_tree_shake_mesh_clones(
+    tree_root_ent: Entity,
+    tree_v: &mut TreeHitShakeVisual,
+    tree_center_xz: Vec2,
+    children_q: &Query<&Children>,
+    mesh_q: &mut Query<(&mut Mesh3d, &GlobalTransform)>,
+    meshes: &mut Assets<Mesh>,
+) {
+    if !tree_v.active_clones.is_empty() {
+        return;
+    }
+
+    // ۱. یافتن تمام مش‌های فرزند این درخت و اندازه‌گیری دقیق کمترین/بیشترین ارتفاع و شعاع تاج در فضای جهان
+    let mut mesh_entities: Vec<Entity> = Vec::new();
+    if mesh_q.get(tree_root_ent).is_ok() {
+        mesh_entities.push(tree_root_ent);
+    }
+    for desc in children_q.iter_descendants(tree_root_ent) {
+        if mesh_q.get(desc).is_ok() {
+            mesh_entities.push(desc);
+        }
+    }
+    if mesh_entities.is_empty() {
+        return;
+    }
+
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    let mut max_r_xz = 0.0_f32;
+
+    for &ent in &mesh_entities {
+        let Ok((mesh_h, gtf)) = mesh_q.get(ent) else {
+            continue;
+        };
+        let Some(mesh) = meshes.get(&mesh_h.0) else {
+            continue;
+        };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        for p in positions {
+            let wp = gtf.transform_point(Vec3::from(*p));
+            if wp.y < min_y {
+                min_y = wp.y;
+            }
+            if wp.y > max_y {
+                max_y = wp.y;
+            }
+            let r_xz = Vec2::new(wp.x - tree_center_xz.x, wp.z - tree_center_xz.y).length();
+            if r_xz > max_r_xz {
+                max_r_xz = r_xz;
+            }
+        }
+    }
+
+    if !min_y.is_finite() || !max_y.is_finite() || max_y <= min_y + 0.1 {
+        return;
+    }
+
+    let total_h = (max_y - min_y).max(0.5);
+    tree_v.measured_min_y = Some(min_y);
+    tree_v.measured_max_y = Some(max_y);
+    tree_v.measured_canopy_radius = Some(max_r_xz.clamp(1.0, 5.2));
+
+    // ۲. کلون کردن مش‌ها و محاسبه وزن خم‌شدن برای هر ورتکس:
+    // ۱/۴ پایینی درخت (ریشه و پایین تنه: norm_y <= 0.25) وزن دقیقاً 0.0 دارد و اصلاً تکان نمی‌خورد!
+    // ۳/۴ بالایی درخت (norm_y از 0.25 تا 1.0) با منحنی نرم درجه‌دو (u * u) شلاق می‌خورد و می‌لرزد.
+    for &ent in &mesh_entities {
+        let Ok((mut mesh_h, gtf)) = mesh_q.get_mut(ent) else {
+            continue;
+        };
+        let orig_handle = mesh_h.0.clone();
+        let Some(orig_mesh) = meshes.get(&orig_handle) else {
+            continue;
+        };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+            orig_mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+
+        let base_positions = positions.clone();
+        let mut bend_weights = Vec::with_capacity(base_positions.len());
+        for p in &base_positions {
+            let wp = gtf.transform_point(Vec3::from(*p));
+            let norm_y = ((wp.y - min_y) / total_h).clamp(0.0, 1.0);
+            let u = ((norm_y - 0.25) / 0.75).clamp(0.0, 1.0);
+            bend_weights.push(u * u);
+        }
+
+        let mat3 = Mat3::from(gtf.affine().matrix3);
+        let det = mat3.determinant();
+        let world_to_local_dir = if det.abs() > 1e-6 {
+            mat3.inverse()
+        } else {
+            Mat3::IDENTITY
+        };
+
+        let cloned_handle = meshes.add(orig_mesh.clone());
+        mesh_h.0 = cloned_handle.clone();
+        tree_v.active_clones.push(TreeShakeMeshClone {
+            entity: ent,
+            original_mesh: orig_handle,
+            cloned_mesh: cloned_handle,
+            base_positions,
+            bend_weights,
+            world_to_local_dir,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_tree_hit_shake_and_snow_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
+    world_opt: Option<Res<moba_shared::AuthoritativeWorldState>>,
+    snow_state: Res<SnowAccumulationState>,
+    mut inter: ResMut<SnowInteractionRuntimeState>,
+    mut tree_impacts: ResMut<TreeImpactQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
+    existing_particles_q: Query<(), With<SnowSprayParticleEntity>>,
+    children_q: Query<&Children>,
+    mut mesh_q: Query<(&mut Mesh3d, &GlobalTransform)>,
+    mut trees_q: Query<(Entity, &mut TreeHitShakeVisual, &GlobalTransform), Without<Mesh3d>>,
+) {
+    if world_opt
+        .as_ref()
+        .is_some_and(|w| w.pause_phase != moba_shared::PausePhase::Running)
+    {
+        return;
+    }
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let s_cfg = &config.weather.snow_accumulation;
+    let si = &s_cfg.interaction;
+    let is_snowy = s_cfg.enabled && si.enabled && snow_state.snow_amount >= si.min_snow_amount;
+    let night_blend = snow_state.night_blend;
+    let mut active_particles = existing_particles_q.iter().count();
+
+    if is_snowy && inter.quad_mesh.is_none() {
+        inter.quad_mesh = Some(meshes.add(Rectangle::new(1.0, 1.0)));
+    }
+    let quad_mesh_opt = inter.quad_mesh.clone();
+
+    // ۱. اعمال ضربه تیر به نزدیک‌ترین درخت (لرزش ۳/۴ بالایی + پاشش برف از ارتفاع واقعی تاج)
+    if !tree_impacts.0.is_empty() {
+        let impacts: Vec<TreeImpactEvent> = tree_impacts.0.drain(..).collect();
+        for ev in impacts {
+            let mut best_dist_sq = f32::MAX;
+            let mut best_ent: Option<Entity> = None;
+
+            for (ent, tree_v, gtf) in &trees_q {
+                let (_, _, world_pos) = gtf.to_scale_rotation_translation();
+                let dx = world_pos.x - ev.impact_pos.x;
+                let dz = world_pos.z - ev.impact_pos.z;
+                let d_sq = dx * dx + dz * dz;
+                let max_r = tree_v
+                    .measured_canopy_radius
+                    .unwrap_or(tree_v.canopy_radius)
+                    .max(tree_v.trunk_radius)
+                    + 3.8;
+                if d_sq <= max_r * max_r && d_sq < best_dist_sq {
+                    best_dist_sq = d_sq;
+                    best_ent = Some(ent);
+                }
+            }
+
+            if let Some(target_ent) = best_ent {
+                if let Ok((tree_ent, mut tree_v, gtf)) = trees_q.get_mut(target_ent) {
+                    let (_, _, tree_origin_world) = gtf.to_scale_rotation_translation();
+                    let tree_center_xz = Vec2::new(tree_origin_world.x, tree_origin_world.z);
+
+                    let mut hit_dir_world = Vec3::new(ev.bullet_dir.x, 0.0, ev.bullet_dir.z).normalize_or_zero();
+                    if hit_dir_world.length_squared() < 0.001 {
+                        hit_dir_world = Vec3::new(
+                            tree_origin_world.x - ev.impact_pos.x,
+                            0.0,
+                            tree_origin_world.z - ev.impact_pos.z,
+                        )
+                        .normalize_or_zero();
+                    }
+                    if hit_dir_world.length_squared() < 0.001 {
+                        hit_dir_world = Vec3::Z;
+                    }
+
+                    // کلون موقت مش و اندازه‌گیری دقیق ارتفاع واقعی درخت از ورتکس‌های GLB
+                    ensure_tree_shake_mesh_clones(
+                        tree_ent,
+                        &mut tree_v,
+                        tree_center_xz,
+                        &children_q,
+                        &mut mesh_q,
+                        &mut meshes,
+                    );
+
+                    // دامنه خم‌شدن نوک تاج درخت بر حسب متر در فضای جهان (واضح و محسوس، بدون تکان خوردن ریشه)
+                    let impulse_m = 0.42 * ev.strength;
+                    tree_v.amplitude = (tree_v.amplitude * 0.55 + impulse_m).min(0.78);
+                    tree_v.elapsed = 0.0;
+                    tree_v.hit_dir_world = hit_dir_world;
+                    tree_v.aftershock_snow_timer = 0.42;
+                    tree_v.aftershock_drop_accum = 0.0;
+
+                    if is_snowy {
+                        if let Some(ref quad_mesh) = quad_mesh_opt {
+                            // محاسبه دقیق بازه ارتفاع شاخه‌ها و تاج بر اساس ورتکس‌های واقعی درخت
+                            let (min_y, max_y) = match (tree_v.measured_min_y, tree_v.measured_max_y) {
+                                (Some(lo), Some(hi)) if hi > lo + 0.5 => (lo, hi),
+                                _ => {
+                                    // fallback ایمن: در config.ron مکان درخت در مرکز عمودی آن است
+                                    let half_h = (tree_v.trunk_height * 0.5).clamp(1.8, 5.5);
+                                    (tree_origin_world.y - half_h, tree_origin_world.y + half_h)
+                                }
+                            };
+                            let h = (max_y - min_y).max(1.5);
+                            let canopy_min_y = min_y + h * 0.36;
+                            let canopy_max_y = min_y + h * 0.88;
+                            let canopy_rad = tree_v
+                                .measured_canopy_radius
+                                .unwrap_or_else(|| tree_v.canopy_radius.clamp(1.2, 3.8));
+
+                            let impact_cnt = if ev.strength > 1.2 { 10 } else { 7 };
+                            let canopy_cnt = if ev.strength > 1.2 { 24 } else { 18 };
+                            spawn_tree_snow_falloff_burst(
+                                &mut commands,
+                                &mut spray_mats,
+                                quad_mesh,
+                                &config,
+                                &mut inter,
+                                night_blend,
+                                tree_center_xz,
+                                canopy_min_y,
+                                canopy_max_y,
+                                canopy_rad,
+                                ev.impact_pos,
+                                hit_dir_world,
+                                impact_cnt,
+                                canopy_cnt,
+                                &mut active_particles,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ۲. انیمیشن خم‌شدن میرا برای ۳/۴ بالایی درخت + بازگرداندن مش اشتراکی پس از توقف لرزش
+    for (_, mut tree_v, gtf) in &mut trees_q {
+        if tree_v.amplitude <= 0.0004 && tree_v.active_clones.is_empty() {
+            continue;
+        }
+        tree_v.elapsed += dt;
+        let t = tree_v.elapsed;
+        let decay = (-5.2 * t).exp();
+        let current_env = tree_v.amplitude * decay;
+
+        if current_env < 0.002 && t > 0.32 {
+            // بازگرداندن مش اصلی (حفظ کامل GPU Instancing و آزادسازی مش موقت)
+            for clone_rec in tree_v.active_clones.drain(..) {
+                if let Ok((mut mesh_h, _)) = mesh_q.get_mut(clone_rec.entity) {
+                    mesh_h.0 = clone_rec.original_mesh;
+                }
+                meshes.remove(&clone_rec.cloned_mesh);
+            }
+            tree_v.amplitude = 0.0;
+            tree_v.aftershock_snow_timer = 0.0;
+            continue;
+        }
+
+        let dir = if tree_v.hit_dir_world.length_squared() > 0.001 {
+            tree_v.hit_dir_world
+        } else {
+            Vec3::Z
+        };
+        let side_dir = Vec3::Y.cross(dir).normalize_or_zero();
+
+        let primary_wave = (t * 22.0).sin() * current_env;
+        let cross_wave = (t * 42.0 + 0.85).sin() * tree_v.amplitude * (-6.8 * t).exp() * 0.34;
+        // افت عمودی بسیار ملایم هنگام خم شدن زیاد تاج برای واقعی‌تر شدن انحنا
+        let arc_drop = -(primary_wave.abs() * 0.14);
+        let disp_world = dir * primary_wave + side_dir * cross_wave + Vec3::Y * arc_drop;
+
+        for clone_rec in &tree_v.active_clones {
+            let disp_local = clone_rec.world_to_local_dir * disp_world;
+            if let Some(mut mesh) = meshes.get_mut(&clone_rec.cloned_mesh) {
+                if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) =
+                    mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+                {
+                    for ((dst, src), &w) in positions
+                        .iter_mut()
+                        .zip(clone_rec.base_positions.iter())
+                        .zip(clone_rec.bend_weights.iter())
+                    {
+                        if w > 0.0 {
+                            dst[0] = src[0] + disp_local.x * w;
+                            dst[1] = src[1] + disp_local.y * w;
+                            dst[2] = src[2] + disp_local.z * w;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ریزش پس‌لرزه‌ای برف از ارتفاع واقعی تاج حین ادامه لرزش در زمستان
+        if is_snowy && tree_v.aftershock_snow_timer > 0.0 {
+            tree_v.aftershock_snow_timer = (tree_v.aftershock_snow_timer - dt).max(0.0);
+            tree_v.aftershock_drop_accum += dt;
+            if tree_v.aftershock_drop_accum >= 0.085 {
+                tree_v.aftershock_drop_accum = 0.0;
+                if let Some(ref quad_mesh) = quad_mesh_opt {
+                    let (_, _, tree_origin_world) = gtf.to_scale_rotation_translation();
+                    let tree_center_xz = Vec2::new(tree_origin_world.x, tree_origin_world.z);
+                    let (min_y, max_y) = match (tree_v.measured_min_y, tree_v.measured_max_y) {
+                        (Some(lo), Some(hi)) if hi > lo + 0.5 => (lo, hi),
+                        _ => {
+                            let half_h = (tree_v.trunk_height * 0.5).clamp(1.8, 5.5);
+                            (tree_origin_world.y - half_h, tree_origin_world.y + half_h)
+                        }
+                    };
+                    let h = (max_y - min_y).max(1.5);
+                    let canopy_min_y = min_y + h * 0.36;
+                    let canopy_max_y = min_y + h * 0.88;
+                    let canopy_rad = tree_v
+                        .measured_canopy_radius
+                        .unwrap_or_else(|| tree_v.canopy_radius.clamp(1.2, 3.8));
+                    spawn_tree_snow_falloff_burst(
+                        &mut commands,
+                        &mut spray_mats,
+                        quad_mesh,
+                        &config,
+                        &mut inter,
+                        night_blend,
+                        tree_center_xz,
+                        canopy_min_y,
+                        canopy_max_y,
+                        canopy_rad,
+                        Vec3::new(tree_center_xz.x, (canopy_min_y + canopy_max_y) * 0.5, tree_center_xz.y),
+                        Vec3::ZERO,
+                        0,
+                        4,
+                        &mut active_particles,
+                    );
+                }
+            }
+        }
     }
 }

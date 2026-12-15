@@ -1163,6 +1163,7 @@ struct ClientRenderState {
     swing_pulley_pos: Option<Vec3>,
     swing_throw_progress: f32,
     toxic_pools: Vec<moba_shared::ToxicPoolSnapshot>,
+    snow_tracks: Vec<moba_shared::SnowTrackSnapshot>,
     grenade_zones: Vec<GrenadeZoneSnapshot>,
     electric_beams: Vec<moba_shared::ElectricBeamSnapshot>,
     is_dead: bool,
@@ -1218,6 +1219,7 @@ impl ClientRenderState {
             swing_pulley_pos: None,
             swing_throw_progress: 0.0,
             toxic_pools: Vec::new(),
+            snow_tracks: Vec::new(),
             grenade_zones: Vec::new(),
             electric_beams: Vec::new(),
             is_dead: false,
@@ -3316,12 +3318,29 @@ fn setup_scene(
         tree_cmds.insert(TreeVisualMarker { shadows_optimized: false });
         let tree_ent = tree_cmds.id();
         if check_glb_exists("Tree", &tree.model_path) {
+            let ts = tree.model_transform.scale_vec();
+            let local_comp = Vec3::new(
+                -tree.collider_offset.0 / ts.x,
+                -tree.collider_offset.1 / ts.y,
+                -tree.collider_offset.2 / ts.z,
+            );
+            let xz_s = ts.x.abs().max(ts.z.abs()).max(0.25);
+            let y_s = ts.y.abs().max(0.25);
             tree_cmds.with_children(|parent| {
-                parent.spawn(glb_model_bundle_with_collider_offset(
-                    &asset_server,
-                    &tree.model_path,
-                    &tree.model_transform,
-                    tree.collider_offset,
+                parent.spawn((
+                    glb_model_bundle_with_collider_offset(
+                        &asset_server,
+                        &tree.model_path,
+                        &tree.model_transform,
+                        tree.collider_offset,
+                    ),
+                    vfx_client::TreeHitShakeVisual::new(
+                        local_comp,
+                        tree.trunk_radius * xz_s,
+                        tree.canopy_radius * xz_s,
+                        tree.trunk_height * y_s,
+                        tree.canopy_height * y_s,
+                    ),
                 ));
             });
         }
@@ -6656,6 +6675,7 @@ fn client_receive_snapshot_and_sync_system(
         render_state.swing_pulley_pos = snap.swing_pulley_pos;
         render_state.swing_throw_progress = snap.swing_throw_progress;
         render_state.toxic_pools = snap.toxic_pools;
+        render_state.snow_tracks = snap.snow_tracks;
         render_state.grenade_zones = snap.grenade_zones;
         render_state.electric_beams = snap.electric_beams;
         render_state.is_dead = snap.is_dead;
@@ -24882,19 +24902,35 @@ fn sync_tactical_aura_snapshots_system(
 fn sync_biome_walkers_system(
     match_flow: Res<ClientMatchFlow>,
     render_state: Res<ClientRenderState>,
+    hero_hud: Res<LatestHeroSnapshot>,
     remote_players: Res<LatestRemotePlayers>,
     creeps: Res<LatestCreeps>,
     mut walkers: ResMut<vfx_client::BiomeWalkersState>,
+    mut snow_inter: ResMut<vfx_client::SnowInteractionRuntimeState>,
 ) {
     walkers.walkers.clear();
+    snow_inter.heroes.clear();
+    snow_inter.authoritative_tracks.clear();
     if !match_flow.is_in_game() {
         return;
     }
+    snow_inter.authoritative_tracks = render_state.snow_tracks.clone();
     if let Some(my_slot) = match_flow.your_slot {
         if !render_state.is_dead && my_slot != usize::MAX {
             walkers.walkers.push(vfx_client::BiomeWalkerSnapshot {
                 id: 1_000_000u64.saturating_add(my_slot as u64),
                 pos: render_state.soldier_pos,
+            });
+            snow_inter.heroes.push(vfx_client::SnowHeroSnapshot {
+                slot_index: my_slot,
+                pos: render_state.soldier_pos,
+                facing_dir: render_state.soldier_facing_dir,
+                hero_scale: hero_hud.0.hero_scale.max(0.5),
+                ground_speed_xz: render_state.smoothed_ground_speed_xz,
+                current_locomotion: render_state.current_locomotion.clone(),
+                traversal_active: render_state.traversal_active,
+                traversal_anim_name: render_state.traversal_anim_name.clone(),
+                in_water: render_state.in_water,
             });
         }
     }
@@ -24905,6 +24941,18 @@ fn sync_biome_walkers_system(
         walkers.walkers.push(vfx_client::BiomeWalkerSnapshot {
             id: 2_000_000 + rp.slot_index as u64,
             pos: rp.pos,
+        });
+        let trav_anim = rp.traversal_anim.clone().unwrap_or_default();
+        snow_inter.heroes.push(vfx_client::SnowHeroSnapshot {
+            slot_index: rp.slot_index,
+            pos: rp.pos,
+            facing_dir: rp.facing_dir,
+            hero_scale: rp.hero_scale.max(0.5),
+            ground_speed_xz: rp.move_speed,
+            current_locomotion: rp.current_locomotion.clone(),
+            traversal_active: !trav_anim.is_empty(),
+            traversal_anim_name: trav_anim,
+            in_water: rp.current_locomotion == "swimming" || rp.current_locomotion == "treading_water",
         });
     }
     for creep in &creeps.0 {

@@ -343,6 +343,78 @@ pub enum WeatherKind {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SnowInteractionConfig {
+    pub enabled: bool,
+    pub min_snow_amount: f32,
+    pub ground_track_shader_path: String,
+    pub spray_shader_path: String,
+    pub track_y_offset: f32,
+    pub footprint_step_distance: f32,
+    pub footprint_lateral_offset: f32,
+    pub footprint_size: (f32, f32),
+    pub footprint_lifetime_secs: f32,
+    pub footprint_spray_count: usize,
+    pub slide_trench_step_distance: f32,
+    pub slide_trench_size: (f32, f32),
+    pub slide_trench_lifetime_secs: f32,
+    pub slide_plow_interval_secs: f32,
+    pub slide_plow_particles_per_side: usize,
+    pub slide_plow_side_speed_min: f32,
+    pub slide_plow_side_speed_max: f32,
+    pub slide_plow_up_speed_min: f32,
+    pub slide_plow_up_speed_max: f32,
+    pub jump_takeoff_crater_radius: f32,
+    pub jump_landing_crater_radius: f32,
+    pub jump_crater_lifetime_secs: f32,
+    pub jump_landing_spray_count: usize,
+    pub jump_landing_spray_speed_min: f32,
+    pub jump_landing_spray_speed_max: f32,
+    pub spray_gravity: f32,
+    pub spray_drag: f32,
+    pub spray_lifetime_min_secs: f32,
+    pub spray_lifetime_max_secs: f32,
+    pub spray_size_min: f32,
+    pub spray_size_max: f32,
+    pub max_active_tracks: usize,
+    pub max_active_particles: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TerrainActionFxConfig {
+    pub enabled: bool,
+    pub ground_track_shader_path: String,
+    pub spray_shader_path: String,
+    pub track_y_offset: f32,
+    pub slide_track_step_distance: f32,
+    pub slide_track_size: (f32, f32),
+    pub slide_track_lifetime_secs: f32,
+    pub slide_spray_interval_secs: f32,
+    pub slide_spray_particles_per_side: usize,
+    pub slide_spray_side_speed_min: f32,
+    pub slide_spray_side_speed_max: f32,
+    pub slide_spray_up_speed_min: f32,
+    pub slide_spray_up_speed_max: f32,
+    pub jump_takeoff_scuff_radius: f32,
+    pub jump_landing_scuff_radius: f32,
+    pub jump_scuff_lifetime_secs: f32,
+    pub jump_landing_spray_count: usize,
+    pub jump_landing_spray_speed_min: f32,
+    pub jump_landing_spray_speed_max: f32,
+    pub spray_gravity: f32,
+    pub spray_drag: f32,
+    pub spray_lifetime_min_secs: f32,
+    pub spray_lifetime_max_secs: f32,
+    pub spray_size_min: f32,
+    pub spray_size_max: f32,
+    pub dry_dust_color_rgb: (f32, f32, f32),
+    pub dry_earth_color_rgb: (f32, f32, f32),
+    pub rain_splash_color_rgb: (f32, f32, f32),
+    pub rain_mud_color_rgb: (f32, f32, f32),
+    pub max_active_tracks: usize,
+    pub max_active_particles: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SnowAccumulationConfig {
     pub enabled: bool,
     pub shader_path: String,
@@ -367,6 +439,7 @@ pub struct SnowAccumulationConfig {
     pub night_fog_start_mult: f32,
     pub night_fog_end_mult: f32,
     pub water_exclusion_margin: f32,
+    pub interaction: SnowInteractionConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -424,6 +497,7 @@ pub struct WeatherConfig {
     pub snow_loop_volume: f32,
     pub audio_fade_speed: f32,
     pub snow_accumulation: SnowAccumulationConfig,
+    pub terrain_action_fx: TerrainActionFxConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2061,6 +2135,73 @@ impl GameConfig {
                 && s.night_fog_start_mult > 0.0
                 && s.night_fog_end_mult > 0.0,
             "پارامترهای روشنایی شب برفی نامعتبر است"
+        );
+        let si = &s.interaction;
+        assert!(
+            (0.0..=1.0).contains(&si.min_snow_amount)
+                && !si.ground_track_shader_path.trim().is_empty()
+                && !si.spray_shader_path.trim().is_empty(),
+            "پارامترهای شیدر تعامل با برف نامعتبر است"
+        );
+        assert!(
+            si.footprint_step_distance > 0.05
+                && si.footprint_size.0 > 0.05
+                && si.footprint_size.1 > 0.05
+                && si.footprint_lifetime_secs > 0.1,
+            "پارامترهای رد پای برف نامعتبر است"
+        );
+        assert!(
+            si.slide_trench_step_distance > 0.05
+                && si.slide_trench_size.0 > 0.1
+                && si.slide_trench_size.1 > 0.1
+                && si.slide_trench_lifetime_secs > 0.1
+                && si.slide_plow_interval_secs > 0.005
+                && si.slide_plow_side_speed_max >= si.slide_plow_side_speed_min
+                && si.slide_plow_up_speed_max >= si.slide_plow_up_speed_min,
+            "پارامترهای برف‌روبی اسلاید نامعتبر است"
+        );
+        assert!(
+            si.jump_takeoff_crater_radius > 0.1
+                && si.jump_landing_crater_radius > 0.1
+                && si.jump_crater_lifetime_secs > 0.1
+                && si.jump_landing_spray_speed_max >= si.jump_landing_spray_speed_min,
+            "پارامترهای اثر پرش روی برف نامعتبر است"
+        );
+        assert!(
+            si.spray_gravity > 0.0
+                && si.spray_drag >= 0.0
+                && si.spray_lifetime_min_secs > 0.05
+                && si.spray_lifetime_max_secs >= si.spray_lifetime_min_secs
+                && si.spray_size_min > 0.01
+                && si.spray_size_max >= si.spray_size_min
+                && si.max_active_tracks > 0
+                && si.max_active_particles > 0,
+            "پارامترهای فیزیک ذرات برف نامعتبر است"
+        );
+        let ta = &w.terrain_action_fx;
+        assert!(
+            !ta.ground_track_shader_path.trim().is_empty()
+                && !ta.spray_shader_path.trim().is_empty()
+                && ta.slide_track_step_distance > 0.05
+                && ta.slide_track_size.0 > 0.1
+                && ta.slide_track_size.1 > 0.1
+                && ta.slide_track_lifetime_secs > 0.1
+                && ta.slide_spray_interval_secs > 0.005
+                && ta.slide_spray_side_speed_max >= ta.slide_spray_side_speed_min
+                && ta.slide_spray_up_speed_max >= ta.slide_spray_up_speed_min
+                && ta.jump_takeoff_scuff_radius > 0.1
+                && ta.jump_landing_scuff_radius > 0.1
+                && ta.jump_scuff_lifetime_secs > 0.1
+                && ta.jump_landing_spray_speed_max >= ta.jump_landing_spray_speed_min
+                && ta.spray_gravity > 0.0
+                && ta.spray_drag >= 0.0
+                && ta.spray_lifetime_min_secs > 0.05
+                && ta.spray_lifetime_max_secs >= ta.spray_lifetime_min_secs
+                && ta.spray_size_min > 0.01
+                && ta.spray_size_max >= ta.spray_size_min
+                && ta.max_active_tracks > 0
+                && ta.max_active_particles > 0,
+            "پارامترهای افکت اکشن زمین (هوای صاف و بارانی) نامعتبر است"
         );
     }
 
@@ -6658,6 +6799,20 @@ pub struct RemotePlayerSnapshot {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SnowTrackSnapshot {
+    pub id: u64,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub size_xz: Vec2,
+    /// 0 = Footprint, 1 = SlideTrench, 2 = JumpCrater
+    pub mode: u8,
+    pub side_sign: f32,
+    pub seed: f32,
+    pub age_secs: f32,
+    pub lifetime_secs: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ServerWorldSnapshot {
     pub tick: u64,
     pub match_elapsed_secs: f32,
@@ -6693,6 +6848,7 @@ pub struct ServerWorldSnapshot {
     pub bullets: Vec<BulletSnapshot>,
     pub grenades: Vec<GrenadeSnapshot>,
     pub toxic_pools: Vec<ToxicPoolSnapshot>,
+    pub snow_tracks: Vec<SnowTrackSnapshot>,
     pub soul_orbs: Vec<SoulOrbSnapshot>,
     pub grenade_zones: Vec<GrenadeZoneSnapshot>,
     pub electric_beams: Vec<ElectricBeamSnapshot>,
@@ -12239,6 +12395,21 @@ pub struct AuthoritativeWorldState {
     pub pending_fx: Vec<GameplayFxEvent>,
     /// رویدادهای خصوصی که فقط برای اسلات مشخص‌شده ارسال می‌شوند (LastHitGold، HeroLeveledUp)
     pub pending_private_fx: Vec<(usize, GameplayFxEvent)>,
+    pub snow_amount: f32,
+    pub next_snow_track_id: u64,
+    pub snow_tracks: Vec<SnowTrackSnapshot>,
+    pub snow_track_recorders: HashMap<usize, ServerSnowPlayerTracker>,
+}
+
+#[derive(Default, Clone, Debug)]
+pub struct ServerSnowPlayerTracker {
+    pub last_pos: Option<Vec3>,
+    pub step_accum: f32,
+    pub next_foot_sign: f32,
+    pub slide_trench_accum: f32,
+    pub was_traversal_active: bool,
+    pub was_jump_impact_traversal: bool,
+    pub last_travel_dir: Vec3,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -13499,6 +13670,16 @@ impl AuthoritativeWorldState {
             electric_beams_snapshot: Vec::new(),
             pending_fx: Vec::new(),
             pending_private_fx: Vec::new(),
+            snow_amount: if config.weather.initial_weather == WeatherKind::Snowy
+                && config.weather.snow_accumulation.enabled
+            {
+                1.0
+            } else {
+                0.0
+            },
+            next_snow_track_id: 1,
+            snow_tracks: Vec::new(),
+            snow_track_recorders: HashMap::new(),
         }
     }
 
@@ -15302,6 +15483,7 @@ impl AuthoritativeWorldState {
         snap.bullets.retain(|b| is_pos_vis(b.translation));
         snap.grenades.retain(|g| is_pos_vis(g.translation));
         snap.toxic_pools.retain(|tp| is_pos_vis(tp.pos));
+        snap.snow_tracks.retain(|t| is_pos_vis(t.pos));
         snap.soul_orbs.retain(|orb| is_pos_vis(orb.pos));
         snap.grenade_zones.retain(|gz| match gz.kind {
             GrenadeZoneKind::Vision => gz.owner_team == viewer_team || is_pos_vis(gz.pos),
@@ -15462,6 +15644,8 @@ impl AuthoritativeWorldState {
             .retain(|g| reveal_all || self.fog_of_war.is_world_pos_visible(config, g.translation));
         snap.toxic_pools
             .retain(|tp| reveal_all || self.fog_of_war.is_world_pos_visible(config, tp.pos));
+        snap.snow_tracks
+            .retain(|t| reveal_all || self.fog_of_war.is_world_pos_visible(config, t.pos));
         snap.soul_orbs
             .retain(|orb| reveal_all || self.fog_of_war.is_world_pos_visible(config, orb.pos));
         snap.grenade_zones.retain(|gz| {
@@ -17053,6 +17237,13 @@ impl AuthoritativeWorldState {
             bullets: self.bullets_snapshot.clone(),
             grenades: self.grenades_snapshot.clone(),
             toxic_pools: self.toxic_pools_snapshot.clone(),
+            snow_tracks: if self.current_weather == WeatherKind::Snowy
+                && self.snow_amount >= config.weather.snow_accumulation.interaction.min_snow_amount
+            {
+                self.snow_tracks.clone()
+            } else {
+                Vec::new()
+            },
             soul_orbs: self
                 .soul_orbs
                 .iter()
@@ -32451,9 +32642,257 @@ pub fn step_weather_and_environment_system(
             if first_init && !p.is_dead {
                 p.hero_hp = p.hero_max_hp;
                 p.hero_stamina = p.hero_max_stamina;
-            p.stamina_exhausted = false;
+                p.stamina_exhausted = false;
                 p.beam_charge = p.hero_weapon.beam_max_charge;
             }
         }
+    }
+
+    // به‌روزرسانی میزان نشستن برف روی سرور و ثبت مرجع ردپا/اسلاید/پرش (فقط در آب‌وهوای برفی)
+    let s_cfg = &config.weather.snow_accumulation;
+    let si = &s_cfg.interaction;
+    if s_cfg.enabled {
+        let target_snow = if world.current_weather == WeatherKind::Snowy { 1.0 } else { 0.0 };
+        let rate = if target_snow > world.snow_amount {
+            1.0 / s_cfg.accumulate_duration_secs.max(0.1)
+        } else {
+            1.0 / s_cfg.melt_duration_secs.max(0.1)
+        };
+        if (target_snow - world.snow_amount).abs() <= rate * dt {
+            world.snow_amount = target_snow;
+        } else if target_snow > world.snow_amount {
+            world.snow_amount = (world.snow_amount + rate * dt).min(1.0);
+        } else {
+            world.snow_amount = (world.snow_amount - rate * dt).max(0.0);
+        }
+    } else {
+        world.snow_amount = 0.0;
+    }
+
+    // قید اکید شبکه: در آب‌وهوای صاف و بارانی هیچ ردپایی ثبت یا ارسال نمی‌شود
+    if !s_cfg.enabled
+        || !si.enabled
+        || world.current_weather != WeatherKind::Snowy
+        || world.snow_amount < si.min_snow_amount
+    {
+        if !world.snow_tracks.is_empty() {
+            world.snow_tracks.clear();
+        }
+        if !world.snow_track_recorders.is_empty() {
+            world.snow_track_recorders.clear();
+        }
+        return;
+    }
+
+    // پیر کردن و حذف ردپاهای منقضی‌شده
+    for t in &mut world.snow_tracks {
+        t.age_secs += dt;
+    }
+    world.snow_tracks.retain(|t| t.age_secs < t.lifetime_secs);
+
+    let is_valid_ground_loco = |loco: &str| -> bool {
+        loco != "swimming"
+            && loco != "treading_water"
+            && loco != "climbing_up_wall"
+            && loco != "climbing_down_wall"
+            && loco != "wall_hang"
+    };
+    let is_slide_anim = |anim_name: &str| -> bool {
+        anim_name.to_ascii_lowercase().contains("slide")
+    };
+    let is_jump_impact_anim = |anim_name: &str| -> bool {
+        let lower = anim_name.to_ascii_lowercase();
+        !lower.contains("slide")
+            && !lower.contains("climb")
+            && !lower.contains("swing")
+            && (lower.contains("jump")
+                || lower.contains("vault")
+                || lower.contains("roll")
+                || lower.contains("dive"))
+    };
+
+    // جمع‌آوری داده‌های حرکت بازیکنان زنده (در حالت تک‌نفره یا چندنفره)
+    let mut actors: Vec<(usize, Vec3, Vec3, f32, String, bool, String, bool)> = Vec::new();
+    if world.players.is_empty() {
+        if !world.is_dead {
+            actors.push((
+                usize::MAX,
+                world.soldier_pos,
+                world.soldier_facing_dir,
+                world.hero_scale.max(0.5),
+                world.current_locomotion.clone(),
+                world.traversal.is_active,
+                world.traversal.anim_name.clone(),
+                world.in_water,
+            ));
+        }
+    } else {
+        for p in &world.players {
+            if p.is_dead {
+                continue;
+            }
+            actors.push((
+                p.slot_index,
+                p.soldier_pos,
+                p.soldier_facing_dir,
+                p.hero_scale.max(0.5),
+                p.current_locomotion.clone(),
+                p.traversal.is_active,
+                p.traversal.anim_name.clone(),
+                p.in_water,
+            ));
+        }
+    }
+
+    let mut push_track = |world: &mut AuthoritativeWorldState,
+                          pos: Vec3,
+                          forward_xz: Vec3,
+                          size_xz: Vec2,
+                          mode: u8,
+                          side_sign: f32,
+                          lifetime_secs: f32| {
+        let dir = Vec3::new(forward_xz.x, 0.0, forward_xz.z).normalize_or_zero();
+        let yaw = if dir.length_squared() > 0.0001 {
+            dir.x.atan2(dir.z)
+        } else {
+            0.0
+        };
+        let id = world.next_snow_track_id;
+        world.next_snow_track_id = world.next_snow_track_id.wrapping_add(1).max(1);
+        let seed = world.next_rand();
+        world.snow_tracks.push(SnowTrackSnapshot {
+            id,
+            pos,
+            yaw,
+            size_xz,
+            mode,
+            side_sign,
+            seed,
+            age_secs: 0.0,
+            lifetime_secs,
+        });
+        if world.snow_tracks.len() > si.max_active_tracks {
+            let excess = world.snow_tracks.len() - si.max_active_tracks;
+            world.snow_tracks.drain(0..excess);
+        }
+    };
+
+    for (slot_key, feet_pos, facing_dir, scale, loco, trav_active, trav_anim, in_water) in actors {
+        let on_water = in_water
+            || !is_valid_ground_loco(&loco)
+            || sample_water_surface_at(&config, feet_pos).is_some()
+            || feet_pos.y < config.map.canyon.water_y + s_cfg.water_exclusion_margin * 0.25;
+        let mut tracker = world
+            .snow_track_recorders
+            .remove(&slot_key)
+            .unwrap_or_else(|| ServerSnowPlayerTracker {
+                next_foot_sign: 1.0,
+                last_travel_dir: Vec3::Z,
+                ..Default::default()
+            });
+
+        let prev_pos = tracker.last_pos.unwrap_or(feet_pos);
+        let delta_xz = Vec3::new(feet_pos.x - prev_pos.x, 0.0, feet_pos.z - prev_pos.z);
+        let dist_xz = delta_xz.length();
+        // اگر بازیکن تلپورت یا ریسپان شد، مسیر را ریست کن تا خط ردپا کشیده نشود
+        if dist_xz > 5.5 {
+            tracker.last_pos = Some(feet_pos);
+            tracker.step_accum = 0.0;
+            tracker.slide_trench_accum = 0.0;
+            tracker.was_traversal_active = trav_active;
+            tracker.was_jump_impact_traversal = trav_active && is_jump_impact_anim(&trav_anim);
+            world.snow_track_recorders.insert(slot_key, tracker);
+            continue;
+        }
+
+        let move_dir = if dist_xz > 0.008 {
+            delta_xz / dist_xz
+        } else {
+            let f = Vec3::new(facing_dir.x, 0.0, facing_dir.z).normalize_or_zero();
+            if f.length_squared() > 0.0001 {
+                f
+            } else {
+                tracker.last_travel_dir
+            }
+        };
+        let right_dir = Vec3::new(move_dir.z, 0.0, -move_dir.x).normalize_or_zero();
+
+        let is_sliding = trav_active && is_slide_anim(&trav_anim);
+        let is_jump_impact = trav_active && is_jump_impact_anim(&trav_anim);
+
+        // ۱. ثبت گودال پرش (تیک‌آف)
+        if is_jump_impact && !tracker.was_jump_impact_traversal && !on_water {
+            let r = si.jump_takeoff_crater_radius * scale;
+            push_track(
+                &mut *world,
+                feet_pos,
+                move_dir,
+                Vec2::splat(r * 2.0),
+                2,
+                0.0,
+                si.jump_crater_lifetime_secs,
+            );
+        }
+
+        // ۲. ثبت گودال فرود پرش
+        if !trav_active && tracker.was_jump_impact_traversal && !on_water {
+            let r = si.jump_landing_crater_radius * scale;
+            push_track(
+                &mut *world,
+                feet_pos,
+                move_dir,
+                Vec2::splat(r * 2.0),
+                2,
+                0.0,
+                si.jump_crater_lifetime_secs,
+            );
+        }
+
+        // ۳. ثبت شیار برف‌روبی اسلاید
+        if is_sliding && !on_water {
+            tracker.slide_trench_accum += dist_xz;
+            let step_d = (si.slide_trench_step_distance * scale).max(0.2);
+            if tracker.slide_trench_accum >= step_d || !tracker.was_traversal_active {
+                tracker.slide_trench_accum = 0.0;
+                push_track(
+                    &mut *world,
+                    feet_pos,
+                    move_dir,
+                    Vec2::new(si.slide_trench_size.0 * scale, si.slide_trench_size.1 * scale),
+                    1,
+                    0.0,
+                    si.slide_trench_lifetime_secs,
+                );
+            }
+        } else {
+            tracker.slide_trench_accum = 0.0;
+        }
+
+        // ۴. ثبت ردپای راه رفتن / دویدن (چپ و راست متناوب)
+        if !trav_active && !on_water && dist_xz > 0.002 {
+            tracker.step_accum += dist_xz;
+            let step_dist = (si.footprint_step_distance * scale).max(0.25);
+            if tracker.step_accum >= step_dist {
+                tracker.step_accum -= step_dist;
+                let side = tracker.next_foot_sign;
+                tracker.next_foot_sign = -side;
+                let foot_pos = feet_pos + right_dir * (side * si.footprint_lateral_offset * scale);
+                push_track(
+                    &mut *world,
+                    foot_pos,
+                    move_dir,
+                    Vec2::new(si.footprint_size.0 * scale, si.footprint_size.1 * scale),
+                    0,
+                    side,
+                    si.footprint_lifetime_secs,
+                );
+            }
+        }
+
+        tracker.last_pos = Some(feet_pos);
+        tracker.was_traversal_active = trav_active;
+        tracker.was_jump_impact_traversal = is_jump_impact;
+        tracker.last_travel_dir = move_dir;
+        world.snow_track_recorders.insert(slot_key, tracker);
     }
 }

@@ -8153,16 +8153,275 @@ pub struct StaticColliderEntry {
     pub is_non_walkable_wall: bool,
 }
 
-/// دنیای فیزیک اختصاصی که لیست کولایدرهای ثابت فعال را برای پرتوافکنی و برخوردها نگه می‌دارد
+const PHYSICS_GRID_CELL_SIZE: f32 = 16.0;
+const PHYSICS_GRID_MIN_X: f32 = -320.0;
+const PHYSICS_GRID_MIN_Z: f32 = -208.0;
+const PHYSICS_GRID_COLS: usize = 40;
+const PHYSICS_GRID_ROWS: usize = 26;
+const PHYSICS_GRID_LARGE_RADIUS: f32 = 24.0;
+
+/// دنیای فیزیک اختصاصی که لیست کولایدرهای ثابت فعال و شبکه مکانی دوبعدی آن را برای پرتوافکنی و برخوردها نگه می‌دارد
 #[derive(Resource, Default, Clone, Debug)]
 pub struct CustomPhysicsWorld {
     pub static_colliders: Vec<StaticColliderEntry>,
+    pub grid_cells: Vec<Vec<usize>>,
+    pub large_colliders: Vec<usize>,
     pub canyon: Option<CanyonConfig>,
     pub elevation_zones: Vec<ElevationZoneDef>,
     pub custom_stairs: Vec<CustomStairDef>,
 }
 
 impl CustomPhysicsWorld {
+    #[inline]
+    fn cell_coords_clamped(x: f32, z: f32) -> (usize, usize) {
+        let cx = ((x - PHYSICS_GRID_MIN_X) / PHYSICS_GRID_CELL_SIZE).floor() as isize;
+        let cz = ((z - PHYSICS_GRID_MIN_Z) / PHYSICS_GRID_CELL_SIZE).floor() as isize;
+        (
+            cx.clamp(0, (PHYSICS_GRID_COLS as isize) - 1) as usize,
+            cz.clamp(0, (PHYSICS_GRID_ROWS as isize) - 1) as usize,
+        )
+    }
+
+    /// بازسازی شبکه مکانی ۱۶×۱۶ متر برای حذف اسکن خطی ۷۰۰+ کولایدر در هر پرتو و هر ساب‌استپ فیزیک
+    pub fn rebuild_spatial_grid(&mut self) {
+        let total_cells = PHYSICS_GRID_COLS * PHYSICS_GRID_ROWS;
+        if self.grid_cells.len() != total_cells {
+            self.grid_cells = vec![Vec::new(); total_cells];
+        } else {
+            for cell in &mut self.grid_cells {
+                cell.clear();
+            }
+        }
+        self.large_colliders.clear();
+
+        let grid_max_x = PHYSICS_GRID_MIN_X + (PHYSICS_GRID_COLS as f32) * PHYSICS_GRID_CELL_SIZE;
+        let grid_max_z = PHYSICS_GRID_MIN_Z + (PHYSICS_GRID_ROWS as f32) * PHYSICS_GRID_CELL_SIZE;
+
+        for (idx, entry) in self.static_colliders.iter().enumerate() {
+            if entry.disabled {
+                continue;
+            }
+            let r = entry.bounding_radius + 0.1;
+            let min_x = entry.translation.x - r;
+            let max_x = entry.translation.x + r;
+            let min_z = entry.translation.z - r;
+            let max_z = entry.translation.z + r;
+
+            if entry.bounding_radius > PHYSICS_GRID_LARGE_RADIUS
+                || max_x < PHYSICS_GRID_MIN_X
+                || min_x > grid_max_x
+                || max_z < PHYSICS_GRID_MIN_Z
+                || min_z > grid_max_z
+            {
+                self.large_colliders.push(idx);
+                continue;
+            }
+
+            let (min_cx, min_cz) = Self::cell_coords_clamped(min_x, min_z);
+            let (max_cx, max_cz) = Self::cell_coords_clamped(max_x, max_z);
+            for cz in min_cz..=max_cz {
+                let row_base = cz * PHYSICS_GRID_COLS;
+                for cx in min_cx..=max_cx {
+                    self.grid_cells[row_base + cx].push(idx);
+                }
+            }
+        }
+    }
+
+    /// بازدید سریع کولایدرهای ثابت در محدوده XZ با بیت‌ست روی استک (بدون تخصیص حافظه Heap)
+    #[inline]
+    pub fn visit_nearby_colliders<F>(
+        &self,
+        min_x: f32,
+        max_x: f32,
+        min_z: f32,
+        max_z: f32,
+        mut f: F,
+    ) where
+        F: FnMut(&StaticColliderEntry) -> bool,
+    {
+        let expected_cells = PHYSICS_GRID_COLS * PHYSICS_GRID_ROWS;
+        if self.grid_cells.len() != expected_cells {
+            for entry in &self.static_colliders {
+                if !f(entry) {
+                    return;
+                }
+            }
+            return;
+        }
+
+        for &idx in &self.large_colliders {
+            if let Some(entry) = self.static_colliders.get(idx) {
+                if !f(entry) {
+                    return;
+                }
+            }
+        }
+
+        let (min_cx, min_cz) = Self::cell_coords_clamped(min_x, min_z);
+        let (max_cx, max_cz) = Self::cell_coords_clamped(max_x, max_z);
+
+        if min_cx == max_cx && min_cz == max_cz {
+            let bucket = &self.grid_cells[min_cz * PHYSICS_GRID_COLS + min_cx];
+            for &idx in bucket {
+                if let Some(entry) = self.static_colliders.get(idx) {
+                    if !f(entry) {
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
+        let mut visited_bits = [0u64; 32];
+        for cz in min_cz..=max_cz {
+            let row_base = cz * PHYSICS_GRID_COLS;
+            for cx in min_cx..=max_cx {
+                let bucket = &self.grid_cells[row_base + cx];
+                for &idx in bucket {
+                    let word = idx >> 6;
+                    if word < 32 {
+                        let bit = 1u64 << (idx & 63);
+                        if (visited_bits[word] & bit) != 0 {
+                            continue;
+                        }
+                        visited_bits[word] |= bit;
+                    }
+                    if let Some(entry) = self.static_colliders.get(idx) {
+                        if !f(entry) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// بازدید سریع کولایدرهای در مسیر پرتو (AABB برای پرتوهای کوتاه و پیمایش DDA دوبعدی برای پرتوهای بلند)
+    #[inline]
+    pub fn visit_ray_colliders<F>(
+        &self,
+        origin: Vec3,
+        unit_dir: Vec3,
+        max_toi: f32,
+        mut f: F,
+    ) where
+        F: FnMut(&StaticColliderEntry) -> bool,
+    {
+        let expected_cells = PHYSICS_GRID_COLS * PHYSICS_GRID_ROWS;
+        if self.grid_cells.len() != expected_cells {
+            for entry in &self.static_colliders {
+                if !f(entry) {
+                    return;
+                }
+            }
+            return;
+        }
+
+        let end = origin + unit_dir * max_toi;
+        if max_toi <= 32.0 {
+            let min_x = origin.x.min(end.x) - 0.1;
+            let max_x = origin.x.max(end.x) + 0.1;
+            let min_z = origin.z.min(end.z) - 0.1;
+            let max_z = origin.z.max(end.z) + 0.1;
+            self.visit_nearby_colliders(min_x, max_x, min_z, max_z, f);
+            return;
+        }
+
+        for &idx in &self.large_colliders {
+            if let Some(entry) = self.static_colliders.get(idx) {
+                if !f(entry) {
+                    return;
+                }
+            }
+        }
+
+        let mut visited_bits = [0u64; 32];
+        let (mut cx, mut cz) = Self::cell_coords_clamped(origin.x, origin.z);
+        let (end_cx, end_cz) = Self::cell_coords_clamped(end.x, end.z);
+
+        let dx = unit_dir.x;
+        let dz = unit_dir.z;
+        let step_x: isize = if dx > 1e-6 { 1 } else if dx < -1e-6 { -1 } else { 0 };
+        let step_z: isize = if dz > 1e-6 { 1 } else if dz < -1e-6 { -1 } else { 0 };
+
+        let t_delta_x = if step_x != 0 {
+            (PHYSICS_GRID_CELL_SIZE / dx).abs()
+        } else {
+            f32::INFINITY
+        };
+        let t_delta_z = if step_z != 0 {
+            (PHYSICS_GRID_CELL_SIZE / dz).abs()
+        } else {
+            f32::INFINITY
+        };
+
+        let mut t_max_x = if step_x > 0 {
+            let next_x = PHYSICS_GRID_MIN_X + ((cx + 1) as f32) * PHYSICS_GRID_CELL_SIZE;
+            ((next_x - origin.x) / dx).max(0.0)
+        } else if step_x < 0 {
+            let next_x = PHYSICS_GRID_MIN_X + (cx as f32) * PHYSICS_GRID_CELL_SIZE;
+            ((next_x - origin.x) / dx).max(0.0)
+        } else {
+            f32::INFINITY
+        };
+
+        let mut t_max_z = if step_z > 0 {
+            let next_z = PHYSICS_GRID_MIN_Z + ((cz + 1) as f32) * PHYSICS_GRID_CELL_SIZE;
+            ((next_z - origin.z) / dz).max(0.0)
+        } else if step_z < 0 {
+            let next_z = PHYSICS_GRID_MIN_Z + (cz as f32) * PHYSICS_GRID_CELL_SIZE;
+            ((next_z - origin.z) / dz).max(0.0)
+        } else {
+            f32::INFINITY
+        };
+
+        let max_steps = PHYSICS_GRID_COLS + PHYSICS_GRID_ROWS + 4;
+        for _ in 0..max_steps {
+            let bucket = &self.grid_cells[cz * PHYSICS_GRID_COLS + cx];
+            for &idx in bucket {
+                let word = idx >> 6;
+                if word < 32 {
+                    let bit = 1u64 << (idx & 63);
+                    if (visited_bits[word] & bit) != 0 {
+                        continue;
+                    }
+                    visited_bits[word] |= bit;
+                }
+                if let Some(entry) = self.static_colliders.get(idx) {
+                    if !f(entry) {
+                        return;
+                    }
+                }
+            }
+
+            if cx == end_cx && cz == end_cz {
+                break;
+            }
+            if t_max_x < t_max_z {
+                if t_max_x > max_toi + PHYSICS_GRID_CELL_SIZE {
+                    break;
+                }
+                t_max_x += t_delta_x;
+                let nx = cx as isize + step_x;
+                if nx < 0 || nx >= PHYSICS_GRID_COLS as isize {
+                    break;
+                }
+                cx = nx as usize;
+            } else {
+                if t_max_z > max_toi + PHYSICS_GRID_CELL_SIZE {
+                    break;
+                }
+                t_max_z += t_delta_z;
+                let nz = cz as isize + step_z;
+                if nz < 0 || nz >= PHYSICS_GRID_ROWS as isize {
+                    break;
+                }
+                cz = nz as usize;
+            }
+        }
+    }
+
     /// پرتوافکنی ۳بعدی دقیق به سمت جعبه‌های چرخیده (OBB) و استوانه‌ها
     pub fn cast_ray<F>(
         &self,
@@ -8183,22 +8442,22 @@ impl CustomPhysicsWorld {
         let mut closest_toi = max_toi;
         let mut best_hit: Option<(Entity, RayHit)> = None;
 
-        for entry in &self.static_colliders {
+        self.visit_ray_colliders(origin, unit_dir, max_toi, |entry| {
             if entry.disabled || !query_groups.interacts_with(entry.groups) {
-                continue;
+                return true;
             }
             let to_center = entry.translation - origin;
             let proj = to_center.dot(unit_dir);
             if proj < -entry.bounding_radius || proj > closest_toi + entry.bounding_radius {
-                continue;
+                return true;
             }
             let perp_dist_sq = (to_center.length_squared() - proj * proj).max(0.0);
             if perp_dist_sq > (entry.bounding_radius + 0.05).powi(2) {
-                continue;
+                return true;
             }
 
             if !predicate(entry.entity) {
-                continue;
+                return true;
             }
 
             let hit_opt = ray_intersect_single_entry(origin, unit_dir, closest_toi, entry);
@@ -8217,14 +8476,15 @@ impl CustomPhysicsWorld {
                         )
                         .is_some_and(|y| y < -0.15);
                         if in_canyon || in_depressed {
-                            continue;
+                            return true;
                         }
                     }
                     closest_toi = hit.toi;
                     best_hit = Some((entry.entity, hit));
                 }
             }
-        }
+            true
+        });
 
         if (query_groups.filters & GROUP_WORLD) != 0 {
             if let Some(ref canyon) = self.canyon {
@@ -8271,21 +8531,21 @@ impl CustomPhysicsWorld {
         let mut closest_toi = max_toi;
         let mut best_hit: Option<(Entity, RayHit)> = None;
 
-        for entry in &self.static_colliders {
+        self.visit_ray_colliders(origin, unit_dir, max_toi, |entry| {
             if entry.disabled || !query_groups.interacts_with(entry.groups) {
-                continue;
+                return true;
             }
             let to_center = entry.translation - origin;
             let proj = to_center.dot(unit_dir);
             if proj < -entry.bounding_radius || proj > closest_toi + entry.bounding_radius {
-                continue;
+                return true;
             }
             let perp_dist_sq = (to_center.length_squared() - proj * proj).max(0.0);
             if perp_dist_sq > (entry.bounding_radius + 0.05).powi(2) {
-                continue;
+                return true;
             }
             if !predicate(entry.entity) {
-                continue;
+                return true;
             }
             if let Some(hit) = ray_intersect_single_entry(origin, unit_dir, closest_toi, entry) {
                 if hit.toi < closest_toi {
@@ -8293,7 +8553,8 @@ impl CustomPhysicsWorld {
                     best_hit = Some((entry.entity, hit));
                 }
             }
-        }
+            true
+        });
 
         if (query_groups.filters & GROUP_WORLD) != 0 && !self.elevation_zones.is_empty() {
             for zone in &self.elevation_zones {
@@ -8379,29 +8640,43 @@ impl CustomPhysicsWorld {
                 }
             }
 
-            for entry in &self.static_colliders {
-                if entry.disabled || !query_groups.interacts_with(entry.groups) {
-                    continue;
-                }
-                let center_dist_sq = candidate_center.distance_squared(entry.translation);
-                let max_r = entry.bounding_radius + half_segment + expanded_r;
-                if center_dist_sq > max_r * max_r {
-                    continue;
-                }
-                if !predicate(entry.entity) {
-                    continue;
-                }
+            let mut sweep_blocked_dist: Option<f32> = None;
+            let sweep_pad = half_segment + expanded_r + 0.2;
+            self.visit_nearby_colliders(
+                candidate_center.x - sweep_pad,
+                candidate_center.x + sweep_pad,
+                candidate_center.z - sweep_pad,
+                candidate_center.z + sweep_pad,
+                |entry| {
+                    if entry.disabled || !query_groups.interacts_with(entry.groups) {
+                        return true;
+                    }
+                    let center_dist_sq = candidate_center.distance_squared(entry.translation);
+                    let max_r = entry.bounding_radius + half_segment + expanded_r;
+                    if center_dist_sq > max_r * max_r {
+                        return true;
+                    }
+                    if !predicate(entry.entity) {
+                        return true;
+                    }
 
-                for &oy in &sample_offsets_y {
-                    let sphere_center = candidate_center + Vec3::Y * oy;
-                    if let Some(contact) =
-                        sphere_vs_static_collider(sphere_center, expanded_r, entry)
-                    {
-                        if contact.normal.y < 0.65 {
-                            return ((step_idx - 1) as f32 * dt_dist - contact.penetration).max(0.0);
+                    for &oy in &sample_offsets_y {
+                        let sphere_center = candidate_center + Vec3::Y * oy;
+                        if let Some(contact) =
+                            sphere_vs_static_collider(sphere_center, expanded_r, entry)
+                        {
+                            if contact.normal.y < 0.65 {
+                                sweep_blocked_dist =
+                                    Some(((step_idx - 1) as f32 * dt_dist - contact.penetration).max(0.0));
+                                return false;
+                            }
                         }
                     }
-                }
+                    true
+                },
+            );
+            if let Some(blocked_d) = sweep_blocked_dist {
+                return blocked_d;
             }
         }
 
@@ -8463,96 +8738,104 @@ impl CustomPhysicsWorld {
                 let mut any_wall_push = false;
                 let feet_y = center.y - center_y_offset;
 
-                for entry in &self.static_colliders {
-                    if entry.disabled || !soldier_groups.interacts_with(entry.groups) {
-                        continue;
-                    }
-                    let max_r = entry.bounding_radius + half_seg + eff_radius;
-                    if center.distance_squared(entry.translation) > max_r * max_r {
-                        continue;
-                    }
-
-                    let mut deepest_wall_contact: Option<SphereContact> = None;
-                    for &oy in &sample_offsets_y {
-                        let sphere_pos = center + Vec3::Y * oy;
-                        if let Some(contact) =
-                            sphere_vs_static_collider(sphere_pos, eff_radius, entry)
-                        {
-                            if contact.normal.y >= max_slope_cos {
-                                continue;
-                            }
-                            if deepest_wall_contact
-                                .as_ref()
-                                .map_or(true, |prev| contact.penetration > prev.penetration)
-                            {
-                                deepest_wall_contact = Some(contact);
-                            }
+                let q_pad = half_seg + eff_radius + 0.5;
+                self.visit_nearby_colliders(
+                    center.x - q_pad,
+                    center.x + q_pad,
+                    center.z - q_pad,
+                    center.z + q_pad,
+                    |entry| {
+                        if entry.disabled || !soldier_groups.interacts_with(entry.groups) {
+                            return true;
                         }
-                    }
+                        let max_r = entry.bounding_radius + half_seg + eff_radius;
+                        if center.distance_squared(entry.translation) > max_r * max_r {
+                            return true;
+                        }
 
-                    if let Some(wall_hit) = deepest_wall_contact {
-                        let horiz_normal = Vec3::new(wall_hit.normal.x, 0.0, wall_hit.normal.z)
-                            .normalize_or_zero();
-                        let mut stepped_up = false;
-
-                        // اگر برخورد در پایین پا و زیر سقف Autostep باشد، هم زیر مرکز و هم کمی جلوتر روی لبه مانع تست می‌کنیم
-                        if !entry.is_non_walkable_wall && wall_hit.contact_point.y <= feet_y + autostep_max_h + 0.08 {
-                            let probe_points = [
-                                Vec2::new(center.x, center.z),
-                                Vec2::new(
-                                    wall_hit.contact_point.x - horiz_normal.x * 0.06,
-                                    wall_hit.contact_point.z - horiz_normal.z * 0.06,
-                                ),
-                            ];
-                            for pt in &probe_points {
-                                let step_origin = Vec3::new(
-                                    pt.x,
-                                    feet_y + autostep_max_h + 0.15,
-                                    pt.y,
-                                );
-                                if let Some(top_hit) = ray_intersect_single_entry(
-                                    step_origin,
-                                    Vec3::NEG_Y,
-                                    autostep_max_h + 0.22,
-                                    entry,
-                                ) {
-                                    if top_hit.normal.y >= max_slope_cos
-                                        && top_hit.point.y >= feet_y - 0.05
-                                        && top_hit.point.y <= feet_y + autostep_max_h
-                                    {
-                                        center.y = top_hit.point.y + center_y_offset;
-                                        stepped_up = true;
-                                        break;
-                                    }
+                        let mut deepest_wall_contact: Option<SphereContact> = None;
+                        for &oy in &sample_offsets_y {
+                            let sphere_pos = center + Vec3::Y * oy;
+                            if let Some(contact) =
+                                sphere_vs_static_collider(sphere_pos, eff_radius, entry)
+                            {
+                                if contact.normal.y >= max_slope_cos {
+                                    continue;
+                                }
+                                if deepest_wall_contact
+                                    .as_ref()
+                                    .map_or(true, |prev| contact.penetration > prev.penetration)
+                                {
+                                    deepest_wall_contact = Some(contact);
                                 }
                             }
                         }
 
-                        if !stepped_up {
-                            let push_dir = if horiz_normal != Vec3::ZERO {
-                                horiz_normal
-                            } else if entry.is_non_walkable_wall && config.map.canyon.enabled {
-                                let eps = 0.8_f32;
-                                let gx = canyon_edge_distance(&config.map.canyon, center.x + eps, center.z)
-                                    - canyon_edge_distance(&config.map.canyon, center.x - eps, center.z);
-                                let gz = canyon_edge_distance(&config.map.canyon, center.x, center.z + eps)
-                                    - canyon_edge_distance(&config.map.canyon, center.x, center.z - eps);
-                                Vec3::new(gx, 0.0, gz).normalize_or_zero()
-                            } else {
-                                Vec3::ZERO
-                            };
-                            if push_dir != Vec3::ZERO {
-                                let push_amt = if entry.is_non_walkable_wall && horiz_normal == Vec3::ZERO {
-                                    0.18_f32
+                        if let Some(wall_hit) = deepest_wall_contact {
+                            let horiz_normal = Vec3::new(wall_hit.normal.x, 0.0, wall_hit.normal.z)
+                                .normalize_or_zero();
+                            let mut stepped_up = false;
+
+                            // اگر برخورد در پایین پا و زیر سقف Autostep باشد، هم زیر مرکز و هم کمی جلوتر روی لبه مانع تست می‌کنیم
+                            if !entry.is_non_walkable_wall && wall_hit.contact_point.y <= feet_y + autostep_max_h + 0.08 {
+                                let probe_points = [
+                                    Vec2::new(center.x, center.z),
+                                    Vec2::new(
+                                        wall_hit.contact_point.x - horiz_normal.x * 0.06,
+                                        wall_hit.contact_point.z - horiz_normal.z * 0.06,
+                                    ),
+                                ];
+                                for pt in &probe_points {
+                                    let step_origin = Vec3::new(
+                                        pt.x,
+                                        feet_y + autostep_max_h + 0.15,
+                                        pt.y,
+                                    );
+                                    if let Some(top_hit) = ray_intersect_single_entry(
+                                        step_origin,
+                                        Vec3::NEG_Y,
+                                        autostep_max_h + 0.22,
+                                        entry,
+                                    ) {
+                                        if top_hit.normal.y >= max_slope_cos
+                                            && top_hit.point.y >= feet_y - 0.05
+                                            && top_hit.point.y <= feet_y + autostep_max_h
+                                        {
+                                            center.y = top_hit.point.y + center_y_offset;
+                                            stepped_up = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !stepped_up {
+                                let push_dir = if horiz_normal != Vec3::ZERO {
+                                    horiz_normal
+                                } else if entry.is_non_walkable_wall && config.map.canyon.enabled {
+                                    let eps = 0.8_f32;
+                                    let gx = canyon_edge_distance(&config.map.canyon, center.x + eps, center.z)
+                                        - canyon_edge_distance(&config.map.canyon, center.x - eps, center.z);
+                                    let gz = canyon_edge_distance(&config.map.canyon, center.x, center.z + eps)
+                                        - canyon_edge_distance(&config.map.canyon, center.x, center.z - eps);
+                                    Vec3::new(gx, 0.0, gz).normalize_or_zero()
                                 } else {
-                                    wall_hit.penetration + nudge
+                                    Vec3::ZERO
                                 };
-                                center += push_dir * push_amt;
-                                any_wall_push = true;
+                                if push_dir != Vec3::ZERO {
+                                    let push_amt = if entry.is_non_walkable_wall && horiz_normal == Vec3::ZERO {
+                                        0.18_f32
+                                    } else {
+                                        wall_hit.penetration + nudge
+                                    };
+                                    center += push_dir * push_amt;
+                                    any_wall_push = true;
+                                }
                             }
                         }
-                    }
-                }
+                        true
+                    },
+                );
 
                 if !any_wall_push {
                     break;
@@ -8665,37 +8948,45 @@ impl CustomPhysicsWorld {
         let inside_depressed_zone = elev_zone_center.is_some_and(|y| y < -0.15);
         let inside_canyon_carve = canyon_h_center < -0.15;
 
-        for offset in &footprint_offsets {
-            let ray_origin = Vec3::new(
-                center.x + offset.x,
-                feet_y + ray_start_offset,
-                center.z + offset.y,
-            );
-            for entry in &self.static_colliders {
+        let probe_pad = probe_r + 0.25;
+        self.visit_nearby_colliders(
+            center.x - probe_pad,
+            center.x + probe_pad,
+            center.z - probe_pad,
+            center.z + probe_pad,
+            |entry| {
                 if entry.disabled || entry.is_non_walkable_wall || !soldier_groups.interacts_with(entry.groups) {
-                    continue;
+                    return true;
                 }
                 if (inside_canyon_carve || inside_depressed_zone) && entry.bounding_radius > 200.0 {
-                    continue;
+                    return true;
                 }
-                let dx = ray_origin.x - entry.translation.x;
-                let dz = ray_origin.z - entry.translation.z;
-                if dx * dx + dz * dz > (entry.bounding_radius + 0.2).powi(2) {
-                    continue;
-                }
+                for offset in &footprint_offsets {
+                    let ray_origin = Vec3::new(
+                        center.x + offset.x,
+                        feet_y + ray_start_offset,
+                        center.z + offset.y,
+                    );
+                    let dx = ray_origin.x - entry.translation.x;
+                    let dz = ray_origin.z - entry.translation.z;
+                    if dx * dx + dz * dz > (entry.bounding_radius + 0.2).powi(2) {
+                        continue;
+                    }
 
-                if let Some(hit) =
-                    ray_intersect_single_entry(ray_origin, Vec3::NEG_Y, max_down_dist, entry)
-                {
-                    if hit.normal.y >= max_slope_cos && hit.point.y <= feet_y + autostep_max_h + 0.06
+                    if let Some(hit) =
+                        ray_intersect_single_entry(ray_origin, Vec3::NEG_Y, max_down_dist, entry)
                     {
-                        highest_walkable_y = Some(
-                            highest_walkable_y.map_or(hit.point.y, |prev| prev.max(hit.point.y)),
-                        );
+                        if hit.normal.y >= max_slope_cos && hit.point.y <= feet_y + autostep_max_h + 0.06
+                        {
+                            highest_walkable_y = Some(
+                                highest_walkable_y.map_or(hit.point.y, |prev| prev.max(hit.point.y)),
+                            );
+                        }
                     }
                 }
-            }
-        }
+                true
+            },
+        );
 
         // ۳. اعمال گرانش، بستر دره عمیق و شناوری روی سطح آب دره
         let mut adjusted_walkable_y = highest_walkable_y;
@@ -8768,50 +9059,58 @@ impl CustomPhysicsWorld {
             }
         }
 
-        for entry in &self.static_colliders {
-            if entry.disabled || !soldier_groups.interacts_with(entry.groups) {
-                continue;
-            }
-            if inside_canyon_carve && entry.bounding_radius > 200.0 {
-                continue;
-            }
-            let max_r = entry.bounding_radius + half_seg + eff_radius;
-            if center.distance_squared(entry.translation) > max_r * max_r {
-                continue;
-            }
-            for &oy in &sample_offsets_y {
-                let sphere_pos = center + Vec3::Y * oy;
-                if let Some(contact) = sphere_vs_static_collider(sphere_pos, eff_radius, entry) {
-                    if contact.normal.y >= max_slope_cos {
-                        if !entry.is_non_walkable_wall && oy <= -half_seg * 0.5 && contact.penetration > 0.0 {
-                            center.y += contact.normal.y * contact.penetration;
-                            grounded = true;
-                        }
-                    } else {
-                        let cur_feet_y = center.y - center_y_offset;
-                        // از درزهای ناچیز کف زمین (اختلاف ارتفاع زیر 15 سانتی‌متر در کره پایینی) صرف‌نظر کن تا کاراکتر گیر نکند
-                        if oy < 0.0 && contact.contact_point.y <= cur_feet_y + autostep_max_h {
-                            continue;
-                        }
-                        let horiz_normal = Vec3::new(contact.normal.x, 0.0, contact.normal.z)
-                            .normalize_or_zero();
-                        if horiz_normal != Vec3::ZERO {
-                            center += horiz_normal * (contact.penetration + nudge);
-                        } else if entry.is_non_walkable_wall && config.map.canyon.enabled {
-                            let eps = 0.8_f32;
-                            let gx = canyon_edge_distance(&config.map.canyon, center.x + eps, center.z)
-                                - canyon_edge_distance(&config.map.canyon, center.x - eps, center.z);
-                            let gz = canyon_edge_distance(&config.map.canyon, center.x, center.z + eps)
-                                - canyon_edge_distance(&config.map.canyon, center.x, center.z - eps);
-                            let inward_dir = Vec3::new(gx, 0.0, gz).normalize_or_zero();
-                            if inward_dir != Vec3::ZERO {
-                                center += inward_dir * 0.18;
+        let final_pad = half_seg + eff_radius + 0.5;
+        self.visit_nearby_colliders(
+            center.x - final_pad,
+            center.x + final_pad,
+            center.z - final_pad,
+            center.z + final_pad,
+            |entry| {
+                if entry.disabled || !soldier_groups.interacts_with(entry.groups) {
+                    return true;
+                }
+                if inside_canyon_carve && entry.bounding_radius > 200.0 {
+                    return true;
+                }
+                let max_r = entry.bounding_radius + half_seg + eff_radius;
+                if center.distance_squared(entry.translation) > max_r * max_r {
+                    return true;
+                }
+                for &oy in &sample_offsets_y {
+                    let sphere_pos = center + Vec3::Y * oy;
+                    if let Some(contact) = sphere_vs_static_collider(sphere_pos, eff_radius, entry) {
+                        if contact.normal.y >= max_slope_cos {
+                            if !entry.is_non_walkable_wall && oy <= -half_seg * 0.5 && contact.penetration > 0.0 {
+                                center.y += contact.normal.y * contact.penetration;
+                                grounded = true;
+                            }
+                        } else {
+                            let cur_feet_y = center.y - center_y_offset;
+                            // از درزهای ناچیز کف زمین (اختلاف ارتفاع زیر 15 سانتی‌متر در کره پایینی) صرف‌نظر کن تا کاراکتر گیر نکند
+                            if oy < 0.0 && contact.contact_point.y <= cur_feet_y + autostep_max_h {
+                                continue;
+                            }
+                            let horiz_normal = Vec3::new(contact.normal.x, 0.0, contact.normal.z)
+                                .normalize_or_zero();
+                            if horiz_normal != Vec3::ZERO {
+                                center += horiz_normal * (contact.penetration + nudge);
+                            } else if entry.is_non_walkable_wall && config.map.canyon.enabled {
+                                let eps = 0.8_f32;
+                                let gx = canyon_edge_distance(&config.map.canyon, center.x + eps, center.z)
+                                    - canyon_edge_distance(&config.map.canyon, center.x - eps, center.z);
+                                let gz = canyon_edge_distance(&config.map.canyon, center.x, center.z + eps)
+                                    - canyon_edge_distance(&config.map.canyon, center.x, center.z - eps);
+                                let inward_dir = Vec3::new(gx, 0.0, gz).normalize_or_zero();
+                                if inward_dir != Vec3::ZERO {
+                                    center += inward_dir * 0.18;
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
+                true
+            },
+        );
 
         (center, grounded)
     }
@@ -8827,11 +9126,10 @@ fn ray_intersect_canyon(
     if !canyon.enabled || max_toi <= 0.0 {
         return None;
     }
-    if origin.y > 0.5 && unit_dir.y >= 0.0 {
+    let limit_t = max_toi.min(240.0);
+    if origin.y > 0.5 && (origin.y + unit_dir.y * limit_t) > 0.5 {
         return None;
     }
-
-    let limit_t = max_toi.min(240.0);
     let step = 0.65_f32;
     let mut prev_t = 0.0_f32;
     let mut prev_p = origin;
@@ -11658,13 +11956,13 @@ impl SharedFogOfWar {
                 src_pos,
                 config.map.fow_stand_eye_height,
                 src_range * struct_mult,
-                96,
+                64,
             );
         }
         let creep_range = config.creeps.vision_range * creep_mult;
         let creep_eye = config.creeps.hitbox_height * 0.85;
         for &c_pos in allied_creeps {
-            self.reveal_from_source_with_eye(config, c_pos, creep_eye, creep_range, 96);
+            self.reveal_from_source_with_eye(config, c_pos, creep_eye, creep_range, 48);
         }
     }
 
@@ -18388,7 +18686,7 @@ fn spawn_server_environment_colliders_system(mut commands: Commands, config: Res
     }
 }
 
-/// همگام‌سازی لیست کولایدرهای ثابت نقشه با CustomPhysicsWorld در ابتدای هر تیک فیزیک
+/// همگام‌سازی هوشمند لیست کولایدرهای ثابت نقشه و شبکه مکانی فقط هنگام تغییر واقعی (حذف کلون ۶۰Hz در کلاینت و سرور)
 fn sync_static_colliders_to_world_system(
     config: Res<GameConfig>,
     mut physics_world: ResMut<CustomPhysicsWorld>,
@@ -18402,15 +18700,49 @@ fn sync_static_colliders_to_world_system(
         Has<ColliderDisabled>,
         Option<&PhysicsMountain>,
     )>,
+    changed_static: Query<
+        (),
+        (
+            With<CustomRigidBody>,
+            With<CustomCollider>,
+            Or<(
+                Added<CustomCollider>,
+                Changed<Transform>,
+                Changed<CustomCollider>,
+                Added<ColliderDisabled>,
+            )>,
+        ),
+    >,
+    mut removed_disabled: RemovedComponents<ColliderDisabled>,
+    mut last_fixed_count: Local<usize>,
 ) {
+    let had_removed_disabled = removed_disabled.read().next().is_some();
+    let current_fixed_count = static_query
+        .iter()
+        .filter(|(_, _, body, ..)| **body == CustomRigidBody::Fixed)
+        .count();
+
+    if !physics_world.static_colliders.is_empty()
+        && changed_static.is_empty()
+        && !had_removed_disabled
+        && current_fixed_count == *last_fixed_count
+    {
+        return;
+    }
+    *last_fixed_count = current_fixed_count;
+
     physics_world.static_colliders.clear();
-    physics_world.canyon = if config.map.canyon.enabled {
-        Some(config.map.canyon.clone())
-    } else {
-        None
-    };
-    physics_world.elevation_zones = config.map.elevation_zones.clone();
-    physics_world.custom_stairs = config.map.custom_stairs.clone();
+    if physics_world.canyon.is_none() && config.map.canyon.enabled {
+        physics_world.canyon = Some(config.map.canyon.clone());
+    } else if !config.map.canyon.enabled {
+        physics_world.canyon = None;
+    }
+    if physics_world.elevation_zones.len() != config.map.elevation_zones.len() {
+        physics_world.elevation_zones = config.map.elevation_zones.clone();
+    }
+    if physics_world.custom_stairs.len() != config.map.custom_stairs.len() {
+        physics_world.custom_stairs = config.map.custom_stairs.clone();
+    }
     for (entity, tf, body, collider, mat, groups, disabled, mtn_opt) in &static_query {
         if *body != CustomRigidBody::Fixed {
             continue;
@@ -18429,6 +18761,7 @@ fn sync_static_colliders_to_world_system(
             is_non_walkable_wall: mtn_opt.is_some_and(|m| m.id.starts_with("mtn_canyon_")),
         });
     }
+    physics_world.rebuild_spatial_grid();
 }
 
 /// گام شبیه‌سازی موتور فیزیک اختصاصی (حرکت کپسول کاراکتر + اجسام دینامیک نارنجک/پوکه/ذرات)
@@ -18479,6 +18812,15 @@ fn step_custom_physics_simulation_system(
 
         for (entity, mut tf, mut vel, collider, props, groups, mut grenade_opt) in &mut dynamic_query {
             if grenade_opt.as_ref().is_some_and(|g| g.impacted_pos.is_some()) {
+                continue;
+            }
+            if grenade_opt.is_none()
+                && vel.linear.length_squared() < 0.04
+                && vel.angular.length_squared() < 0.25
+                && tf.translation.y < 0.15
+            {
+                vel.linear = Vec3::ZERO;
+                vel.angular = Vec3::ZERO;
                 continue;
             }
 
@@ -18568,58 +18910,66 @@ fn step_custom_physics_simulation_system(
             tf.translation += step_vec;
 
             let mut grenade_impacted = false;
-            for entry in &physics_world.static_colliders {
-                if entry.disabled || !groups.interacts_with(entry.groups) {
-                    continue;
-                }
-                // داخل دره حفرشده، صفحه صاف زمین سطح ۰ نباید مانع سقوط نارنجک به داخل رودخانه شود
-                if entry.bounding_radius > 200.0 {
-                    let in_canyon = physics_world.canyon.as_ref().is_some_and(|c| {
-                        canyon_sample_height(c, tf.translation.x, tf.translation.z) < -0.15
-                    });
-                    let in_depressed = sample_elevation_zones_height(
-                        &physics_world.elevation_zones,
-                        tf.translation.x,
-                        tf.translation.z,
-                    )
-                    .is_some_and(|y| y < -0.15);
-                    if in_canyon || in_depressed {
-                        continue;
+            let dyn_pad = radius + 0.25;
+            physics_world.visit_nearby_colliders(
+                tf.translation.x - dyn_pad,
+                tf.translation.x + dyn_pad,
+                tf.translation.z - dyn_pad,
+                tf.translation.z + dyn_pad,
+                |entry| {
+                    if entry.disabled || !groups.interacts_with(entry.groups) {
+                        return true;
                     }
-                }
-                let max_r = entry.bounding_radius + radius;
-                if tf.translation.distance_squared(entry.translation) > max_r * max_r {
-                    continue;
-                }
-
-                if let Some(contact) = sphere_vs_static_collider(tf.translation, radius, entry) {
-                    if let Some(ref mut g) = grenade_opt {
-                        let impact_pt = tf.translation + contact.normal * (contact.penetration - radius);
-                        tf.translation = impact_pt;
-                        vel.linear = Vec3::ZERO;
-                        vel.angular = Vec3::ZERO;
-                        g.impacted_pos = Some(impact_pt);
-                        grenade_impacted = true;
-                        break;
-                    }
-
-                    tf.translation += contact.normal * contact.penetration;
-                    let vn = vel.linear.dot(contact.normal);
-                    if vn < 0.0 {
-                        let combined_restitution = props.restitution.max(entry.material.restitution);
-                        let combined_friction =
-                            0.5 * (props.friction + entry.material.friction);
-                        let normal_vel = contact.normal * vn;
-                        let tangent_vel = vel.linear - normal_vel;
-                        vel.linear = tangent_vel * (1.0 - combined_friction * 0.35).clamp(0.0, 1.0)
-                            - normal_vel * combined_restitution;
-
-                        if contact.normal.y > 0.7 && vel.linear.y.abs() < 0.25 {
-                            vel.linear.y = 0.0;
+                    // داخل دره حفرشده، صفحه صاف زمین سطح ۰ نباید مانع سقوط نارنجک به داخل رودخانه شود
+                    if entry.bounding_radius > 200.0 {
+                        let in_canyon = physics_world.canyon.as_ref().is_some_and(|c| {
+                            canyon_sample_height(c, tf.translation.x, tf.translation.z) < -0.15
+                        });
+                        let in_depressed = sample_elevation_zones_height(
+                            &physics_world.elevation_zones,
+                            tf.translation.x,
+                            tf.translation.z,
+                        )
+                        .is_some_and(|y| y < -0.15);
+                        if in_canyon || in_depressed {
+                            return true;
                         }
                     }
-                }
-            }
+                    let max_r = entry.bounding_radius + radius;
+                    if tf.translation.distance_squared(entry.translation) > max_r * max_r {
+                        return true;
+                    }
+
+                    if let Some(contact) = sphere_vs_static_collider(tf.translation, radius, entry) {
+                        if let Some(ref mut g) = grenade_opt {
+                            let impact_pt = tf.translation + contact.normal * (contact.penetration - radius);
+                            tf.translation = impact_pt;
+                            vel.linear = Vec3::ZERO;
+                            vel.angular = Vec3::ZERO;
+                            g.impacted_pos = Some(impact_pt);
+                            grenade_impacted = true;
+                            return false;
+                        }
+
+                        tf.translation += contact.normal * contact.penetration;
+                        let vn = vel.linear.dot(contact.normal);
+                        if vn < 0.0 {
+                            let combined_restitution = props.restitution.max(entry.material.restitution);
+                            let combined_friction =
+                                0.5 * (props.friction + entry.material.friction);
+                            let normal_vel = contact.normal * vn;
+                            let tangent_vel = vel.linear - normal_vel;
+                            vel.linear = tangent_vel * (1.0 - combined_friction * 0.35).clamp(0.0, 1.0)
+                                - normal_vel * combined_restitution;
+
+                            if contact.normal.y > 0.7 && vel.linear.y.abs() < 0.25 {
+                                vel.linear.y = 0.0;
+                            }
+                        }
+                    }
+                    true
+                },
+            );
 
             if grenade_impacted {
                 continue;
@@ -28843,10 +29193,9 @@ fn shared_authoritative_react_system(
             }
             world.laser_hit_pos = final_laser_hit;
         }
-        // در مسابقات چندنفره (۵v۵)، پخش‌کردن محاسبه کامل مه جنگ روی ۳ تیک (۲۰Hz) بار CPU سرور را ۳ برابر کاهش می‌دهد
-        let should_update_fow = world.players.len() <= 2
-            || world.tick <= 2
-            || (world.tick as usize + world.active_slot) % 3 == 0;
+        // پخش محاسبه کامل مه جنگ روی ۴ تیک (۱۵Hz) در تمام حالت‌ها (از جمله Demo Hero و ۵v۵) بار CPU سرور را ۴ برابر کاهش می‌دهد
+        let should_update_fow = world.tick <= 2
+            || (world.tick as usize + world.active_slot) % 4 == 0;
         if should_update_fow {
         if let Some(hero) = config.heroes.get(world.hero_index) {
             let hero_pos = world.soldier_pos;
@@ -30397,7 +30746,7 @@ fn step_lane_creeps_system(
         .iter()
         .map(|p| (p.hero_team, p.courier_pos, p.courier_is_dead))
         .collect();
-    let turret_snap: Vec<(TeamId, Vec3, f32, f32, bool)> = world
+    let turret_snap: Vec<(TeamId, Vec3, f32, f32, bool, u8)> = world
         .turrets
         .iter()
         .enumerate()
@@ -30405,7 +30754,7 @@ fn step_lane_creeps_system(
             let td = &config.map.turrets[i];
             let s = td.model_transform.scale_vec();
             let world_r = td.base_radius * s.x.max(s.z);
-            (t.team, t.pos, world_r, t.height, t.is_dead)
+            (t.team, t.pos, world_r, t.height, t.is_dead, t.tier)
         })
         .collect();
     let barracks_snap: Vec<(TeamId, Vec3, f32, f32, bool, bool)> = world
@@ -30718,7 +31067,7 @@ fn step_lane_creeps_system(
                 }
             }
             if !is_neutral {
-                for &(t_team, t_pos, t_rad, t_height, t_dead) in &turret_snap {
+                for &(t_team, t_pos, t_rad, t_height, t_dead, _t_tier) in &turret_snap {
                     if t_team == my_team || t_dead {
                         continue;
                     }
@@ -31252,7 +31601,27 @@ fn step_lane_creeps_system(
             // ب) حرکت در امتداد Waypointهای لاین و پس از آن پیشروی مستقیم به سمت ساختمان اصلی (Ancient) دشمن
             let mut move_target_opt: Option<(Vec3, f32)> = None;
             if world.creeps[idx].waypoint_index == usize::MAX {
-                if let Some(&(_a_team, a_pos, a_rad, _a_h, _a_dead, _a_invuln)) = ancient_snap
+                // تا زمانی که هر یک از ۲ تاور Tier 4 جلوی ساختمان اصلی دشمن زنده باشد،
+                // سربازهای لاین (از هر لاینی که وارد بیس شده باشند) ابتدا به سمت نزدیک‌ترین تاور Tier 4 زنده می‌روند
+                // و تنها پس از نابودی هر دو تاور Tier 4 به سراغ ساختمان Ancient می‌روند.
+                let mut nearest_t4: Option<(Vec3, f32, f32)> = None;
+                for &(t_team, t_pos, t_rad, _t_h, t_dead, t_tier) in &turret_snap {
+                    if t_team == my_team || t_dead || t_tier < 4 {
+                        continue;
+                    }
+                    let d_sq = Vec2::new(t_pos.x - my_pos.x, t_pos.z - my_pos.z).length_squared();
+                    if nearest_t4.map_or(true, |(_, _, best_d_sq)| d_sq < best_d_sq) {
+                        nearest_t4 = Some((t_pos, t_rad, d_sq));
+                    }
+                }
+
+                if let Some((t_pos, t_rad, _)) = nearest_t4 {
+                    let to_t4 = Vec3::new(t_pos.x - my_pos.x, 0.0, t_pos.z - my_pos.z);
+                    let stop_dist = t_rad + c_stats.collider_radius + 0.85;
+                    if to_t4.length() > stop_dist {
+                        move_target_opt = Some((to_t4, to_t4.length()));
+                    }
+                } else if let Some(&(_a_team, a_pos, a_rad, _a_h, _a_dead, _a_invuln)) = ancient_snap
                     .iter()
                     .find(|&&(a_team, _, _, _, a_dead, _)| a_team != my_team && !a_dead)
                 {
@@ -31337,7 +31706,7 @@ fn step_lane_creeps_system(
 
                     // اگر Waypoint روی مرکز یک تاور یا مانع باشد، شعاع رسیدن به Waypoint بزرگ‌تر می‌شود تا سرباز پشت آن گیر نکند
                     let mut reach_dist = config.creeps.waypoint_reach_dist;
-                    for &(_t_team, t_pos, t_rad, _t_h, t_dead) in &turret_snap {
+                    for &(_t_team, t_pos, t_rad, _t_h, t_dead, _t_tier) in &turret_snap {
                         if !t_dead && Vec2::new(wp_pos.x - t_pos.x, wp_pos.z - t_pos.z).length() <= t_rad + 2.0 {
                             reach_dist = reach_dist.max(t_rad + c_stats.collider_radius + 1.5);
                         }
@@ -31385,7 +31754,7 @@ fn step_lane_creeps_system(
                 if dist_wp > 0.01 {
                     let mut dir = to_wp / dist_wp;
                     // هدایت نرم به طرفین هنگام نزدیک شدن به بدنه تاور
-                    for &(_t_team, t_pos, t_rad, _t_h, t_dead) in &turret_snap {
+                    for &(_t_team, t_pos, t_rad, _t_h, t_dead, _t_tier) in &turret_snap {
                         if t_dead || (my_pos.y - t_pos.y).abs() > 3.0 {
                             continue;
                         }
@@ -31622,7 +31991,7 @@ fn step_lane_creeps_system(
         }
 
         // جلوگیری از ورود و گیر افتادن سربازان پشت پایه تاورها (به همراه لغزش مماسی دور تاور)
-        for &(_t_team, t_pos, t_rad, _t_h, t_dead) in &turret_snap {
+        for &(_t_team, t_pos, t_rad, _t_h, t_dead, _t_tier) in &turret_snap {
             if t_dead || (world.creeps[idx].pos.y - t_pos.y).abs() > 3.0 {
                 continue;
             }

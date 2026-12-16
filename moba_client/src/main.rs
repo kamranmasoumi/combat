@@ -6756,6 +6756,8 @@ fn client_receive_snapshot_and_sync_system(
         prediction.latest_hero_scale = snap.hero.hero_scale;
         prediction.latest_move_speed_multiplier = Some(snap.hero.move_speed / config.soldier.run_speed.max(0.1));
         prediction.latest_authoritative_feet_pos = Some(snap.soldier_pos);
+        let rtt_secs = (net.client.rtt() as f64).clamp(0.0, 0.5);
+        hud_sync.fixed_history.pending_server_feet = Some((snap.soldier_pos, rtt_secs));
         hud_sync.pause_state.0 = snap.pause.clone();
         if hud_sync.spectator.is_spectator {
             hud_sync.telemetry.tick_gaps_window.clear();
@@ -7198,16 +7200,32 @@ fn client_receive_snapshot_and_sync_system(
         } else {
             target_feet_pos
         };
-        let y_alpha = (1.0 - (-22.0 * time.delta_secs()).exp()).clamp(0.0, 1.0);
-        let smooth_y = soldier_vis_tf.translation.y.lerp(interp_pos.y, y_alpha);
-        let smoothed_pos = Vec3::new(interp_pos.x, smooth_y, interp_pos.z);
+        let dt_vis = time.delta_secs().min(0.05);
+        let err_decay = (-16.0 * dt_vis).exp();
+        hud_sync.fixed_history.visual_error_offset *= err_decay;
+        if hud_sync.fixed_history.visual_error_offset.length_squared() < 1e-6 {
+            hud_sync.fixed_history.visual_error_offset = Vec3::ZERO;
+        }
+        let target_vis_pos = interp_pos + hud_sync.fixed_history.visual_error_offset;
+        let y_alpha = (1.0 - (-22.0 * dt_vis).exp()).clamp(0.0, 1.0);
+        let smooth_y = soldier_vis_tf.translation.y.lerp(target_vis_pos.y, y_alpha);
+        let smoothed_pos = Vec3::new(target_vis_pos.x, smooth_y, target_vis_pos.z);
         render_state.soldier_pos = smoothed_pos;
         soldier_vis_tf.translation = smoothed_pos;
-        orient_soldier_towards(
-            &mut soldier_vis_tf,
-            render_state.soldier_facing_dir,
-            config.physics.orient_min_dir_sq,
+
+        // چرخش نرم (Slerp) هیرو محلی به جای پرش لحظه‌ای در هر اسنپ‌شات سرور
+        let flat_facing = Vec3::new(
+            render_state.soldier_facing_dir.x,
+            0.0,
+            render_state.soldier_facing_dir.z,
         );
+        if flat_facing.length_squared() > config.physics.orient_min_dir_sq {
+            let target_rot = Transform::IDENTITY
+                .looking_to(-flat_facing.normalize(), Vec3::Y)
+                .rotation;
+            let rot_alpha = (1.0 - (-24.0 * dt_vis).exp()).clamp(0.0, 1.0);
+            soldier_vis_tf.rotation = soldier_vis_tf.rotation.slerp(target_rot, rot_alpha);
+        }
     }
 }
 
@@ -7268,27 +7286,30 @@ fn spawn_fx_from_server_event(
                 dir: shot_dir,
                 vfx_source,
             });
+            let is_hero_shot = matches!(source, moba_shared::ShotAudioSource::Hero { .. });
             audio_q.0.push(ClientAudioEvent::ShotFired {
                 pos: muzzle_pos,
                 source,
             });
 
-            let right_dir = shot_dir.cross(Vec3::Y).normalize_or_zero();
-            let r1 = render_state.next_fx_rand();
-            let r2 = render_state.next_fx_rand();
-            let rx = render_state.next_fx_rand();
-            let ry = render_state.next_fx_rand();
-            let rz = render_state.next_fx_rand();
-
-            let shell_pos = muzzle_pos - shot_dir * 0.25;
-            let shell_lin_vel =
-                right_dir * (2.2 + r1 * 1.5) + Vec3::Y * (2.4 + r2 * 1.2) - shot_dir * 0.6;
-            let shell_ang_vel = Vec3::new(rx * 18.0, ry * 18.0, rz * 18.0);
-
-            // پوکه فیزیکی فقط نزدیک قاب دوربین اسپاون شود تا در ۵v۵ فشار بی‌مورد به CPU/فیزیک نیاید
-            if Vec2::new(muzzle_pos.x - cam_focus_pos.x, muzzle_pos.z - cam_focus_pos.z).length_squared()
-                <= 42.0 * 42.0
+            // پوکه فیزیکی فقط برای تیراندازی هیروها و نزدیک قاب دوربین اسپاون شود تا درگیری سربازان لاین دهها جسم فیزیکی نسازد
+            if is_hero_shot
+                && Vec2::new(muzzle_pos.x - cam_focus_pos.x, muzzle_pos.z - cam_focus_pos.z)
+                    .length_squared()
+                    <= 42.0 * 42.0
             {
+                let right_dir = shot_dir.cross(Vec3::Y).normalize_or_zero();
+                let r1 = render_state.next_fx_rand();
+                let r2 = render_state.next_fx_rand();
+                let rx = render_state.next_fx_rand();
+                let ry = render_state.next_fx_rand();
+                let rz = render_state.next_fx_rand();
+
+                let shell_pos = muzzle_pos - shot_dir * 0.25;
+                let shell_lin_vel =
+                    right_dir * (2.2 + r1 * 1.5) + Vec3::Y * (2.4 + r2 * 1.2) - shot_dir * 0.6;
+                let shell_ang_vel = Vec3::new(rx * 18.0, ry * 18.0, rz * 18.0);
+
                 commands.spawn((
                     Mesh3d(shared_fx.shell_mesh.clone()),
                     MeshMaterial3d(shared_fx.shell_mat.clone()),
@@ -7447,8 +7468,9 @@ fn spawn_fx_from_server_event(
             audio_q.0.push(ClientAudioEvent::LastHitGold);
             let coin_mat = shared_fx.coin_mat.clone();
             let coin_mesh = shared_fx.coin_mesh.clone();
-            for i in 0..config.fx.coin_burst_count {
-                let angle = (i as f32) * (std::f32::consts::TAU / config.fx.coin_burst_count.max(1) as f32)
+            let coin_count = config.fx.coin_burst_count.min(6);
+            for i in 0..coin_count {
+                let angle = (i as f32) * (std::f32::consts::TAU / coin_count.max(1) as f32)
                     + render_state.next_fx_rand() * 0.4;
                 let spd = 2.2 + render_state.next_fx_rand() * 2.0;
                 let vel = Vec3::new(angle.cos() * spd, 3.6 + render_state.next_fx_rand() * 2.2, angle.sin() * spd);
@@ -9085,6 +9107,7 @@ fn soldier_animation_player_system(
     time: Res<Time>,
     config: Res<GameConfig>,
     hero_hud: Res<LatestHeroSnapshot>,
+    prediction: Res<ClientPhysicsPredictionState>,
     mut render_state: ResMut<ClientRenderState>,
     anim_assets: Option<Res<SoldierAnimationAssets>>,
     mut lower_query: Query<
@@ -9199,22 +9222,27 @@ fn soldier_animation_player_system(
     } else {
         "idle"
     };
-    // اندازه‌گیری سرعت افقی لحظه‌ای واقعی کاراکتر روی زمین (برای حذف Foot-Sliding در شتاب‌گیری، ترمز، اسلو و باف‌ها)
+    // استفاده از سرعت تحلیلی پیش‌بینی‌شده (move_vel_xz) برای حذف کامل نوسان سرعت انیمیشن ناشی از مشتق مکانی/جیتر dt
     let dt = time.delta_secs();
     if dt > 1e-4 {
-        let delta_xz = Vec2::new(
-            render_state.soldier_pos.x - render_state.prev_soldier_pos.x,
-            render_state.soldier_pos.z - render_state.prev_soldier_pos.z,
-        );
-        let dist_xz = delta_xz.length();
-        // نادیده گرفتن تلپورت‌های ناگهانی (فاصله بیش از 10 متر در یک فریم)
-        if dist_xz < 10.0 {
-            let inst_speed = dist_xz / dt;
-            let smooth_alpha =
-                (1.0 - (-config.animations.locomotion_speed_smoothing_hz * dt).exp()).clamp(0.0, 1.0);
-            render_state.smoothed_ground_speed_xz +=
-                (inst_speed - render_state.smoothed_ground_speed_xz) * smooth_alpha;
-        }
+        let target_speed = if !prediction.traversal_active && !prediction.is_dead && !prediction.is_paused {
+            prediction.move_vel_xz.length()
+        } else {
+            let delta_xz = Vec2::new(
+                render_state.soldier_pos.x - render_state.prev_soldier_pos.x,
+                render_state.soldier_pos.z - render_state.prev_soldier_pos.z,
+            );
+            let dist_xz = delta_xz.length();
+            if dist_xz < 10.0 {
+                dist_xz / dt
+            } else {
+                render_state.smoothed_ground_speed_xz
+            }
+        };
+        let smooth_alpha =
+            (1.0 - (-config.animations.locomotion_speed_smoothing_hz * dt).exp()).clamp(0.0, 1.0);
+        render_state.smoothed_ground_speed_xz +=
+            (target_speed - render_state.smoothed_ground_speed_xz) * smooth_alpha;
     }
     render_state.prev_soldier_pos = render_state.soldier_pos;
 
@@ -10494,6 +10522,7 @@ fn fog_of_war_update_system(
     config: Res<GameConfig>,
     mut fow: ResMut<FogOfWarState>,
     mut images: ResMut<Assets<Image>>,
+    mut upload_accum: Local<f32>,
 ) {
     let dt = time.delta_secs().min(0.1);
     if dt <= 1e-5 {
@@ -10505,6 +10534,7 @@ fn fog_of_war_update_system(
     }
 
     let total = FOW_GRID_W * FOW_GRID_H;
+    let was_dirty = fow.target_dirty;
     if fow.target_dirty {
         let exp_a = config.map.fog_explored_alpha;
         let unexp_a = config.map.fog_unexplored_alpha;
@@ -10582,7 +10612,18 @@ fn fog_of_war_update_system(
 
     if !any_changed {
         fow.is_fading = false;
-        return;
+        // اگر در فریم‌های قبلی آپلود به تعویق افتاده بود، فریم پایانی حتماً به GPU ارسال شود
+        if *upload_accum <= 0.0 {
+            return;
+        }
+        *upload_accum = 0.0;
+    } else {
+        *upload_accum += dt;
+        // محدودسازی آپلود تکسچر RGBA مه جنگ به ~۳۰ هرتز (جلوگیری از قفل باس GPU در هر فریم)
+        if !was_dirty && *upload_accum < 0.033 {
+            return;
+        }
+        *upload_accum = 0.0;
     }
 
     let fog_handle = fow.fog_image.clone();
@@ -10679,8 +10720,8 @@ fn optimize_tree_shadows_system(
                     mat.alpha_mode = AlphaMode::Mask(0.45);
                     mat.double_sided = true;
                     mat.cull_mode = None;
-                    // عبور نرم نور خورشید از میان برگ‌ها برای حس زنده و طبیعی
-                    mat.diffuse_transmission = mat.diffuse_transmission.max(0.18);
+                    // غیرفعال‌سازی diffuse_transmission روی ۳۵۷ درخت برای حذف رندرپس اضافه Transmissive در هر فریم
+                    mat.diffuse_transmission = 0.0;
                 }
             }
         };
@@ -10746,6 +10787,7 @@ fn occlusion_transparency_system(
         With<CanyonTerrainVisualMarker>,
     >,
     mut terrain_cutout_materials: ResMut<Assets<TerrainCutoutMaterial>>,
+    mut edge_mat_pool: Local<Vec<Handle<OcclusionEdgeMaterial>>>,
 ) {
     let Ok(cam_gtf) = camera_query.single() else {
         return;
@@ -10817,8 +10859,11 @@ fn occlusion_transparency_system(
                 state.progress = state.progress + (goal - state.progress) * fade_speed;
 
                 if !is_blocking && state.progress <= 0.025 {
-                    // بازگردانی Handle اصلی اشتراکی برای حفظ کامل GPU Instancing
+                    // بازگردانی Handle اصلی اشتراکی برای حفظ کامل GPU Instancing + بازیافت متریال لبه در Pool
                     let orig = state.original_handle.clone();
+                    if edge_mat_pool.len() < 64 {
+                        edge_mat_pool.push(state.edge_handle.clone());
+                    }
                     commands
                         .entity(ent)
                         .remove::<MeshMaterial3d<OcclusionEdgeMaterial>>()
@@ -10843,19 +10888,25 @@ fn occlusion_transparency_system(
                     if let Some(orig_mat) = materials.get(&std_comp.0) {
                         let lin = orig_mat.base_color.to_linear();
                         let init_progress = fade_speed;
-                        let edge_handle = edge_materials.add(OcclusionEdgeMaterial {
-                            uniforms: OcclusionEdgeUniforms {
-                                base_color: Vec4::new(lin.red, lin.green, lin.blue, lin.alpha),
-                                edge_color,
-                                params: Vec4::new(
-                                    init_progress,
-                                    config.camera.occlusion_edge_threshold,
-                                    now_secs,
-                                    0.0,
-                                ),
-                                camera_pos: Vec4::new(cam_pos.x, cam_pos.y, cam_pos.z, 1.0),
-                            },
-                        });
+                        let edge_uniforms = OcclusionEdgeUniforms {
+                            base_color: Vec4::new(lin.red, lin.green, lin.blue, lin.alpha),
+                            edge_color,
+                            params: Vec4::new(
+                                init_progress,
+                                config.camera.occlusion_edge_threshold,
+                                now_secs,
+                                0.0,
+                            ),
+                            camera_pos: Vec4::new(cam_pos.x, cam_pos.y, cam_pos.z, 1.0),
+                        };
+                        let edge_handle = if let Some(reused) = edge_mat_pool.pop() {
+                            if let Some(mut m) = edge_materials.get_mut(&reused) {
+                                m.uniforms = edge_uniforms;
+                            }
+                            reused
+                        } else {
+                            edge_materials.add(OcclusionEdgeMaterial { uniforms: edge_uniforms })
+                        };
                         let orig_handle = std_comp.0.clone();
                         commands
                             .entity(ent)
@@ -16429,6 +16480,7 @@ fn sync_lane_creeps_system(
         &mut MeshMaterial3d<StandardMaterial>,
         Option<&CreepSavedMaterial>,
     )>,
+    mut hover_mat_cache: Local<HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>>,
 ) {
     // ۱. ساخت تدریجی گراف انیمیشن برای هر مدل سرباز (تیم Dawn، تیم Dusk و تمام انواع سربازان کمپ‌های جنگلی)
     res.creep_anim_cache.build_pending(
@@ -16535,7 +16587,11 @@ fn sync_lane_creeps_system(
         if let Some(team_anim) = res.creep_anim_cache.graphs.get(anim_key) {
             if !vis_comp.rig_bound {
                 let mut found_player = false;
+                let is_lane_creep = cs.creep_type_id.is_none();
                 for desc in children_query.iter_descendants(root_ent) {
+                    if is_lane_creep && mat_mesh_query.contains(desc) {
+                        commands.entity(desc).insert(NotShadowCaster);
+                    }
                     if let Ok((cp_opt, graph_opt)) = player_check_query.get(desc) {
                         found_player = true;
                         let needs_bind = cp_opt.is_none()
@@ -16574,10 +16630,20 @@ fn sync_lane_creeps_system(
                 if should_highlight {
                     if saved_opt.is_none() {
                         let orig_h = mat_comp.0.clone();
-                        if let Some(mut cloned) = res.materials.get(&orig_h).cloned() {
+                        let orig_id = orig_h.id();
+                        let highlighted_h = if let Some(cached) = hover_mat_cache.get(&orig_id) {
+                            Some(cached.clone())
+                        } else if let Some(mut cloned) = res.materials.get(&orig_h).cloned() {
                             cloned.emissive = LinearRgba::new(tint.0, tint.1, tint.2, 1.0);
                             cloned.base_color = cloned.base_color.mix(&Color::srgb(1.0, 0.35, 0.30), 0.35);
-                            mat_comp.0 = res.materials.add(cloned);
+                            let added = res.materials.add(cloned);
+                            hover_mat_cache.insert(orig_id, added.clone());
+                            Some(added)
+                        } else {
+                            None
+                        };
+                        if let Some(hl) = highlighted_h {
+                            mat_comp.0 = hl;
                             commands.entity(ent).insert(CreepSavedMaterial(orig_h));
                         }
                     }
@@ -21101,27 +21167,127 @@ struct FixedSoldierTransformHistory {
     prev_feet: Vec3,
     curr_feet: Vec3,
     initialized: bool,
+    predicted_ring: std::collections::VecDeque<(f64, Vec3)>,
+    visual_error_offset: Vec3,
+    pending_server_feet: Option<(Vec3, f64)>,
 }
 
 fn client_reconcile_fixed_system(
+    real_time: Res<Time<Real>>,
     config: Res<GameConfig>,
     prediction: Res<ClientPhysicsPredictionState>,
+    mut history: ResMut<FixedSoldierTransformHistory>,
     mut soldier_phys_q: Query<&mut Transform, With<PhysicsSoldier>>,
 ) {
-    let Some(auth_feet) = prediction.latest_authoritative_feet_pos else {
+    let Some((auth_feet, rtt_secs)) = history.pending_server_feet.take() else {
         return;
     };
-    if let Ok(mut phys_tf) = soldier_phys_q.single_mut() {
-        reconcile_soldier_physics_pos(
-            &mut phys_tf,
-            auth_feet,
-            prediction.latest_hero_scale,
-            &config,
-        );
+    let Ok(mut phys_tf) = soldier_phys_q.single_mut() else {
+        return;
+    };
+
+    let y_off = config.physics.soldier_capsule_center_y * prediction.latest_hero_scale;
+    let auth_capsule_pos = Vec3::new(auth_feet.x, auth_feet.y + y_off, auth_feet.z);
+    let curr_pred_feet = Vec3::new(
+        phys_tf.translation.x,
+        phys_tf.translation.y - y_off,
+        phys_tf.translation.z,
+    );
+
+    // در حالت مرگ، پاز، پایان بازی یا traversal (زیپ‌لاین/اسلاید/پرش سرور-محور)، فیزیک به سرور می‌چسبد
+    if prediction.traversal_active
+        || prediction.is_dead
+        || prediction.is_paused
+        || prediction.match_ended
+    {
+        let dist = curr_pred_feet.distance(auth_feet);
+        if dist > config.physics.position_reconcile_snap_dist {
+            phys_tf.translation = auth_capsule_pos;
+            history.prev_feet = auth_feet;
+            history.curr_feet = auth_feet;
+            history.visual_error_offset = Vec3::ZERO;
+            history.predicted_ring.clear();
+        } else {
+            let prev_t = phys_tf.translation;
+            phys_tf.translation = phys_tf
+                .translation
+                .lerp(auth_capsule_pos, config.physics.position_reconcile_lerp_factor);
+            let corr = phys_tf.translation - prev_t;
+            history.prev_feet += corr;
+            history.curr_feet += corr;
+            history.visual_error_offset = (history.visual_error_offset - corr).clamp_length_max(1.2);
+        }
+        return;
+    }
+
+    let is_moving = prediction.move_vel_xz.length_squared() > 0.04;
+    if is_moving && !history.predicted_ring.is_empty() {
+        let now_secs = real_time.elapsed_secs_f64();
+        let target_t = now_secs - rtt_secs * 0.5;
+        let min_t = now_secs - rtt_secs - 0.08;
+
+        // مقایسه موقعیت سرور با تاریخچه پیش‌بینی‌شده در زمان RTT/2 (جلوگیری از عقب‌کشیدن کاراکتر به‌خاطر پینگ!)
+        let mut best_hist = curr_pred_feet;
+        let mut best_score = f32::INFINITY;
+        for &(ts, hist_pos) in &history.predicted_ring {
+            if ts < min_t {
+                continue;
+            }
+            let d_xz = Vec2::new(auth_feet.x - hist_pos.x, auth_feet.z - hist_pos.z).length();
+            let dt_pen = ((ts - target_t).abs() as f32) * 0.35;
+            let score = d_xz + dt_pen;
+            if score < best_score {
+                best_score = score;
+                best_hist = hist_pos;
+            }
+        }
+
+        let err = auth_feet - best_hist;
+        let err_xz = Vec2::new(err.x, err.z).length();
+        let err_y = err.y.abs();
+
+        if curr_pred_feet.distance(auth_feet) > config.physics.position_reconcile_snap_dist.max(2.5)
+            && err_xz > 1.5
+        {
+            // تلپورت، بلینک یا ناک‌بک شدید واقعی از سمت سرور
+            phys_tf.translation = auth_capsule_pos;
+            history.prev_feet = auth_feet;
+            history.curr_feet = auth_feet;
+            history.visual_error_offset = Vec3::ZERO;
+            history.predicted_ring.clear();
+        } else if err_xz > 0.14 || err_y > 0.25 {
+            // فقط در صورت اختلاف واقعی (مثلاً برخورد با هیروی دشمن یا اسلو ناگهانی)، اصلاح ملایم + جبران بصری نرم
+            let corr = err * 0.22;
+            phys_tf.translation += corr;
+            history.prev_feet += corr;
+            history.curr_feet += corr;
+            history.visual_error_offset = (history.visual_error_offset - corr).clamp_length_max(1.2);
+            for (_, hpos) in &mut history.predicted_ring {
+                *hpos += corr;
+            }
+        }
+    } else {
+        // حالت ایستاده: هم‌ترازی دقیق و بدون پرش با موقعیت نهایی سرور
+        let err = auth_feet - curr_pred_feet;
+        let dist = err.length();
+        if dist > config.physics.position_reconcile_snap_dist {
+            phys_tf.translation = auth_capsule_pos;
+            history.prev_feet = auth_feet;
+            history.curr_feet = auth_feet;
+            history.visual_error_offset = Vec3::ZERO;
+            history.predicted_ring.clear();
+        } else if dist > 0.03 {
+            let corr = err * 0.30;
+            phys_tf.translation += corr;
+            history.prev_feet += corr;
+            history.curr_feet += corr;
+            history.visual_error_offset = (history.visual_error_offset - corr).clamp_length_max(1.2);
+        }
     }
 }
 
 fn record_soldier_fixed_transform_system(
+    real_time: Res<Time<Real>>,
     config: Res<GameConfig>,
     hero_hud: Res<LatestHeroSnapshot>,
     mut history: ResMut<FixedSoldierTransformHistory>,
@@ -21143,6 +21309,10 @@ fn record_soldier_fixed_transform_system(
     } else {
         history.prev_feet = history.curr_feet;
         history.curr_feet = feet;
+    }
+    history.predicted_ring.push_back((real_time.elapsed_secs_f64(), feet));
+    while history.predicted_ring.len() > 64 {
+        history.predicted_ring.pop_front();
     }
 }
 

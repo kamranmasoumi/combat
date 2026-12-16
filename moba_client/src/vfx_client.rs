@@ -1561,6 +1561,14 @@ struct VfxMaterialPool {
     free_flash_mats: Vec<Handle<MuzzleFlashMaterial>>,
     free_ring_mats: Vec<Handle<ShockwaveRingMaterial>>,
     free_blood_mats: Vec<Handle<BloodSplatterMaterial>>,
+    free_fireball_mats: Vec<Handle<ExplosionFireballMaterial>>,
+    free_water_exp_mats: Vec<Handle<WaterExplosionMaterial>>,
+    free_soul_orb_mats: Vec<Handle<SoulOrbMaterial>>,
+    free_soul_orb_burst_mats: Vec<Handle<SoulOrbBurstMaterial>>,
+    free_snow_track_mats: Vec<Handle<SnowGroundTrackMaterial>>,
+    free_snow_spray_mats: Vec<Handle<SnowSprayMaterial>>,
+    free_terrain_track_mats: Vec<Handle<TerrainActionTrackMaterial>>,
+    free_terrain_spray_mats: Vec<Handle<TerrainActionSprayMaterial>>,
 }
 
 // سقف‌های VFX و Poolها تماماً از config.performance خوانده می‌شوند (بدون هیچ مقدار پیش‌فرض کدنویسی‌شده).
@@ -3551,8 +3559,8 @@ fn process_vfx_events_system(
                 let spawn_pos = pos + forward * 0.16;
 
                 let is_hero_shot = matches!(vfx_source, BulletVfxSource::Hero { .. });
-                // لایه ۱: دود سر لوله تفنگ (Hanabi با سقف همزمانی برای جلوگیری از دراپ در درگیری شلوغ)
-                if active_hanabi < max_active_hanabi && (is_hero_shot || active_hanabi < max_active_hanabi / 2) {
+                // لایه ۱: دود سر لوله تفنگ (Hanabi فقط برای شلیک هیروها جهت جلوگیری از Churn بافر GPU در نبرد سربازها)
+                if is_hero_shot && active_hanabi < max_active_hanabi {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(handles.muzzle_smoke.clone()),
@@ -3827,6 +3835,7 @@ fn process_vfx_events_system(
                             MeshMaterial3d(handles.rock_chunk_mat.clone()),
                             Transform::from_translation(pos + Vec3::Y * 0.12)
                                 .with_scale(Vec3::splat(sc)),
+                            NotShadowCaster,
                             RockDebrisChunk {
                                 velocity: vel,
                                 angular_vel: ang_vel,
@@ -3838,7 +3847,8 @@ fn process_vfx_events_system(
                     }
                 }
                 let is_hero_impact = matches!(vfx_source, BulletVfxSource::Hero { .. });
-                if active_hanabi < max_active_hanabi && (is_hero_impact || active_hanabi < max_active_hanabi * 2 / 3) {
+                let allow_hanabi_impact = is_hero_impact;
+                if allow_hanabi_impact && active_hanabi < max_active_hanabi {
                     active_hanabi += 1;
                     commands.spawn((
                         ParticleEffect::new(effect_h),
@@ -3931,8 +3941,13 @@ fn process_vfx_events_system(
                     let dir_flat = Vec3::new(bullet_dir.x, 0.0, bullet_dir.z).normalize_or_zero();
                     let base_dir = if dir_flat == Vec3::ZERO { Vec3::Z } else { dir_flat };
 
-                    // ۱. ذرات فیزیکی خون در هوا (جهت‌دار همراه با پراکندگی تصادفی)
-                    for _ in 0..bs.air_droplet_count {
+                    // ۱. ذرات فیزیکی خون در هوا فقط برای شلیک هیروها (حذف ۳۰۰+ جسم فیزیکی دینامیک در ثانیه هنگام درگیری سربازان و تاورها)
+                    let droplet_count = if is_hero_impact {
+                        bs.air_droplet_count.min(4)
+                    } else {
+                        0
+                    };
+                    for _ in 0..droplet_count {
                         let r1 = next_vfx_rand(&mut rng_seed);
                         let r2 = next_vfx_rand(&mut rng_seed);
                         let r3 = next_vfx_rand(&mut rng_seed);
@@ -3954,9 +3969,16 @@ fn process_vfx_events_system(
                         ));
                     }
 
-                    // ۲. لکه‌های ارگانیک و نامنظم خون روی زمین با شیدر vfx_blood_splatter.wesl
+                    // ۲. لکه‌های ارگانیک و نامنظم خون روی زمین با شیدر vfx_blood_splatter.wesl (محدودشده برای سربازان)
                     let span = (bs.decal_count_max - bs.decal_count_min + 1).max(1);
-                    let count = bs.decal_count_min + ((next_vfx_rand(&mut rng_seed) * span as f32) as u32).min(span - 1);
+                    let raw_count = bs.decal_count_min + ((next_vfx_rand(&mut rng_seed) * span as f32) as u32).min(span - 1);
+                    let count = if is_hero_impact {
+                        raw_count.min(3)
+                    } else if active_decals < max_active_blood_decals / 2 {
+                        1
+                    } else {
+                        0
+                    };
                     let ground_y = (pos.y - 0.85).max(0.03);
                     for i in 0..count {
                         let r_ang = next_vfx_rand(&mut rng_seed) * std::f32::consts::TAU;
@@ -4053,13 +4075,19 @@ fn process_vfx_events_system(
                         },
                     ));
 
-                    let fb_mat = mats.fireball_materials.add(ExplosionFireballMaterial {
-                        uniforms: ExplosionFireballUniforms {
-                            core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
-                            edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
-                            params: Vec4::new(0.0, ge.fireball_bloom_intensity * 0.65, seed, 0.0),
-                        },
-                    });
+                    let fb_uniforms = ExplosionFireballUniforms {
+                        core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
+                        edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
+                        params: Vec4::new(0.0, ge.fireball_bloom_intensity * 0.65, seed, 0.0),
+                    };
+                    let fb_mat = if let Some(reused) = pool.free_fireball_mats.pop() {
+                        if let Some(mut m) = mats.fireball_materials.get_mut(&reused) {
+                            m.uniforms = fb_uniforms;
+                        }
+                        reused
+                    } else {
+                        mats.fireball_materials.add(ExplosionFireballMaterial { uniforms: fb_uniforms })
+                    };
                     let max_r = (aoe_radius * 0.42).clamp(1.2, 3.6);
                     commands.spawn((
                         Mesh3d(handles.fireball_sphere_mesh.clone()),
@@ -4114,14 +4142,20 @@ fn process_vfx_events_system(
 
                 if in_water {
                     let surface_pos = Vec3::new(pos.x, water_y, pos.z);
-                    // ۱. فواره آب با شیدر vfx_water_explosion.wesl
-                    let w_mat = mats.water_exp_materials.add(WaterExplosionMaterial {
-                        uniforms: WaterExplosionUniforms {
-                            core_color: Vec4::new(ge.water_core_rgb.0, ge.water_core_rgb.1, ge.water_core_rgb.2, 1.0),
-                            foam_color: Vec4::new(ge.water_foam_rgb.0, ge.water_foam_rgb.1, ge.water_foam_rgb.2, 1.0),
-                            params: Vec4::new(0.0, ge.water_bloom_intensity, seed, 0.0),
-                        },
-                    });
+                    // ۱. فواره آب با شیدر vfx_water_explosion.wesl (بازیافت از Pool)
+                    let w_uniforms = WaterExplosionUniforms {
+                        core_color: Vec4::new(ge.water_core_rgb.0, ge.water_core_rgb.1, ge.water_core_rgb.2, 1.0),
+                        foam_color: Vec4::new(ge.water_foam_rgb.0, ge.water_foam_rgb.1, ge.water_foam_rgb.2, 1.0),
+                        params: Vec4::new(0.0, ge.water_bloom_intensity, seed, 0.0),
+                    };
+                    let w_mat = if let Some(reused) = pool.free_water_exp_mats.pop() {
+                        if let Some(mut m) = mats.water_exp_materials.get_mut(&reused) {
+                            m.uniforms = w_uniforms;
+                        }
+                        reused
+                    } else {
+                        mats.water_exp_materials.add(WaterExplosionMaterial { uniforms: w_uniforms })
+                    };
                     commands.spawn((
                         Mesh3d(handles.water_geyser_mesh.clone()),
                         MeshMaterial3d(w_mat.clone()),
@@ -4196,14 +4230,20 @@ fn process_vfx_events_system(
                         (ge.fireball_core_rgb, ge.fireball_edge_rgb, ge.fireball_bloom_intensity)
                     };
 
-                    // ۱. گنبد انفجار یا پاشش AOE با رنگ اختصاصی سلاح یا نارنجک
-                    let fb_mat = mats.fireball_materials.add(ExplosionFireballMaterial {
-                        uniforms: ExplosionFireballUniforms {
-                            core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
-                            edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
-                            params: Vec4::new(0.0, bloom_val, seed, 0.0),
-                        },
-                    });
+                    // ۱. گنبد انفجار یا پاشش AOE با رنگ اختصاصی سلاح یا نارنجک (بازیافت از Pool)
+                    let fb_uniforms = ExplosionFireballUniforms {
+                        core_color: Vec4::new(core_rgb.0, core_rgb.1, core_rgb.2, 1.0),
+                        edge_color: Vec4::new(edge_rgb.0, edge_rgb.1, edge_rgb.2, 1.0),
+                        params: Vec4::new(0.0, bloom_val, seed, 0.0),
+                    };
+                    let fb_mat = if let Some(reused) = pool.free_fireball_mats.pop() {
+                        if let Some(mut m) = mats.fireball_materials.get_mut(&reused) {
+                            m.uniforms = fb_uniforms;
+                        }
+                        reused
+                    } else {
+                        mats.fireball_materials.add(ExplosionFireballMaterial { uniforms: fb_uniforms })
+                    };
                     commands.spawn((
                         Mesh3d(handles.fireball_sphere_mesh.clone()),
                         MeshMaterial3d(fb_mat.clone()),
@@ -4340,14 +4380,20 @@ fn process_vfx_events_system(
                 let seed = next_vfx_rand(&mut rng_seed) * 50.0;
                 let scale = intensity.clamp(1.0, 3.0);
 
-                // ۱. فواره و تاج آب با شیدر vfx_water_explosion.wesl
-                let w_mat = mats.water_exp_materials.add(WaterExplosionMaterial {
-                    uniforms: WaterExplosionUniforms {
-                        core_color: Vec4::new(ge.water_core_rgb.0, ge.water_core_rgb.1, ge.water_core_rgb.2, 1.0),
-                        foam_color: Vec4::new(ge.water_foam_rgb.0, ge.water_foam_rgb.1, ge.water_foam_rgb.2, 1.0),
-                        params: Vec4::new(0.0, ge.water_bloom_intensity * 0.72, seed, 0.0),
-                    },
-                });
+                // ۱. فواره و تاج آب با شیدر vfx_water_explosion.wesl (بازیافت از Pool)
+                let w_uniforms = WaterExplosionUniforms {
+                    core_color: Vec4::new(ge.water_core_rgb.0, ge.water_core_rgb.1, ge.water_core_rgb.2, 1.0),
+                    foam_color: Vec4::new(ge.water_foam_rgb.0, ge.water_foam_rgb.1, ge.water_foam_rgb.2, 1.0),
+                    params: Vec4::new(0.0, ge.water_bloom_intensity * 0.72, seed, 0.0),
+                };
+                let w_mat = if let Some(reused) = pool.free_water_exp_mats.pop() {
+                    if let Some(mut m) = mats.water_exp_materials.get_mut(&reused) {
+                        m.uniforms = w_uniforms;
+                    }
+                    reused
+                } else {
+                    mats.water_exp_materials.add(WaterExplosionMaterial { uniforms: w_uniforms })
+                };
                 commands.spawn((
                     Mesh3d(handles.water_geyser_mesh.clone()),
                     MeshMaterial3d(w_mat.clone()),
@@ -4673,6 +4719,14 @@ fn cleanup_ingame_vfx_on_exit_system(
     states.material_pool.free_flash_mats.clear();
     states.material_pool.free_ring_mats.clear();
     states.material_pool.free_blood_mats.clear();
+    states.material_pool.free_fireball_mats.clear();
+    states.material_pool.free_water_exp_mats.clear();
+    states.material_pool.free_soul_orb_mats.clear();
+    states.material_pool.free_soul_orb_burst_mats.clear();
+    states.material_pool.free_snow_track_mats.clear();
+    states.material_pool.free_snow_spray_mats.clear();
+    states.material_pool.free_terrain_track_mats.clear();
+    states.material_pool.free_terrain_spray_mats.clear();
     states.prewarm_state.did_spawn = false;
     for ent in &hero_vfx.extra_cleanup_q {
         safe_despawn(&mut commands, ent);
@@ -4917,6 +4971,9 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = frac;
         }
         if fb.timer.is_finished() {
+            if pool.free_fireball_mats.len() < 32 {
+                pool.free_fireball_mats.push(fb.mat_handle.clone());
+            }
             safe_despawn(&mut commands, ent);
         }
     }
@@ -4932,6 +4989,9 @@ fn update_vfx_lifetimes_system(
             mat.uniforms.params.x = frac;
         }
         if we.timer.is_finished() {
+            if pool.free_water_exp_mats.len() < 32 {
+                pool.free_water_exp_mats.push(we.mat_handle.clone());
+            }
             safe_despawn(&mut commands, ent);
         }
     }
@@ -10034,12 +10094,28 @@ struct BulletShaderPrewarmDummy {
     frames_left: u8,
 }
 
+#[derive(SystemParam)]
+struct PrewarmExtraVfxMaterials<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    trail_mats: ResMut<'w, Assets<BulletTrailMaterial>>,
+    flash_mats: ResMut<'w, Assets<MuzzleFlashMaterial>>,
+    ring_mats: ResMut<'w, Assets<ShockwaveRingMaterial>>,
+    blood_mats: ResMut<'w, Assets<BloodSplatterMaterial>>,
+    soul_orb_mats: ResMut<'w, Assets<SoulOrbMaterial>>,
+    soul_burst_mats: ResMut<'w, Assets<SoulOrbBurstMaterial>>,
+    snow_track_mats: ResMut<'w, Assets<SnowGroundTrackMaterial>>,
+    snow_spray_mats: ResMut<'w, Assets<SnowSprayMaterial>>,
+    terrain_track_mats: ResMut<'w, Assets<TerrainActionTrackMaterial>>,
+    terrain_spray_mats: ResMut<'w, Assets<TerrainActionSprayMaterial>>,
+}
+
 fn prewarm_bullet_vfx_shaders_system(
     mut commands: Commands,
     mut prewarm_state: ResMut<BulletShaderPrewarmState>,
     registry: Res<BulletVfxRegistry>,
     cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
     mut dummy_q: Query<(Entity, &mut BulletShaderPrewarmDummy)>,
+    mut extra: PrewarmExtraVfxMaterials,
 ) {
     for (ent, mut d) in &mut dummy_q {
         if d.frames_left == 0 {
@@ -10063,6 +10139,105 @@ fn prewarm_bullet_vfx_shaders_system(
         tf,
         BulletShaderPrewarmDummy { frames_left: 3 },
     );
+
+    // پیش‌کامپایل شیدرهای WESL پرکاربرد (Soul Orb، تیراندازی، برف و زمین) در ابتدای بازی برای حذف لگ اولین فریم
+    let tiny_mesh = extra.meshes.add(Plane3d::default().mesh().size(0.1, 0.1));
+    let dummy_comp = BulletShaderPrewarmDummy { frames_left: 3 };
+
+    let trail_m = extra.trail_mats.add(BulletTrailMaterial {
+        uniforms: BulletTrailUniforms {
+            core_color: Vec4::ONE,
+            wave_color: Vec4::ONE,
+            params: Vec4::ZERO,
+            style_params: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(trail_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let flash_m = extra.flash_mats.add(MuzzleFlashMaterial {
+        uniforms: MuzzleFlashUniforms {
+            core_color: Vec4::ONE,
+            edge_color: Vec4::ONE,
+            params: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(flash_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let ring_m = extra.ring_mats.add(ShockwaveRingMaterial {
+        uniforms: ShockwaveUniforms {
+            core_color: Vec4::ONE,
+            edge_color: Vec4::ONE,
+            params: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(ring_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let blood_m = extra.blood_mats.add(BloodSplatterMaterial {
+        uniforms: BloodSplatterUniforms {
+            core_color: Vec4::ONE,
+            edge_color: Vec4::ONE,
+            params: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(blood_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let orb_m = extra.soul_orb_mats.add(SoulOrbMaterial {
+        uniforms: SoulOrbUniforms {
+            core_color: Vec4::ONE,
+            rim_color: Vec4::ONE,
+            params: Vec4::new(0.0, 1.0, 0.0, 1.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(orb_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let burst_m = extra.soul_burst_mats.add(SoulOrbBurstMaterial {
+        uniforms: SoulOrbBurstUniforms {
+            color_primary: Vec4::ONE,
+            color_core: Vec4::ONE,
+            params: Vec4::new(0.0, 0.0, 1.0, 0.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(burst_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let st_m = extra.snow_track_mats.add(SnowGroundTrackMaterial {
+        uniforms: SnowGroundTrackUniforms {
+            rim_color: Vec4::ONE,
+            shadow_color: Vec4::ONE,
+            params: Vec4::ZERO,
+            meta: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(st_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let ss_m = extra.snow_spray_mats.add(SnowSprayMaterial {
+        uniforms: SnowSprayUniforms {
+            core_color: Vec4::ONE,
+            shadow_color: Vec4::ONE,
+            params: Vec4::ZERO,
+            meta: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(ss_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let tt_m = extra.terrain_track_mats.add(TerrainActionTrackMaterial {
+        uniforms: TerrainActionTrackUniforms {
+            primary_color: Vec4::ONE,
+            secondary_color: Vec4::ONE,
+            params: Vec4::ZERO,
+            fx_data: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(tt_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let ts_m = extra.terrain_spray_mats.add(TerrainActionSprayMaterial {
+        uniforms: TerrainActionSprayUniforms {
+            core_color: Vec4::ONE,
+            shadow_color: Vec4::ONE,
+            params: Vec4::ZERO,
+            fx_data: Vec4::ZERO,
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh), MeshMaterial3d(ts_m), tf, NotShadowCaster, dummy_comp));
 }
 // =============================================================================
 // AAA WESL Grenade Body + Additive HDR Aura + Flight Trails + Mid-Air Intercept VFX
@@ -10612,6 +10787,7 @@ struct SoulOrbBurstParticle {
     seed: f32,
     stretch_along_vel: bool,
     mat_handle: Handle<SoulOrbBurstMaterial>,
+    owns_mat: bool,
 }
 
 fn cleanup_soul_orb_vfx_on_exit_system(
@@ -10639,8 +10815,10 @@ fn sync_soul_orbs_vfx_system(
     orbs_res: Res<LatestSoulOrbs>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut orb_mats: ResMut<Assets<SoulOrbMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     mut existing_q: Query<(Entity, &SoulOrbVisual, &mut Transform)>,
     mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>)>>,
+    mut present_ids: Local<std::collections::HashSet<u64>>,
 ) {
     let so = &config.creeps.soul_orb;
     let t = time.elapsed_secs();
@@ -10648,13 +10826,13 @@ fn sync_soul_orbs_vfx_system(
     let (sphere_mesh, halo_mesh) = cached_meshes
         .get_or_insert_with(|| {
             (
-                meshes.add(Sphere::new(1.0).mesh().uv(24, 16)),
+                meshes.add(Sphere::new(1.0).mesh().uv(16, 12)),
                 meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
             )
         })
         .clone();
 
-    let mut present_ids = std::collections::HashSet::new();
+    present_ids.clear();
     for (ent, vis, mut tf) in &mut existing_q {
         if let Some(orb) = orbs_res.0.iter().find(|o| o.id == vis.orb_id) {
             present_ids.insert(vis.orb_id);
@@ -10677,7 +10855,10 @@ fn sync_soul_orbs_vfx_system(
                 mat.uniforms.params.y = rem_ratio;
             }
         } else {
-            commands.entity(ent).despawn();
+            if pool.free_soul_orb_mats.len() < 64 {
+                pool.free_soul_orb_mats.push(vis.mat_handle.clone());
+            }
+            safe_despawn(&mut commands, ent);
         }
     }
 
@@ -10690,13 +10871,19 @@ fn sync_soul_orbs_vfx_system(
         }
         let rem_ratio = (orb.remaining_secs / orb.total_secs.max(0.01)).clamp(0.0, 1.0);
 
-        let core_mat = orb_mats.add(SoulOrbMaterial {
-            uniforms: SoulOrbUniforms {
-                core_color: core_col,
-                rim_color: rim_col,
-                params: Vec4::new(t, rem_ratio, 0.0, so.glow_intensity),
-            },
-        });
+        let core_uniforms = SoulOrbUniforms {
+            core_color: core_col,
+            rim_color: rim_col,
+            params: Vec4::new(t, rem_ratio, 0.0, so.glow_intensity),
+        };
+        let core_mat = if let Some(reused) = pool.free_soul_orb_mats.pop() {
+            if let Some(mut m) = orb_mats.get_mut(&reused) {
+                m.uniforms = core_uniforms;
+            }
+            reused
+        } else {
+            orb_mats.add(SoulOrbMaterial { uniforms: core_uniforms })
+        };
         commands.spawn((
             SoulOrbVisual {
                 orb_id: orb.id,
@@ -10706,15 +10893,22 @@ fn sync_soul_orbs_vfx_system(
             Mesh3d(sphere_mesh.clone()),
             MeshMaterial3d(core_mat),
             Transform::from_translation(orb.pos).with_scale(Vec3::splat(so.visual_radius)),
+            NotShadowCaster,
         ));
 
-        let halo_mat = orb_mats.add(SoulOrbMaterial {
-            uniforms: SoulOrbUniforms {
-                core_color: core_col,
-                rim_color: rim_col,
-                params: Vec4::new(t, rem_ratio, 1.0, so.glow_intensity),
-            },
-        });
+        let halo_uniforms = SoulOrbUniforms {
+            core_color: core_col,
+            rim_color: rim_col,
+            params: Vec4::new(t, rem_ratio, 1.0, so.glow_intensity),
+        };
+        let halo_mat = if let Some(reused) = pool.free_soul_orb_mats.pop() {
+            if let Some(mut m) = orb_mats.get_mut(&reused) {
+                m.uniforms = halo_uniforms;
+            }
+            reused
+        } else {
+            orb_mats.add(SoulOrbMaterial { uniforms: halo_uniforms })
+        };
         commands.spawn((
             SoulOrbVisual {
                 orb_id: orb.id,
@@ -10725,6 +10919,7 @@ fn sync_soul_orbs_vfx_system(
             MeshMaterial3d(halo_mat),
             Transform::from_translation(orb.pos)
                 .with_scale(Vec3::splat(so.visual_radius * so.halo_radius_multiplier)),
+            NotShadowCaster,
         ));
     }
 }
@@ -10737,17 +10932,21 @@ fn update_soul_orb_burst_vfx_system(
     mut queue: ResMut<SoulOrbBurstVfxQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut burst_mats: ResMut<Assets<SoulOrbBurstMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     mut particles_q: Query<(Entity, &mut Transform, &mut SoulOrbBurstParticle)>,
     mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>>,
     mut rng_seed: Local<u32>,
 ) {
+    const MAX_ACTIVE_BURST_PARTICLES: usize = 48;
+    const SHARD_MAT_BUCKETS: usize = 4;
+
     let dt = time.delta_secs();
     let so = &config.creeps.soul_orb;
 
     let (sphere_mesh, ring_mesh, shard_mesh) = cached_meshes
         .get_or_insert_with(|| {
             (
-                meshes.add(Sphere::new(1.0).mesh().uv(20, 14)),
+                meshes.add(Sphere::new(1.0).mesh().uv(14, 10)),
                 meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
                 meshes.add(Cuboid::new(0.08, 0.08, 0.34)),
             )
@@ -10766,7 +10965,12 @@ fn update_soul_orb_burst_vfx_system(
         (x as f32) / (u32::MAX as f32)
     };
 
+    let mut active_count = particles_q.iter().count();
+
     for (pos, denied) in queue.0.drain(..) {
+        if active_count >= MAX_ACTIVE_BURST_PARTICLES {
+            continue;
+        }
         let primary_rgb = if denied {
             so.deny_burst_color_rgb
         } else {
@@ -10782,18 +10986,30 @@ fn update_soul_orb_burst_vfx_system(
         let dur = so.burst_duration_secs;
         let glow = so.glow_intensity * 1.25;
 
-        let core_seed = next_f();
-        let core_mat = burst_mats.add(SoulOrbBurstMaterial {
-            uniforms: SoulOrbBurstUniforms {
+        let mut acquire_burst_mat = |mode: f32, seed: f32| -> Handle<SoulOrbBurstMaterial> {
+            let uniforms = SoulOrbBurstUniforms {
                 color_primary: p_vec,
                 color_core: c_vec,
-                params: Vec4::new(0.0, 0.0, glow, core_seed),
-            },
-        });
+                params: Vec4::new(0.0, mode, glow, seed),
+            };
+            if let Some(reused) = pool.free_soul_orb_burst_mats.pop() {
+                if let Some(mut m) = burst_mats.get_mut(&reused) {
+                    m.uniforms = uniforms;
+                }
+                reused
+            } else {
+                burst_mats.add(SoulOrbBurstMaterial { uniforms })
+            }
+        };
+
+        let core_seed = next_f();
+        let core_mat = acquire_burst_mat(0.0, core_seed);
+        active_count += 1;
         commands.spawn((
             Mesh3d(sphere_mesh.clone()),
             MeshMaterial3d(core_mat.clone()),
             Transform::from_translation(pos).with_scale(Vec3::splat(so.visual_radius * 0.9)),
+            NotShadowCaster,
             SoulOrbBurstParticle {
                 timer: Timer::from_seconds(dur * 0.72, TimerMode::Once),
                 vel: Vec3::ZERO,
@@ -10806,6 +11022,7 @@ fn update_soul_orb_burst_vfx_system(
                 seed: core_seed,
                 stretch_along_vel: false,
                 mat_handle: core_mat,
+                owns_mat: true,
             },
         ));
 
@@ -10814,19 +11031,15 @@ fn update_soul_orb_burst_vfx_system(
             Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_y(0.6),
         ] {
             let r_seed = next_f();
-            let ring_mat = burst_mats.add(SoulOrbBurstMaterial {
-                uniforms: SoulOrbBurstUniforms {
-                    color_primary: p_vec,
-                    color_core: c_vec,
-                    params: Vec4::new(0.0, 1.0, glow, r_seed),
-                },
-            });
+            let ring_mat = acquire_burst_mat(1.0, r_seed);
+            active_count += 1;
             commands.spawn((
                 Mesh3d(ring_mesh.clone()),
                 MeshMaterial3d(ring_mat.clone()),
                 Transform::from_translation(pos)
                     .with_rotation(ring_rot)
                     .with_scale(Vec3::splat(so.visual_radius * 1.2)),
+                NotShadowCaster,
                 SoulOrbBurstParticle {
                     timer: Timer::from_seconds(dur * 0.85, TimerMode::Once),
                     vel: Vec3::ZERO,
@@ -10839,58 +11052,72 @@ fn update_soul_orb_burst_vfx_system(
                     seed: r_seed,
                     stretch_along_vel: false,
                     mat_handle: ring_mat,
+                    owns_mat: true,
                 },
             ));
         }
 
-        let speed_span = (so.burst_particle_speed_max - so.burst_particle_speed_min).max(0.1);
-        for _ in 0..so.burst_particle_count {
-            let theta = next_f() * std::f32::consts::TAU;
-            let z = next_f() * 2.0 - 1.0;
-            let r_xy = (1.0 - z * z).max(0.0).sqrt();
-            let dir = Vec3::new(r_xy * theta.cos(), z * 0.85 + 0.35, r_xy * theta.sin())
-                .normalize_or_zero();
-            let spd = so.burst_particle_speed_min + next_f() * speed_span;
-            let p_dur = dur * (0.65 + next_f() * 0.55);
-            let p_scale = 0.75 + next_f() * 0.95;
-            let p_seed = next_f();
-            let shard_mat = burst_mats.add(SoulOrbBurstMaterial {
-                uniforms: SoulOrbBurstUniforms {
-                    color_primary: p_vec,
-                    color_core: c_vec,
-                    params: Vec4::new(0.0, 2.0, glow, p_seed),
-                },
-            });
-            let mut tf = Transform::from_translation(pos + dir * (so.visual_radius * 0.45));
-            if dir.length_squared() > 0.001 {
-                tf.look_to(dir, Vec3::Y);
+        // اشتراک ۴ متریال Poolشده بین ذرات انفجار به جای ۲۴ تخصیص جداگانه GPU در هر گوی
+        let remaining_budget = MAX_ACTIVE_BURST_PARTICLES.saturating_sub(active_count);
+        let shard_count = (so.burst_particle_count as usize).min(10).min(remaining_budget);
+        if shard_count > 0 {
+            let bucket_count = SHARD_MAT_BUCKETS.min(shard_count);
+            let mut bucket_mats: Vec<(Handle<SoulOrbBurstMaterial>, f32, f32)> = Vec::with_capacity(bucket_count);
+            for b in 0..bucket_count {
+                let b_seed = next_f();
+                let b_dur = dur * (0.72 + (b as f32 / bucket_count.max(1) as f32) * 0.38);
+                let b_mat = acquire_burst_mat(2.0, b_seed);
+                bucket_mats.push((b_mat, b_seed, b_dur));
             }
-            tf.scale = Vec3::splat(p_scale);
-            commands.spawn((
-                Mesh3d(shard_mesh.clone()),
-                MeshMaterial3d(shard_mat.clone()),
-                tf,
-                SoulOrbBurstParticle {
-                    timer: Timer::from_seconds(p_dur, TimerMode::Once),
-                    vel: dir * spd,
-                    gravity: so.burst_particle_gravity,
-                    drag: 2.2,
-                    start_scale: Vec3::splat(p_scale),
-                    end_scale: Vec3::splat(0.05),
-                    mode: 2.0,
-                    glow,
-                    seed: p_seed,
-                    stretch_along_vel: true,
-                    mat_handle: shard_mat,
-                },
-            ));
+            let speed_span = (so.burst_particle_speed_max - so.burst_particle_speed_min).max(0.1);
+            for idx in 0..shard_count {
+                let b = idx % bucket_count;
+                let (ref shard_mat, p_seed, p_dur) = bucket_mats[b];
+                let owns_mat = idx < bucket_count;
+                let theta = next_f() * std::f32::consts::TAU;
+                let z = next_f() * 2.0 - 1.0;
+                let r_xy = (1.0 - z * z).max(0.0).sqrt();
+                let dir = Vec3::new(r_xy * theta.cos(), z * 0.85 + 0.35, r_xy * theta.sin())
+                    .normalize_or_zero();
+                let spd = so.burst_particle_speed_min + next_f() * speed_span;
+                let p_scale = 0.75 + next_f() * 0.95;
+                let mut tf = Transform::from_translation(pos + dir * (so.visual_radius * 0.45));
+                if dir.length_squared() > 0.001 {
+                    tf.look_to(dir, Vec3::Y);
+                }
+                tf.scale = Vec3::splat(p_scale);
+                active_count += 1;
+                commands.spawn((
+                    Mesh3d(shard_mesh.clone()),
+                    MeshMaterial3d(shard_mat.clone()),
+                    tf,
+                    NotShadowCaster,
+                    SoulOrbBurstParticle {
+                        timer: Timer::from_seconds(p_dur, TimerMode::Once),
+                        vel: dir * spd,
+                        gravity: so.burst_particle_gravity,
+                        drag: 2.2,
+                        start_scale: Vec3::splat(p_scale),
+                        end_scale: Vec3::splat(0.05),
+                        mode: 2.0,
+                        glow,
+                        seed: p_seed,
+                        stretch_along_vel: true,
+                        mat_handle: shard_mat.clone(),
+                        owns_mat,
+                    },
+                ));
+            }
         }
     }
 
     for (ent, mut tf, mut p) in &mut particles_q {
         p.timer.tick(time.delta());
         if p.timer.is_finished() {
-            commands.entity(ent).despawn();
+            if p.owns_mat && pool.free_soul_orb_burst_mats.len() < 96 {
+                pool.free_soul_orb_burst_mats.push(p.mat_handle.clone());
+            }
+            safe_despawn(&mut commands, ent);
             continue;
         }
         let frac = p.timer.fraction();
@@ -10905,8 +11132,10 @@ fn update_soul_orb_burst_vfx_system(
         if p.stretch_along_vel && p.vel.length_squared() > 0.04 {
             tf.look_to(p.vel.normalize(), Vec3::Y);
         }
-        if let Some(mut mat) = burst_mats.get_mut(&p.mat_handle) {
-            mat.uniforms.params = Vec4::new(frac, p.mode, p.glow, p.seed);
+        if p.owns_mat {
+            if let Some(mut mat) = burst_mats.get_mut(&p.mat_handle) {
+                mat.uniforms.params = Vec4::new(frac, p.mode, p.glow, p.seed);
+            }
         }
     }
 }
@@ -12631,6 +12860,7 @@ fn snow_is_jump_impact_anim(anim_name: &str) -> bool {
 fn spawn_authoritative_snow_ground_track(
     commands: &mut Commands,
     materials: &mut Assets<SnowGroundTrackMaterial>,
+    pool: &mut VfxMaterialPool,
     ground_mesh: &Handle<Mesh>,
     config: &moba_shared::GameConfig,
     snow_amount: f32,
@@ -12648,14 +12878,20 @@ fn spawn_authoritative_snow_ground_track(
     .to_linear();
 
     let prog = (st.age_secs / st.lifetime_secs.max(0.05)).clamp(0.0, 1.0);
-    let mat = materials.add(SnowGroundTrackMaterial {
-        uniforms: SnowGroundTrackUniforms {
-            rim_color: Vec4::new(rim.red, rim.green, rim.blue, 0.92),
-            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, snow_amount),
-            params: Vec4::new(prog, st.seed * 100.0, st.mode as f32, st.side_sign),
-            meta: Vec4::new(0.0, night_blend, s_cfg.sparkle_strength, 0.0),
-        },
-    });
+    let uniforms = SnowGroundTrackUniforms {
+        rim_color: Vec4::new(rim.red, rim.green, rim.blue, 0.92),
+        shadow_color: Vec4::new(shd.red, shd.green, shd.blue, snow_amount),
+        params: Vec4::new(prog, st.seed * 100.0, st.mode as f32, st.side_sign),
+        meta: Vec4::new(0.0, night_blend, s_cfg.sparkle_strength, 0.0),
+    };
+    let mat = if let Some(reused) = pool.free_snow_track_mats.pop() {
+        if let Some(mut m) = materials.get_mut(&reused) {
+            m.uniforms = uniforms;
+        }
+        reused
+    } else {
+        materials.add(SnowGroundTrackMaterial { uniforms })
+    };
 
     commands.spawn((
         SnowGroundTrackEntity {
@@ -12670,6 +12906,7 @@ fn spawn_authoritative_snow_ground_track(
             rotation: Quat::from_rotation_y(st.yaw),
             scale: Vec3::new(st.size_xz.x, 1.0, st.size_xz.y),
         },
+        NotShadowCaster,
     ));
 }
 
@@ -12677,6 +12914,7 @@ fn spawn_authoritative_snow_ground_track(
 fn spawn_snow_spray_particle(
     commands: &mut Commands,
     materials: &mut Assets<SnowSprayMaterial>,
+    pool: &mut VfxMaterialPool,
     quad_mesh: &Handle<Mesh>,
     config: &moba_shared::GameConfig,
     night_blend: f32,
@@ -12708,14 +12946,20 @@ fn spawn_snow_spray_particle(
     )
     .to_linear();
 
-    let mat = materials.add(SnowSprayMaterial {
-        uniforms: SnowSprayUniforms {
-            core_color: Vec4::new(core.red, core.green, core.blue, opacity),
-            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, night_blend),
-            params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
-            meta: Vec4::new(0.0, s_cfg.sparkle_strength, 0.0, 0.0),
-        },
-    });
+    let uniforms = SnowSprayUniforms {
+        core_color: Vec4::new(core.red, core.green, core.blue, opacity),
+        shadow_color: Vec4::new(shd.red, shd.green, shd.blue, night_blend),
+        params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
+        meta: Vec4::new(0.0, s_cfg.sparkle_strength, 0.0, 0.0),
+    };
+    let mat = if let Some(reused) = pool.free_snow_spray_mats.pop() {
+        if let Some(mut m) = materials.get_mut(&reused) {
+            m.uniforms = uniforms;
+        }
+        reused
+    } else {
+        materials.add(SnowSprayMaterial { uniforms })
+    };
 
     commands.spawn((
         SnowSprayParticleEntity {
@@ -12731,6 +12975,7 @@ fn spawn_snow_spray_particle(
         Mesh3d(quad_mesh.clone()),
         MeshMaterial3d(mat),
         Transform::from_translation(pos).with_scale(Vec3::splat(base_size)),
+        NotShadowCaster,
     ));
 }
 
@@ -12745,7 +12990,8 @@ fn update_snow_interaction_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut track_mats: ResMut<Assets<SnowGroundTrackMaterial>>,
     mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
-    mut existing_tracks_q: Query<(Entity, &mut SnowGroundTrackEntity)>,
+    mut pool: ResMut<VfxMaterialPool>,
+    mut existing_tracks_q: Query<(Entity, &mut SnowGroundTrackEntity, &MeshMaterial3d<SnowGroundTrackMaterial>)>,
     existing_particles_q: Query<(), With<SnowSprayParticleEntity>>,
 ) {
     if world_opt
@@ -12759,7 +13005,10 @@ fn update_snow_interaction_vfx_system(
     let si = &s_cfg.interaction;
     if !s_cfg.enabled || !si.enabled || snow_state.snow_amount < si.min_snow_amount {
         inter.players.clear();
-        for (ent, _) in &existing_tracks_q {
+        for (ent, _, mat_h) in &existing_tracks_q {
+            if pool.free_snow_track_mats.len() < 256 {
+                pool.free_snow_track_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
         }
         return;
@@ -12785,12 +13034,15 @@ fn update_snow_interaction_vfx_system(
         seen_ids.insert(st.id, (st.age_secs, st.lifetime_secs));
     }
     let mut spawned_ids: HashSet<u64> = HashSet::with_capacity(auth_tracks.len());
-    for (ent, mut trk) in &mut existing_tracks_q {
+    for (ent, mut trk, mat_h) in &mut existing_tracks_q {
         if let Some(&(age, life)) = seen_ids.get(&trk.track_id) {
             trk.elapsed = age;
             trk.lifetime = life;
             spawned_ids.insert(trk.track_id);
         } else {
+            if pool.free_snow_track_mats.len() < 256 {
+                pool.free_snow_track_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
         }
     }
@@ -12799,6 +13051,7 @@ fn update_snow_interaction_vfx_system(
             spawn_authoritative_snow_ground_track(
                 &mut commands,
                 &mut track_mats,
+                &mut pool,
                 &ground_mesh,
                 &config,
                 snow_amount,
@@ -12884,6 +13137,7 @@ fn update_snow_interaction_vfx_system(
                 spawn_snow_spray_particle(
                     &mut commands,
                     &mut spray_mats,
+                    &mut pool,
                     &quad_mesh,
                     &config,
                     night_blend,
@@ -12933,6 +13187,7 @@ fn update_snow_interaction_vfx_system(
                 spawn_snow_spray_particle(
                     &mut commands,
                     &mut spray_mats,
+                    &mut pool,
                     &quad_mesh,
                     &config,
                     night_blend,
@@ -12983,6 +13238,7 @@ fn update_snow_interaction_vfx_system(
                         spawn_snow_spray_particle(
                             &mut commands,
                             &mut spray_mats,
+                            &mut pool,
                             &quad_mesh,
                             &config,
                             night_blend,
@@ -13045,6 +13301,7 @@ fn update_snow_interaction_vfx_system(
                     spawn_snow_spray_particle(
                         &mut commands,
                         &mut spray_mats,
+                        &mut pool,
                         &quad_mesh,
                         &config,
                         night_blend,
@@ -13083,6 +13340,7 @@ fn animate_snow_interaction_vfx_system(
     camera_q: Query<&GlobalTransform, With<Camera3d>>,
     mut track_mats: ResMut<Assets<SnowGroundTrackMaterial>>,
     mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     mut tracks_q: Query<(Entity, &mut SnowGroundTrackEntity, &MeshMaterial3d<SnowGroundTrackMaterial>)>,
     mut particles_q: Query<(
         Entity,
@@ -13112,6 +13370,9 @@ fn animate_snow_interaction_vfx_system(
     for (ent, mut trk, mat_h) in &mut tracks_q {
         trk.elapsed += dt;
         if trk.elapsed >= trk.lifetime || snow_amount < 0.02 {
+            if pool.free_snow_track_mats.len() < 256 {
+                pool.free_snow_track_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
             continue;
         }
@@ -13127,6 +13388,9 @@ fn animate_snow_interaction_vfx_system(
     for (ent, mut pt, mut tf, mat_h) in &mut particles_q {
         pt.elapsed += dt;
         if pt.elapsed >= pt.lifetime {
+            if pool.free_snow_spray_mats.len() < 256 {
+                pool.free_snow_spray_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
             continue;
         }
@@ -13279,6 +13543,7 @@ impl TerrainActionFxRuntimeState {
 fn spawn_terrain_action_track(
     commands: &mut Commands,
     materials: &mut Assets<TerrainActionTrackMaterial>,
+    pool: &mut VfxMaterialPool,
     ground_mesh: &Handle<Mesh>,
     config: &moba_shared::GameConfig,
     is_rainy: bool,
@@ -13312,14 +13577,20 @@ fn spawn_terrain_action_track(
         0.0
     };
 
-    let mat = materials.add(TerrainActionTrackMaterial {
-        uniforms: TerrainActionTrackUniforms {
-            primary_color: Vec4::new(prim.red, prim.green, prim.blue, 0.90),
-            secondary_color: Vec4::new(sec.red, sec.green, sec.blue, 1.0),
-            params: Vec4::new(0.0, seed, mode, if is_rainy { 1.0 } else { 0.0 }),
-            fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
-        },
-    });
+    let uniforms = TerrainActionTrackUniforms {
+        primary_color: Vec4::new(prim.red, prim.green, prim.blue, 0.90),
+        secondary_color: Vec4::new(sec.red, sec.green, sec.blue, 1.0),
+        params: Vec4::new(0.0, seed, mode, if is_rainy { 1.0 } else { 0.0 }),
+        fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
+    };
+    let mat = if let Some(reused) = pool.free_terrain_track_mats.pop() {
+        if let Some(mut m) = materials.get_mut(&reused) {
+            m.uniforms = uniforms;
+        }
+        reused
+    } else {
+        materials.add(TerrainActionTrackMaterial { uniforms })
+    };
 
     commands.spawn((
         TerrainActionTrackEntity {
@@ -13333,6 +13604,7 @@ fn spawn_terrain_action_track(
             rotation: Quat::from_rotation_y(yaw),
             scale: Vec3::new(size_xz.x, 1.0, size_xz.y),
         },
+        NotShadowCaster,
     ));
 }
 
@@ -13340,6 +13612,7 @@ fn spawn_terrain_action_track(
 fn spawn_terrain_action_spray(
     commands: &mut Commands,
     materials: &mut Assets<TerrainActionSprayMaterial>,
+    pool: &mut VfxMaterialPool,
     quad_mesh: &Handle<Mesh>,
     config: &moba_shared::GameConfig,
     is_rainy: bool,
@@ -13371,14 +13644,20 @@ fn spawn_terrain_action_spray(
     let core = Color::srgb(core_rgb.0, core_rgb.1, core_rgb.2).to_linear();
     let shd = Color::srgb(shd_rgb.0, shd_rgb.1, shd_rgb.2).to_linear();
 
-    let mat = materials.add(TerrainActionSprayMaterial {
-        uniforms: TerrainActionSprayUniforms {
-            core_color: Vec4::new(core.red, core.green, core.blue, opacity),
-            shadow_color: Vec4::new(shd.red, shd.green, shd.blue, 1.0),
-            params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
-            fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
-        },
-    });
+    let uniforms = TerrainActionSprayUniforms {
+        core_color: Vec4::new(core.red, core.green, core.blue, opacity),
+        shadow_color: Vec4::new(shd.red, shd.green, shd.blue, 1.0),
+        params: Vec4::new(0.0, seed, mode, seed * std::f32::consts::TAU),
+        fx_data: Vec4::new(0.0, night_blend, 0.0, 0.0),
+    };
+    let mat = if let Some(reused) = pool.free_terrain_spray_mats.pop() {
+        if let Some(mut m) = materials.get_mut(&reused) {
+            m.uniforms = uniforms;
+        }
+        reused
+    } else {
+        materials.add(TerrainActionSprayMaterial { uniforms })
+    };
 
     commands.spawn((
         TerrainActionSprayEntity {
@@ -13394,6 +13673,7 @@ fn spawn_terrain_action_spray(
         Mesh3d(quad_mesh.clone()),
         MeshMaterial3d(mat),
         Transform::from_translation(pos).with_scale(Vec3::splat(base_size)),
+        NotShadowCaster,
     ));
 }
 
@@ -13410,6 +13690,7 @@ fn update_terrain_action_vfx_system(
     mut meshes: ResMut<Assets<Mesh>>,
     mut track_mats: ResMut<Assets<TerrainActionTrackMaterial>>,
     mut spray_mats: ResMut<Assets<TerrainActionSprayMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     existing_tracks_q: Query<(), With<TerrainActionTrackEntity>>,
     existing_particles_q: Query<(), With<TerrainActionSprayEntity>>,
 ) {
@@ -13495,6 +13776,7 @@ fn update_terrain_action_vfx_system(
             spawn_terrain_action_track(
                 &mut commands,
                 &mut track_mats,
+                &mut pool,
                 &ground_mesh,
                 &config,
                 is_rainy,
@@ -13533,6 +13815,7 @@ fn update_terrain_action_vfx_system(
                 spawn_terrain_action_spray(
                     &mut commands,
                     &mut spray_mats,
+                    &mut pool,
                     &quad_mesh,
                     &config,
                     is_rainy,
@@ -13565,6 +13848,7 @@ fn update_terrain_action_vfx_system(
             spawn_terrain_action_track(
                 &mut commands,
                 &mut track_mats,
+                &mut pool,
                 &ground_mesh,
                 &config,
                 is_rainy,
@@ -13598,6 +13882,7 @@ fn update_terrain_action_vfx_system(
                 spawn_terrain_action_spray(
                     &mut commands,
                     &mut spray_mats,
+                    &mut pool,
                     &quad_mesh,
                     &config,
                     is_rainy,
@@ -13627,6 +13912,7 @@ fn update_terrain_action_vfx_system(
                 spawn_terrain_action_track(
                     &mut commands,
                     &mut track_mats,
+                    &mut pool,
                     &ground_mesh,
                     &config,
                     is_rainy,
@@ -13666,6 +13952,7 @@ fn update_terrain_action_vfx_system(
                         spawn_terrain_action_spray(
                             &mut commands,
                             &mut spray_mats,
+                            &mut pool,
                             &quad_mesh,
                             &config,
                             is_rainy,
@@ -13708,6 +13995,7 @@ fn animate_terrain_action_vfx_system(
     camera_q: Query<&GlobalTransform, With<Camera3d>>,
     mut track_mats: ResMut<Assets<TerrainActionTrackMaterial>>,
     mut spray_mats: ResMut<Assets<TerrainActionSprayMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     mut tracks_q: Query<(Entity, &mut TerrainActionTrackEntity, &MeshMaterial3d<TerrainActionTrackMaterial>)>,
     mut particles_q: Query<(
         Entity,
@@ -13736,6 +14024,9 @@ fn animate_terrain_action_vfx_system(
     for (ent, mut trk, mat_h) in &mut tracks_q {
         trk.elapsed += dt;
         if trk.elapsed >= trk.lifetime {
+            if pool.free_terrain_track_mats.len() < 128 {
+                pool.free_terrain_track_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
             continue;
         }
@@ -13750,6 +14041,9 @@ fn animate_terrain_action_vfx_system(
     for (ent, mut pt, mut tf, mat_h) in &mut particles_q {
         pt.elapsed += dt;
         if pt.elapsed >= pt.lifetime {
+            if pool.free_terrain_spray_mats.len() < 128 {
+                pool.free_terrain_spray_mats.push(mat_h.0.clone());
+            }
             safe_despawn(&mut commands, ent);
             continue;
         }
@@ -13846,6 +14140,7 @@ impl TreeHitShakeVisual {
 fn spawn_tree_snow_falloff_burst(
     commands: &mut Commands,
     spray_mats: &mut Assets<SnowSprayMaterial>,
+    pool: &mut VfxMaterialPool,
     quad_mesh: &Handle<Mesh>,
     config: &moba_shared::GameConfig,
     inter: &mut SnowInteractionRuntimeState,
@@ -13892,6 +14187,7 @@ fn spawn_tree_snow_falloff_burst(
         spawn_snow_spray_particle(
             commands,
             spray_mats,
+            pool,
             quad_mesh,
             config,
             night_blend,
@@ -13975,6 +14271,7 @@ fn spawn_tree_snow_falloff_burst(
         spawn_snow_spray_particle(
             commands,
             spray_mats,
+            pool,
             quad_mesh,
             config,
             night_blend,
@@ -14120,6 +14417,7 @@ fn update_tree_hit_shake_and_snow_system(
     mut tree_impacts: ResMut<TreeImpactQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut spray_mats: ResMut<Assets<SnowSprayMaterial>>,
+    mut pool: ResMut<VfxMaterialPool>,
     existing_particles_q: Query<(), With<SnowSprayParticleEntity>>,
     children_q: Query<&Children>,
     mut mesh_q: Query<(&mut Mesh3d, &GlobalTransform)>,
@@ -14226,6 +14524,7 @@ fn update_tree_hit_shake_and_snow_system(
                             spawn_tree_snow_falloff_burst(
                                 &mut commands,
                                 &mut spray_mats,
+                                &mut pool,
                                 quad_mesh,
                                 &config,
                                 &mut inter,
@@ -14329,6 +14628,7 @@ fn update_tree_hit_shake_and_snow_system(
                     spawn_tree_snow_falloff_burst(
                         &mut commands,
                         &mut spray_mats,
+                        &mut pool,
                         quad_mesh,
                         &config,
                         &mut inter,

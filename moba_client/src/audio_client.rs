@@ -355,6 +355,7 @@ struct AudioRuntimeTimers {
     heartbeat_timer: f32,
     low_hp_duck_factor: f32,
     active_creep_shots_window: usize,
+    active_impact_sounds_window: usize,
     creep_window_timer: f32,
     prev_locomotion: String,
     listener_spawned: bool,
@@ -587,6 +588,7 @@ fn process_audio_events_system(
     if timers.creep_window_timer >= 0.25 {
         timers.creep_window_timer = 0.0;
         timers.active_creep_shots_window = 0;
+        timers.active_impact_sounds_window = 0;
     }
 
     let dt = time.delta_secs();
@@ -691,6 +693,7 @@ fn process_audio_events_system(
                 surface,
                 vfx_source,
             } => {
+                let is_hero_impact = matches!(vfx_source, BulletVfxSource::Hero { .. });
                 if let BulletVfxSource::Hero {
                     hero_id,
                     weapon_kind,
@@ -717,28 +720,36 @@ fn process_audio_events_system(
                         );
                     }
                 }
-                let (list, vol) = match surface {
-                    ImpactSurface::StoneWall => (&a.impact_stone_wall_sounds, a.impact_stone_wall_volume),
-                    ImpactSurface::Tree => (&a.impact_tree_sounds, a.impact_tree_volume),
-                    ImpactSurface::Turret => (&a.impact_turret_sounds, a.impact_turret_volume),
-                    ImpactSurface::Character => (&a.impact_character_sounds, a.impact_character_volume),
-                    ImpactSurface::Building => (&a.impact_building_sounds, a.impact_building_volume),
-                    ImpactSurface::Water => (&a.impact_water_sounds, a.impact_water_volume),
-                };
-                if let Some(path) = pick_random_sound(list, &mut timers, time.elapsed_secs_f64().to_bits()) {
-                    play_spatial_sound(
-                        &mut commands,
-                        &asset_server,
-                        &mut cache,
-                        &settings,
-                        &config,
-                        ctx.listener_pos,
-                        pos,
-                        duck,
-                        AudioCategory::Weapons,
-                        path,
-                        vol,
-                    );
+                let impact_cap = if is_hero_impact { 12 } else { 5 };
+                if timers.active_impact_sounds_window < impact_cap {
+                    timers.active_impact_sounds_window += 1;
+                    let impact_duck = 1.0
+                        / (1.0
+                            + (timers.active_impact_sounds_window.saturating_sub(1) as f32)
+                                * 0.18);
+                    let (list, vol) = match surface {
+                        ImpactSurface::StoneWall => (&a.impact_stone_wall_sounds, a.impact_stone_wall_volume),
+                        ImpactSurface::Tree => (&a.impact_tree_sounds, a.impact_tree_volume),
+                        ImpactSurface::Turret => (&a.impact_turret_sounds, a.impact_turret_volume),
+                        ImpactSurface::Character => (&a.impact_character_sounds, a.impact_character_volume),
+                        ImpactSurface::Building => (&a.impact_building_sounds, a.impact_building_volume),
+                        ImpactSurface::Water => (&a.impact_water_sounds, a.impact_water_volume),
+                    };
+                    if let Some(path) = pick_random_sound(list, &mut timers, time.elapsed_secs_f64().to_bits()) {
+                        play_spatial_sound(
+                            &mut commands,
+                            &asset_server,
+                            &mut cache,
+                            &settings,
+                            &config,
+                            ctx.listener_pos,
+                            pos,
+                            duck,
+                            AudioCategory::Weapons,
+                            path,
+                            vol * impact_duck,
+                        );
+                    }
                 }
             }
             ClientAudioEvent::GrenadeBeep { pos } => {

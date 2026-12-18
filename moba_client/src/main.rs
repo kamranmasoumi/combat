@@ -32,7 +32,7 @@ use moba_shared::{
     custom_stair_physics_bundle, entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
     mountain_physics_bundle, obstacle_physics_bundle, orient_soldier_towards,
     particle_physics_bundle, ramp_physics_bundle, reconcile_soldier_physics_pos,
-    shell_casing_physics_bundle, target_physics_bundle,
+    target_physics_bundle,
     terrain_platform_physics_bundle, tree_physics_bundle, turret_physics_bundle,
     apply_client_cli_overrides, ClientInputCommand, ClientLobbyMessage, CourierOrder, CourierSnapshot, CreepAnimState, CreepSnapshot,
     ClientPhysicsPredictionState, HeroSnapshot, MatchPhase, MatchStateSnapshot,
@@ -629,8 +629,6 @@ struct SharedFxAssets {
     bullet_mat: Handle<StandardMaterial>,
     muzzle_flash_mesh: Handle<Mesh>,
     muzzle_flash_mat: Handle<StandardMaterial>,
-    shell_mesh: Handle<Mesh>,
-    shell_mat: Handle<StandardMaterial>,
     dust_mesh: Handle<Mesh>,
     dust_mat: Handle<StandardMaterial>,
     water_droplet_mesh: Handle<Mesh>,
@@ -1268,7 +1266,19 @@ fn custom_glb_exists(model_path: &str) -> bool {
     if model_path.trim().is_empty() {
         return false;
     }
-    client_assets_dir().join(model_path).is_file()
+    static EXISTS_CACHE: std::sync::OnceLock<std::sync::RwLock<HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    let cache = EXISTS_CACHE.get_or_init(|| std::sync::RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read() {
+        if let Some(&exists) = guard.get(model_path) {
+            return exists;
+        }
+    }
+    let exists = client_assets_dir().join(model_path).is_file();
+    if let Ok(mut guard) = cache.write() {
+        guard.insert(model_path.to_string(), exists);
+    }
+    exists
 }
 
 fn check_glb_exists(label: &str, model_path: &str) -> bool {
@@ -3486,16 +3496,6 @@ fn setup_scene(
             height: 0.28,
         }),
         muzzle_flash_mat: materials.add(StandardMaterial::default()),
-        shell_mesh: meshes.add(Cylinder::new(
-            config.physics.shell_collider_radius,
-            config.physics.shell_collider_half_height * 2.0,
-        )),
-        shell_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.78, 0.25),
-            metallic: 0.9,
-            perceptual_roughness: 0.25,
-            ..default()
-        }),
         dust_mesh: meshes.add(Cuboid::new(0.08, 0.08, 0.08)),
         dust_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(0.55, 0.5, 0.45),
@@ -4876,9 +4876,26 @@ fn sync_electric_beams_visual_system(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline]
+fn camera_focus_xz(cam_pos: Vec3, config: &GameConfig) -> Vec2 {
+    Vec2::new(
+        cam_pos.x - config.camera.offset.0,
+        cam_pos.z - config.camera.offset.2,
+    )
+}
+
+#[inline]
+fn xz_dist_sq(world_pos: Vec3, focus_xz: Vec2) -> f32 {
+    let dx = world_pos.x - focus_xz.x;
+    let dz = world_pos.z - focus_xz.y;
+    dx * dx + dz * dz
+}
+
 fn environment_vfx_and_water_animation_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
+    cam_query: Query<&GlobalTransform, With<MobaCamera>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut swing_wheel_q: Query<(&mut Transform, &SwingPulleyWheel), (Without<FlowingWaterStreak>, Without<CascadingWaterfallSheet>, Without<AnimatedCrystalCore>, Without<AmbientFloatingMote>, Without<WaterRippleRing>, Without<SwingRingIndicator>)>,
     mut swing_ring_q: Query<(&mut Transform, &SwingRingIndicator), (Without<FlowingWaterStreak>, Without<CascadingWaterfallSheet>, Without<AnimatedCrystalCore>, Without<AmbientFloatingMote>, Without<WaterRippleRing>, Without<SwingPulleyWheel>)>,
@@ -4910,30 +4927,49 @@ fn environment_vfx_and_water_animation_system(
     >,
 ) {
     let t = time.elapsed_secs();
+    let cam_focus = cam_query
+        .iter()
+        .next()
+        .map(|gt| camera_focus_xz(gt.translation(), &config));
+    let env_cull_d = config.performance.env_vfx_cull_distance;
+    let env_cull_sq = env_cull_d * env_cull_d;
+    let in_view = |pos: Vec3| cam_focus.map_or(true, |cf| xz_dist_sq(pos, cf) <= env_cull_sq);
 
-    // ۱. حرکت پیوسته رگه‌های جریان آب روی برکه‌ها و جویبارها
+    // ۱. حرکت پیوسته رگه‌های جریان آب روی برکه‌ها و جویبارها (فقط داخل قاب دوربین)
     for (mut tf, streak) in &mut streak_query {
+        if !in_view(streak.origin) {
+            continue;
+        }
         let u = ((t / streak.cycle_secs) + streak.phase).fract();
         tf.translation = streak.origin + streak.travel_vec * u;
         let pulse = (u * PI).sin().max(0.15);
         tf.scale = Vec3::new(1.0, 1.0, 0.6 + pulse * 0.7);
     }
 
-    // ۲. ریزش پیوسته ورقه‌های آبشارها
+    // ۲. ریزش پیوسته ورقه‌های آبشارها (فقط داخل قاب دوربین)
     for (mut tf, sheet) in &mut waterfall_query {
+        if !in_view(sheet.top_pos) {
+            continue;
+        }
         let u = (t * sheet.speed + sheet.phase).fract();
         tf.translation = sheet.top_pos - Vec3::Y * (u * sheet.drop_height);
     }
 
-    // ۳. چرخش و شناور بودن کریستال‌های Ancient و برج‌های دفاعی
+    // ۳. چرخش و شناور بودن کریستال‌های Ancient و برج‌های دفاعی (فقط داخل قاب دوربین)
     for (mut tf, crystal) in &mut crystal_query {
+        if !in_view(tf.translation) {
+            continue;
+        }
         tf.translation.y =
             crystal.base_y + (t * crystal.bob_speed + crystal.phase).sin() * crystal.bob_amp;
         tf.rotation = Quat::from_rotation_y(t * crystal.rot_speed + crystal.phase);
     }
 
-    // ۴. حرکت نرم ذرات معلق جادویی و ابرهای اطراف دره
+    // ۴. حرکت نرم ذرات معلق جادویی و ابرهای اطراف دره (فقط داخل قاب دوربین)
     for (mut tf, mote) in &mut mote_query {
+        if !in_view(mote.base_pos) {
+            continue;
+        }
         let phase = t * mote.freq + mote.phase;
         tf.translation = mote.base_pos
             + Vec3::new(
@@ -4946,18 +4982,28 @@ fn environment_vfx_and_water_animation_system(
     // ۵. گسترش و محو شدن حلقه‌های موج سطح آب (Water Ripple Rings)
     for (entity, mut tf, mut ripple) in &mut ripple_query {
         ripple.timer.tick(time.delta());
+        if ripple.timer.is_finished() {
+            safe_despawn(&mut commands, entity);
+            continue;
+        }
+        if !in_view(tf.translation) {
+            continue;
+        }
         let frac = ripple.timer.fraction();
         let s = ripple.start_scale.lerp(ripple.end_scale, frac);
         tf.scale = Vec3::new(s, (1.0 - frac).max(0.05), s);
-        if ripple.timer.is_finished() {
-            safe_despawn(&mut commands, entity);
-        }
     }
 
     for (mut tf, wheel) in &mut swing_wheel_q {
+        if !in_view(tf.translation) {
+            continue;
+        }
         tf.rotate_local_y(wheel.spin_speed * time.delta_secs());
     }
     for (mut tf, ring) in &mut swing_ring_q {
+        if !in_view(tf.translation) {
+            continue;
+        }
         let blink = (t * ring.pulse_speed).sin() * 0.5 + 0.5;
         let scale = ring.base_scale * (0.85 + 0.25 * blink);
         tf.scale = Vec3::new(scale, 1.0, scale);
@@ -6059,8 +6105,9 @@ fn solve_two_hand_weapon_ik_system(
     config: Res<GameConfig>,
     hero_state: Res<LatestHeroSnapshot>,
     render_state: Res<ClientRenderState>,
+    cam_q: Query<&GlobalTransform, With<MobaCamera>>,
     mut soldier_q: Query<(Entity, Option<&mut LeftArmIkChain>), With<SoldierMarker>>,
-    mut remote_q: Query<(Entity, &RemotePlayerVisual, Option<&mut LeftArmIkChain>), Without<SoldierMarker>>,
+    mut remote_q: Query<(Entity, &RemotePlayerVisual, &Visibility, Option<&mut LeftArmIkChain>), Without<SoldierMarker>>,
     grip_targets_q: Query<(Entity, &WeaponOffHandGripTarget)>,
     children_q: Query<&Children>,
     names_q: Query<&Name>,
@@ -6128,8 +6175,22 @@ fn solve_two_hand_weapon_ik_system(
         }
     }
 
-    // ب) حل IK دو دست برای بازیکنان ریموت (RemotePlayerVisual)
-    for (remote_ent, rpv, chain_opt) in &mut remote_q {
+    // ب) حل IK دو دست برای بازیکنان ریموت (فقط هیروهای قابل‌دیدن داخل قاب دوربین)
+    let cam_focus = cam_q
+        .iter()
+        .next()
+        .map(|gt| camera_focus_xz(gt.translation(), &config));
+    let ik_cull_d = config.performance.remote_hero_anim_cull_distance;
+    let ik_cull_sq = ik_cull_d * ik_cull_d;
+    for (remote_ent, rpv, vis, chain_opt) in &mut remote_q {
+        if *vis == Visibility::Hidden {
+            continue;
+        }
+        if let (Some(cf), Ok(rtf)) = (cam_focus, tf_q.get(remote_ent)) {
+            if xz_dist_sq(rtf.translation, cf) > ik_cull_sq {
+                continue;
+            }
+        }
         let wants_ik = rpv.two_handed_active
             && !rpv.last_lower.starts_with("die_")
             && !rpv.last_lower.starts_with("climbing_")
@@ -7286,37 +7347,10 @@ fn spawn_fx_from_server_event(
                 dir: shot_dir,
                 vfx_source,
             });
-            let is_hero_shot = matches!(source, moba_shared::ShotAudioSource::Hero { .. });
             audio_q.0.push(ClientAudioEvent::ShotFired {
                 pos: muzzle_pos,
                 source,
             });
-
-            // پوکه فیزیکی فقط برای تیراندازی هیروها و نزدیک قاب دوربین اسپاون شود تا درگیری سربازان لاین دهها جسم فیزیکی نسازد
-            if is_hero_shot
-                && Vec2::new(muzzle_pos.x - cam_focus_pos.x, muzzle_pos.z - cam_focus_pos.z)
-                    .length_squared()
-                    <= 42.0 * 42.0
-            {
-                let right_dir = shot_dir.cross(Vec3::Y).normalize_or_zero();
-                let r1 = render_state.next_fx_rand();
-                let r2 = render_state.next_fx_rand();
-                let rx = render_state.next_fx_rand();
-                let ry = render_state.next_fx_rand();
-                let rz = render_state.next_fx_rand();
-
-                let shell_pos = muzzle_pos - shot_dir * 0.25;
-                let shell_lin_vel =
-                    right_dir * (2.2 + r1 * 1.5) + Vec3::Y * (2.4 + r2 * 1.2) - shot_dir * 0.6;
-                let shell_ang_vel = Vec3::new(rx * 18.0, ry * 18.0, rz * 18.0);
-
-                commands.spawn((
-                    Mesh3d(shared_fx.shell_mesh.clone()),
-                    MeshMaterial3d(shared_fx.shell_mat.clone()),
-                    shell_casing_physics_bundle(config, shell_pos, shell_lin_vel, shell_ang_vel),
-                    NotShadowCaster,
-                ));
-            }
 
             // لرزش دوربین هنگام تیراندازی غیرفعال است (فقط انیمیشن Roar اژدها مجاز به لرزاندن دوربین است)
             let _ = (trauma_add, trauma_max);
@@ -12408,21 +12442,37 @@ fn boss_roar_shockwave_vfx_system(
 fn roshan_pit_fire_flicker_system(
     time: Res<Time>,
     config: Res<GameConfig>,
-    mut light_q: Query<(&RoshanPitFireLight, &mut PointLight)>,
-    mut flame_q: Query<(&RoshanPitFireFlame, &mut Transform)>,
+    cam_q: Query<&GlobalTransform, With<MobaCamera>>,
+    mut light_q: Query<(&RoshanPitFireLight, &GlobalTransform, &mut PointLight)>,
+    mut flame_q: Query<(&RoshanPitFireFlame, &GlobalTransform, &mut Transform)>,
 ) {
     let fl = &config.map.roshan_pit.fire_lights;
     if !config.map.roshan_pit.enabled || !fl.enabled {
         return;
     }
+    let cam_focus = cam_q
+        .iter()
+        .next()
+        .map(|gt| camera_focus_xz(gt.translation(), &config));
+    let cull_d = config.performance.env_vfx_cull_distance;
+    let cull_sq = cull_d * cull_d;
     let t = time.elapsed_secs() * fl.flicker_speed;
     let amp = fl.flicker_amplitude_ratio;
-    for (fire, mut light) in &mut light_q {
+    for (fire, gtf, mut light) in &mut light_q {
+        if cam_focus.is_some_and(|cf| xz_dist_sq(gtf.translation(), cf) > cull_sq) {
+            if light.intensity != 0.0 {
+                light.intensity = 0.0;
+            }
+            continue;
+        }
         let wave = (t + fire.phase).sin() * 0.60
             + (t * 2.13 + fire.phase * 1.7).sin() * 0.40;
         light.intensity = fire.base_intensity * (1.0 + wave * amp).max(0.25);
     }
-    for (flame, mut tf) in &mut flame_q {
+    for (flame, gtf, mut tf) in &mut flame_q {
+        if cam_focus.is_some_and(|cf| xz_dist_sq(gtf.translation(), cf) > cull_sq) {
+            continue;
+        }
         let wave = (t * 1.35 + flame.phase).sin() * 0.65
             + (t * 2.75 + flame.phase * 1.9).cos() * 0.35;
         let stretch_y = 1.0 + wave * amp * 1.35;
@@ -15622,6 +15672,7 @@ fn sync_remote_players_system(
     time: Res<Time>,
     mut res: RemoteAssetsParams,
     mut hier: RemoteHierarchyParams,
+    cam_query: Query<&Transform, (With<MobaCamera>, Without<RemotePlayerVisual>)>,
     mut existing_query: Query<(Entity, &mut RemotePlayerVisual, &mut Transform, &mut Visibility)>,
     mut lower_query: Query<
         (&RemoteLowerAnimPlayer, &mut AnimationPlayer, &mut AnimationTransitions),
@@ -15637,6 +15688,12 @@ fn sync_remote_players_system(
     }
 
     let dt = time.delta_secs();
+    let cam_focus = cam_query
+        .iter()
+        .next()
+        .map(|c| camera_focus_xz(c.translation, &res.config));
+    let remote_anim_cull_d = res.config.performance.remote_hero_anim_cull_distance;
+    let remote_anim_cull_sq = remote_anim_cull_d * remote_anim_cull_d;
 
     // Server Authority: حذف مدل‌های ناموجود در Snapshot و حذف هرگونه کلون تکراری برای یک slot_index
     let mut seen_slots: HashSet<usize> = HashSet::new();
@@ -15846,7 +15903,34 @@ fn sync_remote_players_system(
                         }
                     }
 
-                    // ۲. پخش تمام انیمیشن‌های بالاتنه و پایین‌تنه با AnimationTransitions و خوداصلاحی در صورت توقف
+                    // ۲. توقف کامل انیمیشن اسکلتی برای هیروهای خارج از قاب دوربین یا داخل مه جنگ
+                    let in_anim_range = rp.is_visible
+                        && cam_focus.map_or(true, |cf| xz_dist_sq(rp.pos, cf) <= remote_anim_cull_sq);
+                    if !in_anim_range {
+                        for (lp, mut player, _) in &mut lower_query {
+                            if lp.slot_index == rp.slot_index {
+                                player.pause_all();
+                            }
+                        }
+                        for (up, mut player, _) in &mut upper_query {
+                            if up.slot_index == rp.slot_index {
+                                player.pause_all();
+                            }
+                        }
+                        break;
+                    }
+                    for (lp, mut player, _) in &mut lower_query {
+                        if lp.slot_index == rp.slot_index {
+                            player.resume_all();
+                        }
+                    }
+                    for (up, mut player, _) in &mut upper_query {
+                        if up.slot_index == rp.slot_index {
+                            player.resume_all();
+                        }
+                    }
+
+                    // پخش تمام انیمیشن‌های بالاتنه و پایین‌تنه با AnimationTransitions و خوداصلاحی در صورت توقف
                     let desired_lower = if rp.is_dead {
                         rp.death_anim.clone()
                     } else if let Some(ref trav) = rp.traversal_anim {
@@ -16481,6 +16565,11 @@ fn sync_lane_creeps_system(
         Option<&CreepSavedMaterial>,
     )>,
     mut hover_mat_cache: Local<HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>>,
+    mut creep_scratch: Local<(
+        HashMap<u64, usize>,
+        HashSet<u64>,
+        HashMap<String, Handle<WorldAsset>>,
+    )>,
 ) {
     // ۱. ساخت تدریجی گراف انیمیشن برای هر مدل سرباز (تیم Dawn، تیم Dusk و تمام انواع سربازان کمپ‌های جنگلی)
     res.creep_anim_cache.build_pending(
@@ -16494,19 +16583,35 @@ fn sync_lane_creeps_system(
     }
 
     let dt = time.delta_secs();
-    let creep_map: HashMap<u64, &CreepSnapshot> =
-        res.latest_creeps.0.iter().map(|c| (c.id, c)).collect();
-    let mut seen_ids = HashSet::with_capacity(res.latest_creeps.0.len());
-    let cam_pos = cam_query.iter().next().map(|c| c.translation);
-    const MAX_CREEP_ANIM_DIST_SQ: f32 = 75.0 * 75.0;
+    let (creep_idx_map, seen_ids, scene_cache) = &mut *creep_scratch;
+    creep_idx_map.clear();
+    seen_ids.clear();
+    for (idx, c) in res.latest_creeps.0.iter().enumerate() {
+        creep_idx_map.insert(c.id, idx);
+    }
+    let cam_focus = cam_query
+        .iter()
+        .next()
+        .map(|c| camera_focus_xz(c.translation, &res.config));
+    let anim_cull_d = res.config.performance.creep_anim_cull_distance;
+    let max_creep_anim_dist_sq = anim_cull_d * anim_cull_d;
+    let spawn_d = res.config.performance.creep_visual_spawn_distance;
+    let creep_spawn_dist_sq = spawn_d * spawn_d;
+    let despawn_d = res.config.performance.creep_visual_despawn_distance;
+    let creep_despawn_dist_sq = despawn_d * despawn_d;
     let mut anim_targets: HashMap<u64, (&str, CreepAnimState, bool)> =
         HashMap::with_capacity(res.latest_creeps.0.len());
 
     for (root_ent, mut vis_comp, mut tf, mut vis) in &mut existing_query {
-        let Some(&cs) = creep_map.get(&vis_comp.creep_id) else {
+        let Some(&cs_idx) = creep_idx_map.get(&vis_comp.creep_id) else {
             safe_despawn(&mut commands, root_ent);
             continue;
         };
+        let cs = &res.latest_creeps.0[cs_idx];
+        if cam_focus.is_some_and(|cf| xz_dist_sq(cs.pos, cf) > creep_despawn_dist_sq) {
+            safe_despawn(&mut commands, root_ent);
+            continue;
+        }
         seen_ids.insert(cs.id);
 
         if tf.translation.distance_squared(cs.pos) > 144.0 {
@@ -16611,7 +16716,7 @@ fn sync_lane_creeps_system(
             }
 
             let is_anim_active = cs.is_visible
-                && cam_pos.map_or(true, |cp| cp.distance_squared(cs.pos) <= MAX_CREEP_ANIM_DIST_SQ);
+                && cam_focus.map_or(true, |cf| xz_dist_sq(cs.pos, cf) <= max_creep_anim_dist_sq);
             let state_changed = vis_comp.last_anim != Some(cs.anim_state);
             if is_anim_active && state_changed {
                 vis_comp.last_anim = Some(cs.anim_state);
@@ -16691,10 +16796,18 @@ fn sync_lane_creeps_system(
         }
     }
 
-    // اسپاون مدل GLB سربازان جدید
+    // اسپاون تنبل و سهمیه‌بندی‌شده مدل GLB سربازان (فقط سربازان قابل‌دیدن داخل محدوده قاب دوربین و با سقف کانفیگ در هر فریم)
+    let max_spawns = res.config.performance.max_creep_spawns_per_frame;
+    let mut spawned_this_frame = 0usize;
     for cs in &res.latest_creeps.0 {
-        if seen_ids.contains(&cs.id) {
+        if seen_ids.contains(&cs.id) || !cs.is_visible {
             continue;
+        }
+        if cam_focus.is_some_and(|cf| xz_dist_sq(cs.pos, cf) > creep_spawn_dist_sq) {
+            continue;
+        }
+        if spawned_this_frame >= max_spawns {
+            break;
         }
         let (c_model, c_scale) = cs
             .creep_type_id
@@ -16707,7 +16820,13 @@ fn sync_lane_creeps_system(
                     res.config.creeps.scale,
                 )
             });
-        let scene_h = res.asset_server.load(format!("{}#Scene0", c_model));
+        let scene_h = if let Some(cached) = scene_cache.get(c_model) {
+            cached.clone()
+        } else {
+            let loaded: Handle<WorldAsset> = res.asset_server.load(format!("{}#Scene0", c_model));
+            scene_cache.insert(c_model.to_string(), loaded.clone());
+            loaded
+        };
         commands.spawn((
             CreepVisual {
                 creep_id: cs.id,
@@ -16718,12 +16837,9 @@ fn sync_lane_creeps_system(
             },
             WorldAssetRoot(scene_h),
             Transform::from_translation(cs.pos).with_scale(Vec3::splat(c_scale * cs.scale_multiplier)),
-            if cs.is_visible {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            },
+            Visibility::Visible,
         ));
+        spawned_this_frame += 1;
     }
 }
 
@@ -18735,6 +18851,7 @@ fn sync_turrets_system(
     mut bone_tf_q: Query<&mut Transform>,
     mut yaw_q: Query<(Entity, &TurretYawBone)>,
     mut gun_q: Query<(Entity, &mut TurretGunBone)>,
+    cam_q: Query<&GlobalTransform, With<MobaCamera>>,
     mut mat_mesh_q: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&TurretSavedMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -18924,7 +19041,14 @@ fn sync_turrets_system(
         }
     }
 
-    // ۴. چرخش افقی دیسک (table_4) فقط در زمان هدف‌گیری تا انیمیشن Idle آزادانه اجرا شود
+    let cam_focus = cam_q
+        .iter()
+        .next()
+        .map(|gt| camera_focus_xz(gt.translation(), &config));
+    let turret_cull_d = config.performance.turret_anim_cull_distance;
+    let turret_cull_sq = turret_cull_d * turret_cull_d;
+
+    // ۴. چرخش افقی دیسک (table_4) فقط برای تاورهای داخل قاب دوربین
     for (yaw_ent, yaw_bone) in &mut yaw_q {
         let Some(ts) = latest_turrets.0.get(yaw_bone.turret_index) else {
             continue;
@@ -18940,6 +19064,9 @@ fn sync_turrets_system(
             .get(yaw_ent)
             .map(|g| g.translation())
             .unwrap_or(Vec3::ZERO);
+        if cam_focus.is_some_and(|cf| xz_dist_sq(table_world_pos, cf) > turret_cull_sq) {
+            continue;
+        }
         let dx = target_pos.x - table_world_pos.x;
         let dz = target_pos.z - table_world_pos.z;
 
@@ -18989,6 +19116,9 @@ fn sync_turrets_system(
             .get(gun_ent)
             .map(|g| g.translation())
             .unwrap_or(Vec3::ZERO);
+        if cam_focus.is_some_and(|cf| xz_dist_sq(gun_world_pos, cf) > turret_cull_sq) {
+            continue;
+        }
         let dx = target_pos.x - gun_world_pos.x;
         let dy = target_pos.y - gun_world_pos.y;
         let dz = target_pos.z - gun_world_pos.z;
@@ -21441,13 +21571,21 @@ struct CourierOverheadFill {
 fn sync_couriers_system(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<GameConfig>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     latest_couriers: Res<LatestCouriers>,
+    cam_query: Query<&Transform, (With<MobaCamera>, Without<CourierVisualEntity>)>,
     mut existing_q: Query<(Entity, &CourierVisualEntity, &mut Transform, &mut Visibility)>,
 ) {
     let t_secs = time.elapsed_secs();
+    let cam_focus = cam_query
+        .iter()
+        .next()
+        .map(|c| camera_focus_xz(c.translation, &config));
+    let courier_cull_d = config.performance.remote_hero_anim_cull_distance;
+    let courier_cull_sq = courier_cull_d * courier_cull_d;
     let mut seen = std::collections::HashSet::new();
 
     for c in &latest_couriers.0 {
@@ -21460,7 +21598,10 @@ fn sync_couriers_system(
                     continue;
                 }
                 found = true;
-                let desired_vis = if c.is_visible && !c.is_dead {
+                let in_view = c.is_visible
+                    && !c.is_dead
+                    && cam_focus.map_or(true, |cf| xz_dist_sq(c.pos, cf) <= courier_cull_sq);
+                let desired_vis = if in_view {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
@@ -21468,10 +21609,17 @@ fn sync_couriers_system(
                 if *vis != desired_vis {
                     *vis = desired_vis;
                 }
+                if !in_view {
+                    break;
+                }
                 let hover_offset = (t_secs * 4.2 + c.owner_slot as f32).sin() * 0.18;
                 let target_pos = c.pos + Vec3::Y * hover_offset;
-                let alpha = 1.0 - (-18.0 * time.delta_secs()).exp();
-                tf.translation = tf.translation.lerp(target_pos, alpha);
+                if tf.translation.distance_squared(target_pos) > 144.0 {
+                    tf.translation = target_pos;
+                } else {
+                    let alpha = 1.0 - (-18.0 * time.delta_secs()).exp();
+                    tf.translation = tf.translation.lerp(target_pos, alpha);
+                }
                 if c.facing_dir.length_squared() > 0.01 {
                     let look_target = tf.translation + Vec3::new(c.facing_dir.x, 0.0, c.facing_dir.z);
                     tf.look_at(look_target, Vec3::Y);

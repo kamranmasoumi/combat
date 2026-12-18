@@ -11850,6 +11850,7 @@ fn init_camp_bonfires_system(
 
 fn update_camp_bonfire_vfx_system(
     time: Res<Time>,
+    config: Res<moba_shared::GameConfig>,
     bonfire_mats: Res<CampBonfireMaterials>,
     mut solid_mats: ResMut<Assets<CampBonfireSolidMaterial>>,
     mut vfx_mats: ResMut<Assets<CampBonfireVfxMaterial>>,
@@ -11871,16 +11872,20 @@ fn update_camp_bonfire_vfx_system(
         }
     }
 
-    // حذف نورهای کمپ‌های دور از دوربین (Distance Culling) برای جلوگیری از فشار روی Clustered Lighting کارت گرافیک
-    let cam_pos_opt = cam_q.iter().next().map(|gt| gt.translation());
-    const CAMP_LIGHT_CULL_DIST_SQ: f32 = 40.0 * 40.0;
+    // حذف نورهای کمپ‌های دور از مرکز قاب دوربین (Distance Culling متقارن از کانفیگ)
+    let cam_focus_opt = cam_q.iter().next().map(|gt| {
+        let cp = gt.translation();
+        Vec2::new(cp.x - config.camera.offset.0, cp.z - config.camera.offset.2)
+    });
+    let camp_cull_d = config.performance.camp_light_cull_distance;
+    let camp_light_cull_dist_sq = camp_cull_d * camp_cull_d;
 
     for (cfg, gtf, mut light, mut vis) in &mut lights_q {
-        let in_range = cam_pos_opt.map_or(true, |cp| {
+        let in_range = cam_focus_opt.map_or(true, |cf| {
             let p = gtf.translation();
-            let dx = p.x - cp.x;
-            let dz = p.z - cp.z;
-            dx * dx + dz * dz <= CAMP_LIGHT_CULL_DIST_SQ
+            let dx = p.x - cf.x;
+            let dz = p.z - cf.y;
+            dx * dx + dz * dz <= camp_light_cull_dist_sq
         });
         if !in_range {
             if *vis != Visibility::Hidden {

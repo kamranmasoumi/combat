@@ -3364,6 +3364,14 @@ pub struct PerformanceConfig {
     pub vfx_max_pooled_flash_mats: usize,
     pub vfx_max_pooled_ring_mats: usize,
     pub vfx_max_pooled_blood_mats: usize,
+    pub creep_anim_cull_distance: f32,
+    pub creep_visual_spawn_distance: f32,
+    pub creep_visual_despawn_distance: f32,
+    pub max_creep_spawns_per_frame: usize,
+    pub remote_hero_anim_cull_distance: f32,
+    pub turret_anim_cull_distance: f32,
+    pub env_vfx_cull_distance: f32,
+    pub camp_light_cull_distance: f32,
     pub shop_buff_gradient_refresh_interval_secs: f32,
     pub boot_preload_max_wait_secs: f32,
     pub boot_shader_prewarm_frames: u32,
@@ -3408,6 +3416,14 @@ impl GameConfig {
                 && p.vfx_max_active_trails > 0
                 && p.vfx_max_active_rings > 0
                 && p.vfx_max_active_blood_decals > 0
+                && p.creep_anim_cull_distance > 0.0
+                && p.creep_visual_spawn_distance > 0.0
+                && p.creep_visual_despawn_distance > p.creep_visual_spawn_distance
+                && p.max_creep_spawns_per_frame > 0
+                && p.remote_hero_anim_cull_distance > 0.0
+                && p.turret_anim_cull_distance > 0.0
+                && p.env_vfx_cull_distance > 0.0
+                && p.camp_light_cull_distance > 0.0
                 && p.shop_buff_gradient_refresh_interval_secs > 0.0
                 && p.boot_preload_max_wait_secs > 0.0
                 && p.boot_shader_prewarm_frames > 0
@@ -3520,13 +3536,6 @@ pub struct PhysicsConfig {
     pub grenade_angular_damping: f32,
     pub grenade_gravity_scale: f32,
     pub grenade_initial_angular_vel: (f32, f32, f32),
-    pub shell_collider_radius: f32,
-    pub shell_collider_half_height: f32,
-    pub shell_restitution: f32,
-    pub shell_friction: f32,
-    pub shell_linear_damping: f32,
-    pub shell_angular_damping: f32,
-    pub shell_gravity_scale: f32,
     pub particle_collider_radius: f32,
     pub particle_restitution: f32,
     pub particle_friction: f32,
@@ -4912,7 +4921,6 @@ pub struct TremorVfxConfig {
 pub struct FxConfig {
     pub trail_lifetime_secs: f32,
     pub muzzle_flash_lifetime_secs: f32,
-    pub shell_lifetime_secs: f32,
     pub slide_dust_lifetime_secs: f32,
     pub hit_spark_lifetime_secs: f32,
     pub hit_spark_count_normal: u32,
@@ -10176,11 +10184,6 @@ pub struct PhysicsBullet {
 }
 
 #[derive(Component)]
-pub struct PhysicsShellCasing {
-    pub lifetime: Timer,
-}
-
-#[derive(Component)]
 pub struct PhysicsParticle {
     pub lifetime: Timer,
     pub scale_decay: bool,
@@ -10959,46 +10962,6 @@ pub fn grenade_physics_bundle(
             rotation,
             scale: Vec3::ONE,
         },
-    )
-}
-
-pub fn shell_casing_physics_bundle(
-    config: &GameConfig,
-    translation: Vec3,
-    linear_velocity: Vec3,
-    angular_velocity: Vec3,
-) -> (
-    PhysicsShellCasing,
-    CustomRigidBody,
-    CustomCollider,
-    DynamicBodyProps,
-    Velocity,
-    CollisionGroups,
-    Transform,
-) {
-    (
-        PhysicsShellCasing {
-            lifetime: Timer::from_seconds(config.fx.shell_lifetime_secs, TimerMode::Once),
-        },
-        CustomRigidBody::Dynamic,
-        CustomCollider::cylinder(
-            config.physics.shell_collider_half_height,
-            config.physics.shell_collider_radius,
-        ),
-        DynamicBodyProps {
-            restitution: config.physics.shell_restitution,
-            friction: config.physics.shell_friction,
-            linear_damping: config.physics.shell_linear_damping,
-            angular_damping: config.physics.shell_angular_damping,
-            gravity_scale: config.physics.shell_gravity_scale,
-            ccd_enabled: false,
-        },
-        Velocity {
-            linear: linear_velocity,
-            angular: angular_velocity,
-        },
-        fx_collision_groups(),
-        Transform::from_translation(translation),
     )
 }
 
@@ -18701,10 +18664,11 @@ fn sync_static_colliders_to_world_system(
         Option<&PhysicsMountain>,
     )>,
     changed_static: Query<
-        (),
+        &CustomRigidBody,
         (
-            With<CustomRigidBody>,
             With<CustomCollider>,
+            Without<DynamicBodyProps>,
+            Without<PhysicsSoldier>,
             Or<(
                 Added<CustomCollider>,
                 Changed<Transform>,
@@ -18717,13 +18681,16 @@ fn sync_static_colliders_to_world_system(
     mut last_fixed_count: Local<usize>,
 ) {
     let had_removed_disabled = removed_disabled.read().next().is_some();
+    let any_fixed_changed = changed_static
+        .iter()
+        .any(|body| *body == CustomRigidBody::Fixed);
     let current_fixed_count = static_query
         .iter()
         .filter(|(_, _, body, ..)| **body == CustomRigidBody::Fixed)
         .count();
 
     if !physics_world.static_colliders.is_empty()
-        && changed_static.is_empty()
+        && !any_fixed_changed
         && !had_removed_disabled
         && current_fixed_count == *last_fixed_count
     {
@@ -29760,16 +29727,8 @@ pub fn shared_client_drive_system(
 fn shared_client_react_system(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
-    mut shell_query: Query<(Entity, &mut PhysicsShellCasing)>,
     mut particle_query: Query<(Entity, &mut Transform, &mut PhysicsParticle)>,
 ) {
-    for (entity, mut shell) in &mut shell_query {
-        shell.lifetime.tick(time.delta());
-        if shell.lifetime.is_finished() {
-            commands.entity(entity).despawn();
-        }
-    }
-
     for (entity, mut tf, mut particle) in &mut particle_query {
         particle.lifetime.tick(time.delta());
         if particle.scale_decay {

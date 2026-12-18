@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, SeedlingTreeMaterial, SeedlingTreeUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -1634,6 +1634,8 @@ fn build_initial_hero_snapshot(config: &GameConfig) -> HeroSnapshot {
         is_target_tracked: false,
         is_aim_hacked: false,
         is_nearsighted: false,
+        canopy_camo_frac: 0.0,
+        splinter_slow_frac: 0.0,
         vision_steal_debuff_stacks: 0,
         vision_steal_buff_stacks: 0,
         blast_mark_stacks: 0,
@@ -3912,6 +3914,7 @@ enum GrenadeZoneVisualHandle {
     SwarmColony(Handle<SwarmColonyMaterial>),
     HoloDecoy(Handle<HoloDecoyMaterial>),
     EclipseOrb(Handle<EclipseOrbMaterial>),
+    SeedlingTree(Handle<SeedlingTreeMaterial>, Handle<SeedlingTreeMaterial>, Handle<SeedlingTreeMaterial>),
 }
 
 #[derive(Component)]
@@ -3935,6 +3938,7 @@ struct GrenadeZoneMaterials<'w> {
     swarm_colony_mats: ResMut<'w, Assets<SwarmColonyMaterial>>,
     holo_decoy_mats: ResMut<'w, Assets<HoloDecoyMaterial>>,
     eclipse_orb_mats: ResMut<'w, Assets<EclipseOrbMaterial>>,
+    seedling_tree_mats: ResMut<'w, Assets<SeedlingTreeMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -4186,6 +4190,23 @@ fn sync_grenade_zones_visual_system(
                     tf.scale = Vec3::new(snap.radius, snap.radius * 0.72, snap.radius);
                     if let Some(mut mat) = zone_mats.eclipse_orb_mats.get_mut(mat_h) {
                         mat.uniforms.params = Vec4::new(t_secs, frac, snap.radius, is_ally);
+                    }
+                }
+                GrenadeZoneVisualHandle::SeedlingTree(trunk_h, canopy_h, root_h) => {
+                    let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                    let sprout = ((1.0 - frac) * 20.0).clamp(0.22, 1.0);
+                    let sway = (t_secs * 2.1 + snap.id as f32).sin() * 0.025;
+                    tf.translation = snap.pos;
+                    tf.rotation = Quat::from_rotation_z(sway);
+                    tf.scale = Vec3::new(sprout, sprout, sprout);
+                    if let Some(mut mat) = zone_mats.seedling_tree_mats.get_mut(trunk_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, 0.0, is_ally);
+                    }
+                    if let Some(mut mat) = zone_mats.seedling_tree_mats.get_mut(canopy_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, 1.0, is_ally);
+                    }
+                    if let Some(mut mat) = zone_mats.seedling_tree_mats.get_mut(root_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, 2.0, is_ally);
                     }
                 }
             }
@@ -4621,6 +4642,94 @@ fn sync_grenade_zones_visual_system(
                     },
                     NotShadowCaster,
                 ));
+            }
+            GrenadeZoneKind::SeedlingTree => {
+                let is_ally = snap.owner_team == hero_snap.0.team;
+                let is_ally_f = if is_ally { 1.0 } else { 0.0 };
+                let (bark_col, leaf_col, sap_col, light_col) = if is_ally {
+                    (
+                        Vec4::new(0.46, 0.30, 0.16, 1.0),
+                        Vec4::new(0.18, 0.72, 0.34, 1.0),
+                        Vec4::new(0.32, 0.98, 0.56, 1.0),
+                        Color::srgb(0.28, 0.92, 0.48),
+                    )
+                } else {
+                    (
+                        Vec4::new(0.44, 0.24, 0.16, 1.0),
+                        Vec4::new(0.62, 0.36, 0.18, 1.0),
+                        Vec4::new(0.98, 0.46, 0.20, 1.0),
+                        Color::srgb(0.92, 0.44, 0.22),
+                    )
+                };
+                let trunk_mat = zone_mats.seedling_tree_mats.add(SeedlingTreeMaterial {
+                    uniforms: SeedlingTreeUniforms {
+                        params: Vec4::new(t_secs, 1.0, 0.0, is_ally_f),
+                        bark_color: bark_col,
+                        leaf_color: leaf_col,
+                        sap_color: sap_col,
+                    },
+                });
+                let canopy_mat = zone_mats.seedling_tree_mats.add(SeedlingTreeMaterial {
+                    uniforms: SeedlingTreeUniforms {
+                        params: Vec4::new(t_secs, 1.0, 1.0, is_ally_f),
+                        bark_color: bark_col,
+                        leaf_color: leaf_col,
+                        sap_color: sap_col,
+                    },
+                });
+                let root_mat = zone_mats.seedling_tree_mats.add(SeedlingTreeMaterial {
+                    uniforms: SeedlingTreeUniforms {
+                        params: Vec4::new(t_secs, 1.0, 2.0, is_ally_f),
+                        bark_color: bark_col,
+                        leaf_color: leaf_col,
+                        sap_color: sap_col,
+                    },
+                });
+                let r = snap.radius.max(0.75);
+                commands
+                    .spawn((
+                        GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                        GrenadeZoneVisualHandle::SeedlingTree(
+                            trunk_mat.clone(),
+                            canopy_mat.clone(),
+                            root_mat.clone(),
+                        ),
+                        Transform::from_translation(snap.pos).with_scale(Vec3::splat(0.22)),
+                        Visibility::default(),
+                        PointLight {
+                            color: light_col,
+                            intensity: 95_000.0,
+                            range: r * 3.0,
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|parent| {
+                        // Part 0: Living bark trunk with glowing sap veins
+                        parent.spawn((
+                            Mesh3d(zm.cyl_12.clone()),
+                            MeshMaterial3d(trunk_mat),
+                            Transform::from_translation(Vec3::Y * 1.45)
+                                .with_scale(Vec3::new(r * 0.44, 2.9, r * 0.44)),
+                            NotShadowCaster,
+                        ));
+                        // Part 1: Dappled emerald canopy crown
+                        parent.spawn((
+                            Mesh3d(zm.sphere_mid.clone()),
+                            MeshMaterial3d(canopy_mat),
+                            Transform::from_translation(Vec3::Y * 3.25)
+                                .with_scale(Vec3::new(r * 1.52, r * 1.28, r * 1.52)),
+                            NotShadowCaster,
+                        ));
+                        // Part 2: Creeping ground root tendrils + radial lifetime arc (zero text)
+                        parent.spawn((
+                            Mesh3d(zm.plane_2.clone()),
+                            MeshMaterial3d(root_mat),
+                            Transform::from_translation(Vec3::Y * 0.06)
+                                .with_scale(Vec3::new(r * 1.65, 1.0, r * 1.65)),
+                            NotShadowCaster,
+                        ));
+                    });
             }
         }
     }
@@ -7736,6 +7845,39 @@ fn spawn_fx_from_server_event(
         }
         GameplayFxEvent::StaminaDrainSplash { pos, dir } => {
             vfx_q.0.push(ClientVfxEvent::StaminaDrainSplash { pos, dir });
+        }
+        GameplayFxEvent::CanopySplinterBurst {
+            origin,
+            dir,
+            range,
+            half_angle_deg,
+            count,
+        } => {
+            vfx_q.0.push(ClientVfxEvent::CanopySplinterBurst {
+                origin,
+                dir,
+                range,
+                half_angle_rad: half_angle_deg.to_radians(),
+                splinter_count: count,
+            });
+            audio_q.0.push(ClientAudioEvent::GrenadeExploded {
+                pos: origin,
+                grenade_kind: GrenadeKind::SeedlingPod,
+                in_water: false,
+                weapon_source: None,
+            });
+        }
+        GameplayFxEvent::CanopyGrappleVine {
+            slot_index: _,
+            start_pos,
+            anchor_pos,
+            duration_secs,
+        } => {
+            vfx_q.0.push(ClientVfxEvent::CanopyGrappleVine {
+                start: start_pos,
+                end: anchor_pos,
+                duration_secs,
+            });
         }
         GameplayFxEvent::GrenadeIntercepted { pos, kind } => {
             vfx_q.0.push(ClientVfxEvent::GrenadeIntercepted {
@@ -12929,6 +13071,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::Harpoon => ("HRP", Color::srgb(1.0, 0.58, 0.16)),
         WeaponKind::SwarmPod => ("SWM", Color::srgb(0.56, 1.0, 0.28)),
         WeaponKind::UmbraNeedler => ("UMB", Color::srgb(0.64, 0.36, 1.0)),
+        WeaponKind::SplinterCarbine => ("CNP", Color::srgb(0.26, 0.90, 0.46)),
     }
 }
 
@@ -14004,6 +14147,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::Harpoon => "AMBUSHER  |  HARPOON TRAPPER",
         WeaponKind::SwarmPod => "DISRUPTOR  |  SWARM HACKER",
         WeaponKind::UmbraNeedler => "ASSASSIN  |  ECLIPSE HUNTER",
+        WeaponKind::SplinterCarbine => "AMBUSHER  |  CANOPY STALKER",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -14195,6 +14339,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
             format!(
                 "Rapid, silenced shadow needles ({:.0} dmg). During Nighttime or inside an Eclipse Orb, gains {:.0}% Ambush Crit (x{:.2} dmg) and +{:.0}% Night Stalker move speed!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
                 w.damage, w.umbra_night_crit_chance * 100.0, w.umbra_night_crit_multiplier, w.umbra_night_move_speed_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::SplinterCarbine => (
+            "SPLINTER CARBINE".to_string(),
+            format!(
+                "High-velocity wood-piercing carbine ({:.0} dmg). Shooting ANY Tree (map or Seedling) shatters a {:.0}m directional Splinter Cone ({:.0} dmg + {:.0}% Slow for {:.1}s) out the far side! Bark-Hook Sidearm grapples to trees for +{:.0}% Canopy Rush.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.splinter_cone_range, w.splinter_cone_damage, w.splinter_slow_ratio * 100.0, w.splinter_slow_duration_secs, w.bark_hook_camo_move_speed_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -15117,6 +15268,7 @@ fn match_overlay_ui_system(
                     GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser wire across chokes/stairs for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted for {:.1}s & Revealed for {:.1}s.", h.grenade.effect_duration_secs, h.grenade.damage, h.grenade.effect_strength, h.grenade.secondary_effect_strength),
                     GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion for {:.1}s with 50% HP, Armor & Damage that accurately shoots enemy Heroes (looks identical to enemies, blue tint for allies; reveals & swarms attackers for {:.1}s).", h.grenade.effect_duration_secs, h.grenade.secondary_effect_strength),
                     GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.effect_strength * 100.0),
+                    GrenadeKind::SeedlingPod => format!("Sprouts a destructible {:.0} HP Seedling Tree for {:.1}s that blocks movement & vision and triggers both Splinter Carbine cones and Bark-Hook grapples.", h.grenade.effect_strength, h.grenade.effect_duration_secs),
                 };
 
                 let env_tooltip_body = format!(
@@ -25169,6 +25321,8 @@ fn sync_tactical_aura_snapshots_system(
             is_target_tracked: hero_hud.0.is_target_tracked,
             is_aim_hacked: hero_hud.0.is_aim_hacked,
             is_nearsighted: hero_hud.0.is_nearsighted,
+            canopy_camo_frac: hero_hud.0.canopy_camo_frac,
+            splinter_slow_frac: hero_hud.0.splinter_slow_frac,
             vision_steal_debuff_stacks: hero_hud.0.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: hero_hud.0.vision_steal_buff_stacks,
             blast_mark_stacks: hero_hud.0.blast_mark_stacks,
@@ -25202,6 +25356,8 @@ fn sync_tactical_aura_snapshots_system(
             is_target_tracked: rp.is_target_tracked,
             is_aim_hacked: rp.is_aim_hacked,
             is_nearsighted: rp.is_nearsighted,
+            canopy_camo_frac: rp.canopy_camo_frac,
+            splinter_slow_frac: rp.splinter_slow_frac,
             vision_steal_debuff_stacks: rp.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: rp.vision_steal_buff_stacks,
             blast_mark_stacks: rp.blast_mark_stacks,

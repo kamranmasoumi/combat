@@ -1756,6 +1756,30 @@ impl GameConfig {
                     hero.id
                 );
             }
+            if hero.weapon.weapon_kind == WeaponKind::SplinterCarbine {
+                assert!(
+                    hero.weapon.splinter_cone_range > 0.0
+                        && hero.weapon.splinter_cone_half_angle_deg > 5.0
+                        && hero.weapon.splinter_cone_half_angle_deg < 85.0
+                        && hero.weapon.splinter_cone_damage > 0.0
+                        && hero.weapon.splinter_slow_ratio > 0.0
+                        && hero.weapon.splinter_slow_ratio < 0.90
+                        && hero.weapon.splinter_slow_duration_secs > 0.0
+                        && hero.weapon.splinter_cone_count >= 3,
+                    "سلاح SplinterCarbine هیرو '{}' باید تمام پارامترهای مخروط ترکش درختی (range, angle, damage, slow, count) را معتبر در config.ron داشته باشد",
+                    hero.id
+                );
+                assert!(
+                    hero.pistol.bark_hook_max_range > 0.0
+                        && hero.pistol.bark_hook_pull_speed > 0.0
+                        && hero.pistol.bark_hook_stamina_cost > 0.0
+                        && hero.pistol.bark_hook_cooldown_secs > 0.0
+                        && hero.pistol.bark_hook_camo_duration_secs > 0.0
+                        && hero.pistol.bark_hook_camo_move_speed_pct > 0.0,
+                    "پیستول Bark-Hook هیرو '{}' باید تمام پارامترهای قلاب درختی و استتار (range, pull_speed, stamina_cost, cooldown, camo) را معتبر در config.ron داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1822,6 +1846,9 @@ impl GameConfig {
                 }
                 GrenadeKind::EclipseOrb => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.effect_strength < 0.95, "نارنجک EclipseOrb هیرو '{}' باید duration > 0 و کاهش دید بین 0 و 0.95 داشته باشد", hero.id);
+                }
+                GrenadeKind::SeedlingPod => {
+                    assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.aoe_radius > 0.0, "نارنجک SeedlingPod هیرو '{}' باید duration > 0، جان درخت (effect_strength > 0) و شعاع تنه (aoe_radius > 0) معتبر داشته باشد", hero.id);
                 }
             }
             assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
@@ -3585,6 +3612,7 @@ pub enum WeaponKind {
     Harpoon,
     SwarmPod,
     UmbraNeedler,
+    SplinterCarbine,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3757,6 +3785,30 @@ pub struct HeroWeaponDef {
     pub on_hit_blackout_nearsight_secs: f32,
     #[serde(default)]
     pub on_hit_blackout_nearsight_radius: f32,
+    #[serde(default)]
+    pub splinter_cone_range: f32,
+    #[serde(default)]
+    pub splinter_cone_half_angle_deg: f32,
+    #[serde(default)]
+    pub splinter_cone_damage: f32,
+    #[serde(default)]
+    pub splinter_slow_ratio: f32,
+    #[serde(default)]
+    pub splinter_slow_duration_secs: f32,
+    #[serde(default)]
+    pub splinter_cone_count: u32,
+    #[serde(default)]
+    pub bark_hook_max_range: f32,
+    #[serde(default)]
+    pub bark_hook_pull_speed: f32,
+    #[serde(default)]
+    pub bark_hook_stamina_cost: f32,
+    #[serde(default)]
+    pub bark_hook_cooldown_secs: f32,
+    #[serde(default)]
+    pub bark_hook_camo_duration_secs: f32,
+    #[serde(default)]
+    pub bark_hook_camo_move_speed_pct: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3794,6 +3846,7 @@ pub enum GrenadeKind {
     LaserTripwire,
     HoloDecoy,
     EclipseOrb,
+    SeedlingPod,
 }
 
 impl GrenadeKind {
@@ -3814,6 +3867,7 @@ impl GrenadeKind {
             GrenadeKind::LaserTripwire => "Laser Tripwire",
             GrenadeKind::HoloDecoy => "Holo-Decoy",
             GrenadeKind::EclipseOrb => "Eclipse Orb",
+            GrenadeKind::SeedlingPod => "Seedling Pod",
         }
     }
 
@@ -3834,6 +3888,7 @@ impl GrenadeKind {
             GrenadeKind::LaserTripwire => "WIRE",
             GrenadeKind::HoloDecoy => "HOLO",
             GrenadeKind::EclipseOrb => "ECLP",
+            GrenadeKind::SeedlingPod => "SEED",
         }
     }
 }
@@ -3853,6 +3908,7 @@ pub enum GrenadeZoneKind {
     SwarmColony,
     HoloDecoy,
     EclipseOrb,
+    SeedlingTree,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -5583,6 +5639,7 @@ pub enum TraversalKind {
     ClimbToTop,
     RopeSwing,
     SwingFall,
+    CanopyGrapple,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -5862,6 +5919,19 @@ pub enum GameplayFxEvent {
         amount: f32,
         is_zone_tick: bool,
         color_rgb: (f32, f32, f32),
+    },
+    CanopySplinterBurst {
+        origin: Vec3,
+        dir: Vec3,
+        range: f32,
+        half_angle_deg: f32,
+        count: u32,
+    },
+    CanopyGrappleVine {
+        slot_index: usize,
+        start_pos: Vec3,
+        anchor_pos: Vec3,
+        duration_secs: f32,
     },
 }
 
@@ -6647,6 +6717,10 @@ pub struct HeroSnapshot {
     pub is_aim_hacked: bool,
     #[serde(default)]
     pub is_nearsighted: bool,
+    #[serde(default)]
+    pub canopy_camo_frac: f32,
+    #[serde(default)]
+    pub splinter_slow_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -6789,6 +6863,10 @@ pub struct RemotePlayerSnapshot {
     pub is_aim_hacked: bool,
     #[serde(default)]
     pub is_nearsighted: bool,
+    #[serde(default)]
+    pub canopy_camo_frac: f32,
+    #[serde(default)]
+    pub splinter_slow_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -10175,6 +10253,18 @@ pub struct PhysicsBullet {
     pub umbra_night_crit_multiplier: f32,
     pub on_hit_blackout_nearsight_secs: f32,
     pub on_hit_blackout_nearsight_radius: f32,
+    pub splinter_cone_range: f32,
+    pub splinter_cone_half_angle_deg: f32,
+    pub splinter_cone_damage: f32,
+    pub splinter_slow_ratio: f32,
+    pub splinter_slow_duration_secs: f32,
+    pub splinter_cone_count: u32,
+    pub bark_hook_max_range: f32,
+    pub bark_hook_pull_speed: f32,
+    pub bark_hook_stamina_cost: f32,
+    pub bark_hook_cooldown_secs: f32,
+    pub bark_hook_camo_duration_secs: f32,
+    pub bark_hook_camo_move_speed_pct: f32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -12259,6 +12349,13 @@ pub struct PlayerSlotState {
     pub nearsight_total: f32,
     pub nearsight_vision_radius: f32,
     pub eclipse_night_bonus_active: bool,
+    pub canopy_camo_remaining: f32,
+    pub canopy_camo_total: f32,
+    pub canopy_camo_move_speed_bonus_pct: f32,
+    pub splinter_slow_remaining: f32,
+    pub splinter_slow_total: f32,
+    pub splinter_slow_ratio: f32,
+    pub bark_hook_cooldown_remaining: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12514,6 +12611,13 @@ pub struct AuthoritativeWorldState {
     pub nearsight_total: f32,
     pub nearsight_vision_radius: f32,
     pub eclipse_night_bonus_active: bool,
+    pub canopy_camo_remaining: f32,
+    pub canopy_camo_total: f32,
+    pub canopy_camo_move_speed_bonus_pct: f32,
+    pub splinter_slow_remaining: f32,
+    pub splinter_slow_total: f32,
+    pub splinter_slow_ratio: f32,
+    pub bark_hook_cooldown_remaining: f32,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -13106,6 +13210,8 @@ impl ActiveHeroIllusion {
             is_target_tracked: false,
             is_aim_hacked: false,
             is_nearsighted: false,
+            canopy_camo_frac: 0.0,
+            splinter_slow_frac: 0.0,
             vision_steal_debuff_stacks: 0,
             vision_steal_buff_stacks: 0,
             blast_mark_stacks: 0,
@@ -13260,6 +13366,13 @@ impl PlayerSlotState {
         self.nearsight_total = 0.0;
         self.nearsight_vision_radius = 0.0;
         self.eclipse_night_bonus_active = false;
+        self.canopy_camo_remaining = 0.0;
+        self.canopy_camo_total = 0.0;
+        self.canopy_camo_move_speed_bonus_pct = 0.0;
+        self.splinter_slow_remaining = 0.0;
+        self.splinter_slow_total = 0.0;
+        self.splinter_slow_ratio = 0.0;
+        self.bark_hook_cooldown_remaining = 0.0;
         if self.nearsight_remaining > 0.0 { count += 1; }
         self.nearsight_remaining = 0.0;
         self.nearsight_total = 0.0;
@@ -13424,6 +13537,16 @@ impl PlayerSlotState {
         } else {
             1.0
         };
+        let canopy_camo_mult = if self.canopy_camo_remaining > 0.0 {
+            1.0 + self.canopy_camo_move_speed_bonus_pct
+        } else {
+            1.0
+        };
+        let splinter_slow_mult = if self.splinter_slow_remaining > 0.0 {
+            (1.0 - self.splinter_slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
         let total_mult = (self.hero_move_speed_multiplier
             * toxic_mult
             * cryo_mult
@@ -13431,7 +13554,9 @@ impl PlayerSlotState {
             * pistol_slow_mult
             * mom_mult
             * invis_mult
-            * eclipse_mult)
+            * eclipse_mult
+            * canopy_camo_mult
+            * splinter_slow_mult)
             .clamp(
                 items_cfg.stat_limits.min_move_speed_multiplier,
                 items_cfg.stat_limits.max_move_speed_multiplier,
@@ -13716,6 +13841,13 @@ impl AuthoritativeWorldState {
             nearsight_total: 0.0,
             nearsight_vision_radius: 0.0,
             eclipse_night_bonus_active: false,
+            canopy_camo_remaining: 0.0,
+            canopy_camo_total: 0.0,
+            canopy_camo_move_speed_bonus_pct: 0.0,
+            splinter_slow_remaining: 0.0,
+            splinter_slow_total: 0.0,
+            splinter_slow_ratio: 0.0,
+            bark_hook_cooldown_remaining: 0.0,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             bio_nano_heal_active: false,
@@ -14031,6 +14163,16 @@ impl AuthoritativeWorldState {
         } else {
             1.0
         };
+        let canopy_camo_mult = if self.canopy_camo_remaining > 0.0 {
+            1.0 + self.canopy_camo_move_speed_bonus_pct
+        } else {
+            1.0
+        };
+        let splinter_slow_mult = if self.splinter_slow_remaining > 0.0 {
+            (1.0 - self.splinter_slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
+        } else {
+            1.0
+        };
         let total_mult = (self.hero_move_speed_multiplier
             * toxic_mult
             * cryo_mult
@@ -14038,7 +14180,9 @@ impl AuthoritativeWorldState {
             * pistol_slow_mult
             * mom_mult
             * invis_mult
-            * eclipse_mult)
+            * eclipse_mult
+            * canopy_camo_mult
+            * splinter_slow_mult)
             .clamp(
                 items_cfg.stat_limits.min_move_speed_multiplier,
                 items_cfg.stat_limits.max_move_speed_multiplier,
@@ -14191,6 +14335,13 @@ impl AuthoritativeWorldState {
         self.nearsight_total = 0.0;
         self.nearsight_vision_radius = 0.0;
         self.eclipse_night_bonus_active = false;
+        self.canopy_camo_remaining = 0.0;
+        self.canopy_camo_total = 0.0;
+        self.canopy_camo_move_speed_bonus_pct = 0.0;
+        self.splinter_slow_remaining = 0.0;
+        self.splinter_slow_total = 0.0;
+        self.splinter_slow_ratio = 0.0;
+        self.bark_hook_cooldown_remaining = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
@@ -14391,6 +14542,13 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.nearsight_total, &mut p.nearsight_total);
         std::mem::swap(&mut self.nearsight_vision_radius, &mut p.nearsight_vision_radius);
         std::mem::swap(&mut self.eclipse_night_bonus_active, &mut p.eclipse_night_bonus_active);
+        std::mem::swap(&mut self.canopy_camo_remaining, &mut p.canopy_camo_remaining);
+        std::mem::swap(&mut self.canopy_camo_total, &mut p.canopy_camo_total);
+        std::mem::swap(&mut self.canopy_camo_move_speed_bonus_pct, &mut p.canopy_camo_move_speed_bonus_pct);
+        std::mem::swap(&mut self.splinter_slow_remaining, &mut p.splinter_slow_remaining);
+        std::mem::swap(&mut self.splinter_slow_total, &mut p.splinter_slow_total);
+        std::mem::swap(&mut self.splinter_slow_ratio, &mut p.splinter_slow_ratio);
+        std::mem::swap(&mut self.bark_hook_cooldown_remaining, &mut p.bark_hook_cooldown_remaining);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
@@ -14993,6 +15151,13 @@ impl AuthoritativeWorldState {
                 nearsight_total: 0.0,
                 nearsight_vision_radius: 0.0,
                 eclipse_night_bonus_active: false,
+            canopy_camo_remaining: 0.0,
+            canopy_camo_total: 0.0,
+            canopy_camo_move_speed_bonus_pct: 0.0,
+            splinter_slow_remaining: 0.0,
+            splinter_slow_total: 0.0,
+            splinter_slow_ratio: 0.0,
+            bark_hook_cooldown_remaining: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -15296,6 +15461,13 @@ impl AuthoritativeWorldState {
                 nearsight_total: 0.0,
                 nearsight_vision_radius: 0.0,
                 eclipse_night_bonus_active: false,
+            canopy_camo_remaining: 0.0,
+            canopy_camo_total: 0.0,
+            canopy_camo_move_speed_bonus_pct: 0.0,
+            splinter_slow_remaining: 0.0,
+            splinter_slow_total: 0.0,
+            splinter_slow_ratio: 0.0,
+            bark_hook_cooldown_remaining: 0.0,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -15587,6 +15759,8 @@ impl AuthoritativeWorldState {
                     is_target_tracked: p.target_tracked_remaining > 0.0,
                 is_aim_hacked: p.aim_jitter_remaining > 0.0,
                 is_nearsighted: p.nearsight_remaining > 0.0,
+                    canopy_camo_frac: if p.canopy_camo_total > 0.0 { (p.canopy_camo_remaining / p.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
+                    splinter_slow_frac: if p.splinter_slow_total > 0.0 { (p.splinter_slow_remaining / p.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
                     vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -15769,7 +15943,7 @@ impl AuthoritativeWorldState {
                 let victim_pos = gz.pos + Vec3::new(gz.yaw.sin() * gz.radius, gz.height, gz.yaw.cos() * gz.radius);
                 gz.owner_team == viewer_team || is_pos_vis(gz.pos) || is_pos_vis(victim_pos)
             }
-            GrenadeZoneKind::TectonicWall => {
+            GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree => {
                 let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                 let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
                 is_pos_vis(gz.pos)
@@ -15942,7 +16116,7 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos)
                             || self.fog_of_war.is_world_pos_visible(config, victim_pos)
                     }
-                    GrenadeZoneKind::TectonicWall => {
+                    GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree => {
                         let right = Vec3::new(gz.yaw.cos(), 0.0, -gz.yaw.sin()) * (gz.radius + 0.8);
                         let fwd = Vec3::new(gz.yaw.sin(), 0.0, gz.yaw.cos()) * (gz.thickness * 0.5 + 0.8);
                         self.fog_of_war.is_world_pos_visible(config, gz.pos)
@@ -16174,6 +16348,8 @@ impl AuthoritativeWorldState {
                 is_target_tracked: p.target_tracked_remaining > 0.0,
                 is_aim_hacked: p.aim_jitter_remaining > 0.0,
                 is_nearsighted: p.nearsight_remaining > 0.0,
+                    canopy_camo_frac: if p.canopy_camo_total > 0.0 { (p.canopy_camo_remaining / p.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
+                    splinter_slow_frac: if p.splinter_slow_total > 0.0 { (p.splinter_slow_remaining / p.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
                 vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -16481,6 +16657,14 @@ impl AuthoritativeWorldState {
                 | GameplayFxEvent::HealNumber { pos, .. } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
+                GameplayFxEvent::CanopySplinterBurst { origin, .. } => {
+                    self.demo_reveal_full_map || fow.is_world_pos_visible(config, *origin)
+                }
+                GameplayFxEvent::CanopyGrappleVine { start_pos, anchor_pos, .. } => {
+                    self.demo_reveal_full_map
+                        || fow.is_world_pos_visible(config, *start_pos)
+                        || fow.is_world_pos_visible(config, *anchor_pos)
+                }
             };
             if keep {
                 out.push(ev.clone());
@@ -16599,6 +16783,13 @@ impl AuthoritativeWorldState {
         self.nearsight_total = 0.0;
         self.nearsight_vision_radius = 0.0;
         self.eclipse_night_bonus_active = false;
+        self.canopy_camo_remaining = 0.0;
+        self.canopy_camo_total = 0.0;
+        self.canopy_camo_move_speed_bonus_pct = 0.0;
+        self.splinter_slow_remaining = 0.0;
+        self.splinter_slow_total = 0.0;
+        self.splinter_slow_ratio = 0.0;
+        self.bark_hook_cooldown_remaining = 0.0;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_heal_active = false;
@@ -16797,6 +16988,8 @@ impl AuthoritativeWorldState {
                 is_target_tracked: self.target_tracked_remaining > 0.0,
             is_aim_hacked: self.aim_jitter_remaining > 0.0,
             is_nearsighted: self.nearsight_remaining > 0.0,
+            canopy_camo_frac: if self.canopy_camo_total > 0.0 { (self.canopy_camo_remaining / self.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
+            splinter_slow_frac: if self.splinter_slow_total > 0.0 { (self.splinter_slow_remaining / self.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
                 vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
@@ -18489,6 +18682,13 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.nearsight_total = 0.0;
     world.nearsight_vision_radius = 0.0;
     world.eclipse_night_bonus_active = false;
+    world.canopy_camo_remaining = 0.0;
+    world.canopy_camo_total = 0.0;
+    world.canopy_camo_move_speed_bonus_pct = 0.0;
+    world.splinter_slow_remaining = 0.0;
+    world.splinter_slow_total = 0.0;
+    world.splinter_slow_ratio = 0.0;
+    world.bark_hook_cooldown_remaining = 0.0;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.bio_nano_heal_active = false;
@@ -21056,6 +21256,27 @@ fn step_traversal_custom(
             .lerp(world.traversal.target_pos, frac);
         world.soldier_facing_dir = world.traversal.travel_dir;
 
+        if world.traversal.kind == TraversalKind::CanopyGrapple {
+            controller.translation = None;
+            let arc_y = current_pos.y + (frac * (1.0 - frac)) * 1.1;
+            soldier_tf.translation = Vec3::new(
+                current_pos.x,
+                arc_y + config.physics.soldier_capsule_center_y * world.hero_scale,
+                current_pos.z,
+            );
+            world.soldier_pos = Vec3::new(current_pos.x, arc_y, current_pos.z);
+            if frac >= 1.0 {
+                world.traversal.is_active = false;
+                world.soldier_pos = world.traversal.target_pos;
+                soldier_tf.translation = Vec3::new(
+                    world.traversal.target_pos.x,
+                    world.traversal.target_pos.y + config.physics.soldier_capsule_center_y * world.hero_scale,
+                    world.traversal.target_pos.z,
+                );
+            }
+            return;
+        }
+
         if world.traversal.anim_name == "run_to_dive" {
             controller.translation = None;
             let arc_boost = if world.traversal.kind == TraversalKind::FallDive {
@@ -21771,6 +21992,23 @@ fn step_shooting_and_grenade_spawn(
     }
     world.eclipse_night_bonus_active = world.hero_weapon.umbra_night_crit_multiplier > 1.0
         && is_pos_in_night_or_eclipse(&config, world.match_elapsed_secs, &world.grenade_zones, world.soldier_pos);
+    if world.canopy_camo_remaining > 0.0 {
+        world.canopy_camo_remaining = (world.canopy_camo_remaining - dt).max(0.0);
+        if world.canopy_camo_remaining <= 0.0 {
+            world.canopy_camo_total = 0.0;
+            world.canopy_camo_move_speed_bonus_pct = 0.0;
+        }
+    }
+    if world.splinter_slow_remaining > 0.0 {
+        world.splinter_slow_remaining = (world.splinter_slow_remaining - dt).max(0.0);
+        if world.splinter_slow_remaining <= 0.0 {
+            world.splinter_slow_total = 0.0;
+            world.splinter_slow_ratio = 0.0;
+        }
+    }
+    if world.bark_hook_cooldown_remaining > 0.0 {
+        world.bark_hook_cooldown_remaining = (world.bark_hook_cooldown_remaining - dt).max(0.0);
+    }
 
     if world.is_dead || world.traversal.is_active || world.current_locomotion == "swimming" {
         return;
@@ -22118,6 +22356,18 @@ fn step_shooting_and_grenade_spawn(
                     umbra_night_crit_multiplier: active_w.umbra_night_crit_multiplier,
                     on_hit_blackout_nearsight_secs: active_w.on_hit_blackout_nearsight_secs,
                     on_hit_blackout_nearsight_radius: active_w.on_hit_blackout_nearsight_radius,
+                    splinter_cone_range: active_w.splinter_cone_range,
+                    splinter_cone_half_angle_deg: active_w.splinter_cone_half_angle_deg,
+                    splinter_cone_damage: active_w.splinter_cone_damage,
+                    splinter_slow_ratio: active_w.splinter_slow_ratio,
+                    splinter_slow_duration_secs: active_w.splinter_slow_duration_secs,
+                    splinter_cone_count: active_w.splinter_cone_count,
+                    bark_hook_max_range: active_w.bark_hook_max_range,
+                    bark_hook_pull_speed: active_w.bark_hook_pull_speed,
+                    bark_hook_stamina_cost: active_w.bark_hook_stamina_cost,
+                    bark_hook_cooldown_secs: active_w.bark_hook_cooldown_secs,
+                    bark_hook_camo_duration_secs: active_w.bark_hook_camo_duration_secs,
+                    bark_hook_camo_move_speed_pct: active_w.bark_hook_camo_move_speed_pct,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -23713,7 +23963,7 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
-            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy | GrenadeKind::EclipseOrb => {
+            GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy | GrenadeKind::EclipseOrb | GrenadeKind::SeedlingPod => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
                     &physics_world,
@@ -23790,9 +24040,45 @@ fn shared_authoritative_react_system(
                         0.0,
                         0.0,
                     ),
+                    GrenadeKind::SeedlingPod => (
+                        GrenadeZoneKind::SeedlingTree,
+                        5.2,
+                        aoe_radius.max(0.65) * 2.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        eff_strength.max(120.0),
+                    ),
                     _ => unreachable!(),
                 };
-                if zone_kind == GrenadeZoneKind::TectonicWall {
+                if zone_kind == GrenadeZoneKind::SeedlingTree {
+                    let trunk_r = aoe_radius.max(0.65);
+                    let half_h = zone_height * 0.5;
+                    let tree_center = zone_pos + Vec3::Y * half_h;
+                    commands.spawn((
+                        TectonicWallCollider { zone_id },
+                        PhysicsTree { id: format!("seedling_tree_{}", zone_id) },
+                        CustomRigidBody::Fixed,
+                        CustomCollider::cylinder(half_h, trunk_r),
+                        SurfaceMaterial {
+                            friction: config.physics.obstacle_friction,
+                            restitution: config.physics.obstacle_restitution,
+                        },
+                        world_collision_groups(),
+                        Transform::from_translation(tree_center),
+                    ));
+                    for c in &mut world.creeps {
+                        if c.is_dead { continue; }
+                        let delta = Vec2::new(c.pos.x - zone_pos.x, c.pos.z - zone_pos.z);
+                        let min_d = trunk_r + 0.65;
+                        let d = delta.length();
+                        if d < min_d {
+                            let dir = if d > 1e-4 { delta / d } else { Vec2::X };
+                            c.pos.x = zone_pos.x + dir.x * (min_d + 0.15);
+                            c.pos.z = zone_pos.z + dir.y * (min_d + 0.15);
+                        }
+                    }
+                } else if zone_kind == GrenadeZoneKind::TectonicWall {
                     let half_w = aoe_radius.max(0.5);
                     let half_h = zone_height * 0.5;
                     let half_t = zone_thickness * 0.5;
@@ -24075,6 +24361,8 @@ fn shared_authoritative_react_system(
     }
 
     let mut aoe_bullet_explosions: Vec<(Vec3, Option<usize>, TeamId, f32, f32, BulletVfxSource)> = Vec::new();
+    let mut canopy_splinter_bursts: Vec<(Vec3, Vec3, Option<usize>, TeamId, f32, f32, f32, f32, f32, u32)> = Vec::new();
+    let mut canopy_grapple_hits: Vec<(Vec3, Vec3, Option<usize>, f32, f32, f32, f32, f32, f32)> = Vec::new();
     let mut chrono_detonations: Vec<(Vec3, Option<usize>, TeamId, f32, f32, u32)> = Vec::new();
     let mut spawned_toxic_pools: Vec<ActiveToxicPool> = Vec::new();
     world.bullets_snapshot.clear();
@@ -25673,6 +25961,18 @@ fn shared_authoritative_react_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -26340,6 +26640,18 @@ fn shared_authoritative_react_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -26426,11 +26738,14 @@ fn shared_authoritative_react_system(
                 _ => items_cfg.stat_limits.min_weapon_damage,
             };
             if let Some(&w_zone_id) = wall_zone_by_entity.get(&hit_entity) {
-                impact_surface = ImpactSurface::StoneWall;
+                let is_seedling = tree_query.contains(hit_entity);
+                impact_surface = if is_seedling { ImpactSurface::Tree } else { ImpactSurface::StoneWall };
                 if bullet.aoe_radius <= 0.0 {
                     let mut wall_dmg_num: Option<f32> = None;
                     if let Some(wz) = world.grenade_zones.iter_mut().find(|z| {
-                        z.id == w_zone_id && z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0
+                        z.id == w_zone_id
+                            && matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree)
+                            && z.remaining_secs > 0.0
                     }) {
                         if wz.owner_team != bullet.owner_team {
                             let eff_w_dmg = bullet.damage.max(min_bldg_hit_dmg);
@@ -26672,6 +26987,39 @@ fn shared_authoritative_react_system(
                 end: impact_pos,
                 vfx_source: bullet.vfx_source.clone(),
             });
+            if impact_surface == ImpactSurface::Tree {
+                if bullet.splinter_cone_damage > 0.0 && bullet.splinter_cone_range > 0.0 {
+                    let shot_dir_xz = Vec3::new(bullet.velocity.x, 0.0, bullet.velocity.z).normalize_or_zero();
+                    if shot_dir_xz.length_squared() > 1e-4 {
+                        let exit_origin = impact_pos + shot_dir_xz * 1.15;
+                        canopy_splinter_bursts.push((
+                            exit_origin,
+                            shot_dir_xz,
+                            bullet.owner_slot,
+                            bullet.owner_team,
+                            bullet.splinter_cone_damage,
+                            bullet.splinter_cone_range,
+                            bullet.splinter_cone_half_angle_deg,
+                            bullet.splinter_slow_ratio,
+                            bullet.splinter_slow_duration_secs,
+                            bullet.splinter_cone_count,
+                        ));
+                    }
+                }
+                if bullet.bark_hook_pull_speed > 0.0 && bullet.bark_hook_max_range > 0.0 {
+                    canopy_grapple_hits.push((
+                        impact_pos,
+                        hit_normal,
+                        bullet.owner_slot,
+                        bullet.bark_hook_max_range,
+                        bullet.bark_hook_pull_speed,
+                        bullet.bark_hook_stamina_cost,
+                        bullet.bark_hook_cooldown_secs,
+                        bullet.bark_hook_camo_duration_secs,
+                        bullet.bark_hook_camo_move_speed_pct,
+                    ));
+                }
+            }
             if bullet.aoe_radius > 0.0 {
                 aoe_bullet_explosions.push((
                     impact_pos,
@@ -26830,6 +27178,18 @@ fn shared_authoritative_react_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -27074,6 +27434,150 @@ fn shared_authoritative_react_system(
             trauma_max: config.combat.shot_fire_trauma_max,
             weapon_source: None,
         });
+    }
+
+    // پردازش انفجار مخروطی ترکش درخت (Splinter Carbine — Canopy Stalker)
+    for (origin, dir, owner_slot, owner_team, cone_dmg, cone_range, half_ang_deg, slow_ratio, slow_dur, count) in canopy_splinter_bursts {
+        let cos_limit = half_ang_deg.to_radians().cos();
+        world.pending_fx.push(GameplayFxEvent::CanopySplinterBurst {
+            origin,
+            dir,
+            range: cone_range,
+            half_angle_deg: half_ang_deg,
+            count,
+        });
+        for p_idx in 0..world.players.len() {
+            if world.players[p_idx].is_dead || world.players[p_idx].hero_team == owner_team {
+                continue;
+            }
+            let h_pos = world.players[p_idx].soldier_pos;
+            let to_h = Vec3::new(h_pos.x - origin.x, 0.0, h_pos.z - origin.z);
+            let dist = to_h.length();
+            if dist <= cone_range && (dist < 0.8 || (to_h / dist).dot(dir) >= cos_limit) {
+                let (dealt, _, _) = apply_combat_damage_to_hero(
+                    &mut world,
+                    p_idx,
+                    owner_slot,
+                    None,
+                    None,
+                    cone_dmg,
+                    1.0,
+                    false,
+                    false,
+                    false,
+                    true,
+                    h_pos + Vec3::Y * 0.9,
+                    &config,
+                    &items_cfg,
+                );
+                if dealt > 0.0 && world.players[p_idx].bullet_immunity_remaining <= 0.0 {
+                    world.players[p_idx].splinter_slow_remaining = world.players[p_idx].splinter_slow_remaining.max(slow_dur);
+                    world.players[p_idx].splinter_slow_total = slow_dur;
+                    world.players[p_idx].splinter_slow_ratio = world.players[p_idx].splinter_slow_ratio.max(slow_ratio);
+                }
+            }
+        }
+        for c_idx in 0..world.creeps.len() {
+            if world.creeps[c_idx].is_dead || world.creeps[c_idx].team == owner_team {
+                continue;
+            }
+            let c_pos = world.creeps[c_idx].pos;
+            let to_c = Vec3::new(c_pos.x - origin.x, 0.0, c_pos.z - origin.z);
+            let dist = to_c.length();
+            if dist <= cone_range && (dist < 0.8 || (to_c / dist).dot(dir) >= cos_limit) {
+                let c_stats = resolve_creep_stats(&config, world.creeps[c_idx].creep_type_id.as_deref());
+                let (_, _, armor_bonus, _, _) = lane_creep_buffs(
+                    &config,
+                    &world.barracks,
+                    world.creeps[c_idx].team,
+                    world.creeps[c_idx].lane,
+                    world.creeps[c_idx].camp_index.is_none(),
+                );
+                let (_, time_armor_bonus, _, _) = lane_creep_time_scaling(
+                    &config,
+                    world.match_elapsed_secs,
+                    world.creeps[c_idx].camp_index.is_none(),
+                );
+                let (eff_dmg, _) = apply_creep_combat_effects(
+                    &mut world,
+                    owner_slot,
+                    true,
+                    cone_dmg,
+                    dota2_armor_multiplier(c_stats.armor + time_armor_bonus + armor_bonus),
+                    1.0,
+                    false,
+                    c_pos,
+                    &items_cfg,
+                );
+                world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+                if eff_dmg >= 0.5 {
+                    world.pending_fx.push(GameplayFxEvent::DamageNumber {
+                        pos: c_pos + Vec3::Y * 1.1,
+                        amount: eff_dmg,
+                        is_crit: true,
+                    });
+                }
+            }
+        }
+    }
+
+    // پردازش قلاب درختی پیستول (Bark-Hook Sidearm — Canopy Stalker)
+    for (impact_pos, hit_normal, owner_slot, max_range, pull_speed, stamina_cost, cd_secs, camo_dur, camo_speed_pct) in canopy_grapple_hits {
+        if let Some(o_slot) = owner_slot {
+            if let Some(p_idx) = world.players.iter().position(|p| p.slot_index == o_slot) {
+                let can_grapple = {
+                    let p = &world.players[p_idx];
+                    !p.is_dead
+                        && p.root_remaining <= 0.0
+                        && !p.traversal.is_active
+                        && p.bark_hook_cooldown_remaining <= 0.0
+                        && p.hero_stamina >= stamina_cost
+                };
+                if can_grapple {
+                    let start_pos = world.players[p_idx].soldier_pos;
+                    let flat_to_tree = Vec3::new(impact_pos.x - start_pos.x, 0.0, impact_pos.z - start_pos.z);
+                    let dist = flat_to_tree.length();
+                    if dist >= 1.6 && dist <= max_range + 1.5 {
+                        let away_dir = {
+                            let n = Vec3::new(hit_normal.x, 0.0, hit_normal.z).normalize_or_zero();
+                            if n.length_squared() > 0.1 { n } else { -flat_to_tree / dist }
+                        };
+                        let landing_xz = Vec3::new(impact_pos.x + away_dir.x * 1.25, impact_pos.y, impact_pos.z + away_dir.z * 1.25);
+                        let ground_y = sample_grenade_surface_y_at(
+                            &config,
+                            &physics_world,
+                            landing_xz.x,
+                            landing_xz.z,
+                            start_pos.y + 1.5,
+                            |_| true,
+                        );
+                        let target_pos = Vec3::new(landing_xz.x, ground_y, landing_xz.z);
+                        let travel_dist = start_pos.distance(target_pos).max(0.5);
+                        let dur = (travel_dist / pull_speed).clamp(0.14, 0.72);
+                        let p = &mut world.players[p_idx];
+                        p.hero_stamina = (p.hero_stamina - stamina_cost).max(0.0);
+                        p.bark_hook_cooldown_remaining = cd_secs;
+                        p.canopy_camo_remaining = camo_dur;
+                        p.canopy_camo_total = camo_dur;
+                        p.canopy_camo_move_speed_bonus_pct = camo_speed_pct;
+                        p.traversal.is_active = true;
+                        p.traversal.kind = TraversalKind::CanopyGrapple;
+                        p.traversal.anim_name = config.soldier.vault_animations.first().cloned().unwrap_or_else(|| "jump_1".to_string());
+                        p.traversal.elapsed = 0.0;
+                        p.traversal.duration = dur;
+                        p.traversal.start_pos = start_pos;
+                        p.traversal.target_pos = target_pos;
+                        p.traversal.travel_dir = (target_pos - start_pos).with_y(0.0).normalize_or_zero();
+                        world.pending_fx.push(GameplayFxEvent::CanopyGrappleVine {
+                            slot_index: o_slot,
+                            start_pos: start_pos + Vec3::Y * 1.05,
+                            anchor_pos: impact_pos,
+                            duration_secs: dur,
+                        });
+                    }
+                }
+            }
+        }
     }
 
     for (pos, owner_slot, owner_team, dmg, aoe_radius, vfx_source) in aoe_bullet_explosions {
@@ -28105,11 +28609,14 @@ fn shared_authoritative_react_system(
             }
         }
     }
-    active_gzones.retain(|z| z.remaining_secs > 0.0 && (z.kind != GrenadeZoneKind::TectonicWall || z.hp > 0.0));
+    active_gzones.retain(|z| {
+        z.remaining_secs > 0.0
+            && (!matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree) || z.hp > 0.0)
+    });
     for (w_ent, w_col) in &wall_query {
         let alive = active_gzones
             .iter()
-            .any(|z| z.id == w_col.zone_id && z.kind == GrenadeZoneKind::TectonicWall);
+            .any(|z| z.id == w_col.zone_id && matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree));
         if !alive {
             commands.entity(w_ent).despawn();
         }
@@ -28576,6 +29083,18 @@ fn shared_authoritative_react_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: 0,
@@ -29253,7 +29772,7 @@ fn shared_authoritative_react_system(
             world.fog_of_war.wall_zones = world
                 .grenade_zones
                 .iter()
-                .filter(|z| z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0)
+                .filter(|z| matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree) && z.remaining_secs > 0.0 && z.hp > 0.0)
                 .map(|z| (z.pos, z.radius, z.thickness * 0.5, z.height, z.yaw))
                 .collect();
             if is_nearsighted {
@@ -30742,7 +31261,7 @@ fn step_lane_creeps_system(
     let dynamic_walls: Vec<(Vec2, Vec2, Quat, Quat, f32, f32)> = world
         .grenade_zones
         .iter()
-        .filter(|z| z.kind == GrenadeZoneKind::TectonicWall && z.remaining_secs > 0.0 && z.hp > 0.0)
+        .filter(|z| matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree) && z.remaining_secs > 0.0 && z.hp > 0.0)
         .map(|z| {
             let center = Vec2::new(z.pos.x, z.pos.z);
             let half = Vec2::new(z.radius.max(0.5), (z.thickness * 0.5).max(0.25));
@@ -31305,6 +31824,18 @@ fn step_lane_creeps_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -31465,6 +31996,18 @@ fn step_lane_creeps_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -32591,6 +33134,18 @@ fn step_turrets_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -32748,6 +33303,18 @@ fn step_turrets_system(
                     umbra_night_crit_multiplier: 0.0,
                     on_hit_blackout_nearsight_secs: 0.0,
                     on_hit_blackout_nearsight_radius: 0.0,
+                        splinter_cone_range: 0.0,
+                        splinter_cone_half_angle_deg: 0.0,
+                        splinter_cone_damage: 0.0,
+                        splinter_slow_ratio: 0.0,
+                        splinter_slow_duration_secs: 0.0,
+                        splinter_cone_count: 0,
+                        bark_hook_max_range: 0.0,
+                        bark_hook_pull_speed: 0.0,
+                        bark_hook_stamina_cost: 0.0,
+                        bark_hook_cooldown_secs: 0.0,
+                        bark_hook_camo_duration_secs: 0.0,
+                        bark_hook_camo_move_speed_pct: 0.0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -33072,7 +33639,7 @@ pub fn step_weather_and_environment_system(
         }
     }
 
-    let mut push_track = |world: &mut AuthoritativeWorldState,
+    let push_track = |world: &mut AuthoritativeWorldState,
                           pos: Vec3,
                           forward_xz: Vec3,
                           size_xz: Vec2,

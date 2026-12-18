@@ -728,6 +728,152 @@ impl Material for EclipseOrbMaterial {
 }
 
 #[derive(ShaderType, Debug, Clone)]
+pub struct SeedlingTreeUniforms {
+    /// x = time_secs, y = remaining_frac (0..1), z = part (0=trunk, 1=canopy, 2=root_ring), w = is_ally
+    pub params: Vec4,
+    pub bark_color: Vec4,
+    pub leaf_color: Vec4,
+    pub sap_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SeedlingTreeMaterial {
+    #[uniform(0)]
+    pub uniforms: SeedlingTreeUniforms,
+}
+
+impl Material for SeedlingTreeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_seedling_tree.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct CanopySplinterConeUniforms {
+    /// x = progress (0..1), y = half_angle_rad, z = splinter_count, w = time_secs
+    pub params: Vec4,
+    pub bark_color: Vec4,
+    pub sap_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CanopySplinterConeMaterial {
+    #[uniform(0)]
+    pub uniforms: CanopySplinterConeUniforms,
+}
+
+impl Material for CanopySplinterConeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_canopy_splinter_cone.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct CanopyCamoBuffUniforms {
+    /// x = time_secs, y = part (0=body leaf-veil shroud, 1=ground wind-trail ring), z = remaining_frac, w = unused
+    pub params: Vec4,
+    pub leaf_color: Vec4,
+    pub wind_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CanopyCamoBuffMaterial {
+    #[uniform(0)]
+    pub uniforms: CanopyCamoBuffUniforms,
+}
+
+impl Material for CanopyCamoBuffMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_canopy_camo_buff.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct CanopySplinterDebuffUniforms {
+    /// x = time_secs, y = part (0=orbiting jagged thorn crown, 1=ground bramble snare ring), z = remaining_frac, w = unused
+    pub params: Vec4,
+    pub thorn_color: Vec4,
+    pub ember_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CanopySplinterDebuffMaterial {
+    #[uniform(0)]
+    pub uniforms: CanopySplinterDebuffUniforms,
+}
+
+impl Material for CanopySplinterDebuffMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_canopy_splinter_debuff.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
+pub struct CanopyVineUniforms {
+    /// x = time_secs, y = progress (0..1), z = length_m, w = unused
+    pub params: Vec4,
+    pub vine_color: Vec4,
+    pub pulse_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct CanopyVineMaterial {
+    #[uniform(0)]
+    pub uniforms: CanopyVineUniforms,
+}
+
+impl Material for CanopyVineMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_canopy_vine.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone)]
 pub struct OverrideHackUniforms {
     /// x = time_secs, y = part (0.0 = head glitch ring, 1.0 = ground cyber ring), z = intensity, w = unused
     pub params: Vec4,
@@ -1119,6 +1265,27 @@ impl Material for EclipseBulletMaterial {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct SplinterBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for SplinterBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_splinter_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct KineticBulletMaterial {
     #[uniform(0)]
     pub uniforms: BulletShaderUniforms,
@@ -1359,6 +1526,7 @@ pub enum BulletMaterialHandle {
     Harpoon(Handle<HarpoonBulletMaterial>),
     Swarm(Handle<SwarmBulletMaterial>),
     Eclipse(Handle<EclipseBulletMaterial>),
+    Splinter(Handle<SplinterBulletMaterial>),
 }
 
 #[derive(Clone)]
@@ -1453,6 +1621,9 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Eclipse(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::Splinter(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
         }
@@ -1550,6 +1721,40 @@ pub enum ClientVfxEvent {
         is_barrack: bool,
         team_color_rgb: (f32, f32, f32),
     },
+    CanopySplinterBurst {
+        origin: Vec3,
+        dir: Vec3,
+        range: f32,
+        half_angle_rad: f32,
+        splinter_count: u32,
+    },
+    CanopyGrappleVine {
+        start: Vec3,
+        end: Vec3,
+        duration_secs: f32,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct CanopySplinterBurstReq {
+    origin: Vec3,
+    dir: Vec3,
+    range: f32,
+    half_angle_rad: f32,
+    splinter_count: u32,
+}
+
+#[derive(Clone, Debug)]
+struct CanopyGrappleVineReq {
+    start: Vec3,
+    end: Vec3,
+    duration_secs: f32,
+}
+
+#[derive(Resource, Default)]
+struct CanopyVfxQueue {
+    bursts: Vec<CanopySplinterBurstReq>,
+    vines: Vec<CanopyGrappleVineReq>,
 }
 
 #[derive(Resource, Default)]
@@ -1714,6 +1919,12 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<SwarmColonyMaterial>::default())
             .add_plugins(MaterialPlugin::<HoloDecoyMaterial>::default())
             .add_plugins(MaterialPlugin::<EclipseOrbMaterial>::default())
+            .add_plugins(MaterialPlugin::<SeedlingTreeMaterial>::default())
+            .add_plugins(MaterialPlugin::<CanopySplinterConeMaterial>::default())
+            .add_plugins(MaterialPlugin::<CanopyCamoBuffMaterial>::default())
+            .add_plugins(MaterialPlugin::<CanopySplinterDebuffMaterial>::default())
+            .add_plugins(MaterialPlugin::<CanopyVineMaterial>::default())
+            .init_resource::<CanopyVfxQueue>()
             .add_plugins(MaterialPlugin::<OverrideHackMaterial>::default())
             .add_plugins(MaterialPlugin::<BlackoutNearsightMaterial>::default())
             .add_plugins(MaterialPlugin::<CampBonfireSolidMaterial>::default())
@@ -1730,6 +1941,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<HarpoonBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<SwarmBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<EclipseBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<SplinterBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
             .add_plugins(MaterialPlugin::<MuzzleFlashMaterial>::default())
             .add_plugins(MaterialPlugin::<ShockwaveRingMaterial>::default())
@@ -1815,6 +2027,14 @@ impl Plugin for MobaVfxPlugin {
             .add_systems(
                 Update,
                 (
+                    sync_canopy_stalker_vfx_system,
+                    update_canopy_burst_and_vine_vfx_system,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                Update,
+                (
                     prewarm_bullet_vfx_shaders_system,
                     sync_override_hack_and_blackout_vfx_system,
                     process_vfx_events_system,
@@ -1880,6 +2100,7 @@ struct NewHeroBulletMats<'w> {
     harpoon_mats: ResMut<'w, Assets<HarpoonBulletMaterial>>,
     swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
     eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
+    splinter_mats: ResMut<'w, Assets<SplinterBulletMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2017,6 +2238,9 @@ fn register_bullet_profile(
         }
         "shaders/vfx_eclipse_bullet.wesl" => {
             BulletMaterialHandle::Eclipse(new_mats.eclipse_mats.add(EclipseBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_splinter_bullet.wesl" => {
+            BulletMaterialHandle::Splinter(new_mats.splinter_mats.add(SplinterBulletMaterial { uniforms }))
         }
         other => panic!(
             "خطای بحرانی VFX: فایل شیدر '{}' در config.ron شناخته شده نیست!",
@@ -3514,6 +3738,7 @@ fn process_vfx_events_system(
     mut tree_impacts: ResMut<TreeImpactQueue>,
     active_counts: VfxActiveCounts,
     mut mats: VfxProcessMaterials,
+    mut canopy_q: ResMut<CanopyVfxQueue>,
     mut rng_seed: Local<u32>,
 ) {
     if *rng_seed == 0 {
@@ -4052,6 +4277,7 @@ fn process_vfx_events_system(
                         GrenadeKind::LaserTripwire => ((1.0, 0.28, 0.16), (0.20, 0.96, 0.85), 1.15, 520_000.0, false, true),
                         GrenadeKind::HoloDecoy => ((0.22, 0.95, 1.0), (0.86, 0.26, 1.0), 1.25, 560_000.0, false, true),
                         GrenadeKind::EclipseOrb => ((0.38, 0.14, 0.88), (0.85, 0.72, 1.0), 1.55, 620_000.0, false, true),
+                        GrenadeKind::SeedlingPod => ((0.22, 0.92, 0.44), (0.68, 0.48, 0.24), 1.25, 520_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -4470,6 +4696,32 @@ fn process_vfx_events_system(
                     }
                 });
             }
+            ClientVfxEvent::CanopySplinterBurst {
+                origin,
+                dir,
+                range,
+                half_angle_rad,
+                splinter_count,
+            } => {
+                canopy_q.bursts.push(CanopySplinterBurstReq {
+                    origin,
+                    dir,
+                    range,
+                    half_angle_rad,
+                    splinter_count,
+                });
+            }
+            ClientVfxEvent::CanopyGrappleVine {
+                start,
+                end,
+                duration_secs,
+            } => {
+                canopy_q.vines.push(CanopyGrappleVineReq {
+                    start,
+                    end,
+                    duration_secs,
+                });
+            }
             ClientVfxEvent::StaminaDrainSplash { pos, dir } => {
                 let sd = &config.fx.stamina_drain_vfx;
 
@@ -4598,6 +4850,7 @@ struct ExtraBulletLifetimeMaterials<'w> {
     harpoon_mats: ResMut<'w, Assets<HarpoonBulletMaterial>>,
     swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
     eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
+    splinter_mats: ResMut<'w, Assets<SplinterBulletMaterial>>,
 }
 
 #[derive(SystemParam)]
@@ -4611,6 +4864,7 @@ struct ExtraBulletLifetimeQueries<'w, 's> {
     harpoon_active_q: Query<'w, 's, (), With<MeshMaterial3d<HarpoonBulletMaterial>>>,
     swarm_active_q: Query<'w, 's, (), With<MeshMaterial3d<SwarmBulletMaterial>>>,
     eclipse_active_q: Query<'w, 's, (), With<MeshMaterial3d<EclipseBulletMaterial>>>,
+    splinter_active_q: Query<'w, 's, (), With<MeshMaterial3d<SplinterBulletMaterial>>>,
 }
 
 #[derive(SystemParam)]
@@ -4890,6 +5144,11 @@ fn update_vfx_lifetimes_system(
     }
     if !extra_q.eclipse_active_q.is_empty() {
         for (_, mat) in extra_mats.eclipse_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.splinter_active_q.is_empty() {
+        for (_, mat) in extra_mats.splinter_mats.iter_mut() {
             mat.uniforms.params.x = t;
         }
     }
@@ -5952,6 +6211,8 @@ pub struct HeroTacticalAuraSnapshot {
     pub is_target_tracked: bool,
     pub is_aim_hacked: bool,
     pub is_nearsighted: bool,
+    pub canopy_camo_frac: f32,
+    pub splinter_slow_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -10261,6 +10522,7 @@ pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32,
         GrenadeKind::LaserTripwire => (1.0, 0.34, 0.18),
         GrenadeKind::HoloDecoy => (0.76, 0.28, 1.0),
         GrenadeKind::EclipseOrb => (0.48, 0.22, 0.95),
+        GrenadeKind::SeedlingPod => (0.24, 0.90, 0.44),
     }
 }
 
@@ -14650,6 +14912,317 @@ fn update_tree_hit_shake_and_snow_system(
                     );
                 }
             }
+        }
+    }
+}
+// =============================================================================
+// Canopy Stalker — Multi-Layer 3D WESL Buff/Debuff & Burst/Vine VFX Systems
+// (Zero text / zero HUD badges — purely visual, conceptual & lightweight)
+// =============================================================================
+
+#[derive(Component)]
+struct CanopyCamoHeroVfx {
+    slot_index: usize,
+    part: u8,
+}
+
+#[derive(Component)]
+struct CanopySplinterDebuffHeroVfx {
+    slot_index: usize,
+    part: u8,
+}
+
+#[derive(Component)]
+struct CanopySplinterConeVfx {
+    timer: Timer,
+    mat: Handle<CanopySplinterConeMaterial>,
+}
+
+#[derive(Component)]
+struct CanopyVineTetherVfx {
+    timer: Timer,
+    mat: Handle<CanopyVineMaterial>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_canopy_stalker_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut camo_mats: ResMut<Assets<CanopyCamoBuffMaterial>>,
+    mut debuff_mats: ResMut<Assets<CanopySplinterDebuffMaterial>>,
+    mut camo_q: Query<
+        (Entity, &CanopyCamoHeroVfx, &mut Transform, &MeshMaterial3d<CanopyCamoBuffMaterial>),
+        Without<CanopySplinterDebuffHeroVfx>,
+    >,
+    mut debuff_q: Query<
+        (Entity, &CanopySplinterDebuffHeroVfx, &mut Transform, &MeshMaterial3d<CanopySplinterDebuffMaterial>),
+        Without<CanopyCamoHeroVfx>,
+    >,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>>,
+) {
+    let (camo_shroud_mesh, camo_ground_mesh, thorn_torus_mesh, bramble_ground_mesh) =
+        cached_meshes.get_or_insert_with(|| {
+            (
+                meshes.add(Cylinder::new(0.62, 1.55).mesh().resolution(20).segments(1)),
+                meshes.add(Plane3d::default().mesh().size(2.25, 2.25)),
+                meshes.add(Torus::new(0.42, 0.58).mesh().minor_resolution(10).major_resolution(24)),
+                meshes.add(Plane3d::default().mesh().size(2.15, 2.15)),
+            )
+        });
+    let camo_shroud_mesh = camo_shroud_mesh.clone();
+    let camo_ground_mesh = camo_ground_mesh.clone();
+    let thorn_torus_mesh = thorn_torus_mesh.clone();
+    let bramble_ground_mesh = bramble_ground_mesh.clone();
+    let t = time.elapsed_secs();
+
+    // --- 1. Canopy Rush / Camo Buff (Swirling Leaf-Veil Shroud + Forest Wind-Trail Ground Ring) ---
+    let mut existing_camo: Vec<(usize, u8)> = Vec::new();
+    for (ent, vfx, mut tf, mat_h) in &mut camo_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let Some(h) = hero_opt.filter(|h| !h.is_dead && h.canopy_camo_frac > 0.001) else {
+            safe_despawn(&mut commands, ent);
+            continue;
+        };
+        existing_camo.push((vfx.slot_index, vfx.part));
+        if vfx.part == 0 {
+            let bob = (t * 4.5 + h.slot_index as f32).sin() * 0.05;
+            tf.translation = h.pos + Vec3::Y * (0.95 * h.hero_scale + bob);
+            tf.rotation = Quat::from_rotation_y(t * 2.4);
+            tf.scale = Vec3::splat(h.hero_scale);
+        } else {
+            tf.translation = h.pos + Vec3::Y * 0.06;
+            tf.rotation = Quat::from_rotation_y(-t * 3.1);
+            tf.scale = Vec3::splat(h.hero_scale);
+        }
+        if let Some(mut mat) = camo_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = h.canopy_camo_frac;
+        }
+    }
+
+    for h in &sync.heroes {
+        if h.is_dead || h.canopy_camo_frac <= 0.001 {
+            continue;
+        }
+        if !existing_camo.contains(&(h.slot_index, 0)) {
+            let mat = camo_mats.add(CanopyCamoBuffMaterial {
+                uniforms: CanopyCamoBuffUniforms {
+                    params: Vec4::new(t, 0.0, h.canopy_camo_frac, 0.0),
+                    leaf_color: Vec4::new(0.22, 0.90, 0.48, 1.0),
+                    wind_color: Vec4::new(0.58, 1.0, 0.78, 1.0),
+                },
+            });
+            commands.spawn((
+                CanopyCamoHeroVfx { slot_index: h.slot_index, part: 0 },
+                Mesh3d(camo_shroud_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * (0.95 * h.hero_scale))
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+        if !existing_camo.contains(&(h.slot_index, 1)) {
+            let mat = camo_mats.add(CanopyCamoBuffMaterial {
+                uniforms: CanopyCamoBuffUniforms {
+                    params: Vec4::new(t, 1.0, h.canopy_camo_frac, 0.0),
+                    leaf_color: Vec4::new(0.20, 0.86, 0.44, 1.0),
+                    wind_color: Vec4::new(0.54, 0.98, 0.74, 1.0),
+                },
+            });
+            commands.spawn((
+                CanopyCamoHeroVfx { slot_index: h.slot_index, part: 1 },
+                Mesh3d(camo_ground_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * 0.06)
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+    }
+
+    // --- 2. Splintered Slow Debuff (Orbiting Jagged Thorn Crown + Contracting Bramble Snare Ring) ---
+    let mut existing_debuff: Vec<(usize, u8)> = Vec::new();
+    for (ent, vfx, mut tf, mat_h) in &mut debuff_q {
+        let hero_opt = sync.heroes.iter().find(|h| h.slot_index == vfx.slot_index);
+        let Some(h) = hero_opt.filter(|h| !h.is_dead && h.splinter_slow_frac > 0.001) else {
+            safe_despawn(&mut commands, ent);
+            continue;
+        };
+        existing_debuff.push((vfx.slot_index, vfx.part));
+        if vfx.part == 0 {
+            tf.translation = h.pos + Vec3::Y * (1.02 * h.hero_scale);
+            tf.rotation = Quat::from_rotation_y(-t * 3.8)
+                * Quat::from_rotation_x((t * 4.0).sin() * 0.14);
+            tf.scale = Vec3::splat(h.hero_scale);
+        } else {
+            tf.translation = h.pos + Vec3::Y * 0.07;
+            tf.rotation = Quat::from_rotation_y(t * 1.4);
+            tf.scale = Vec3::splat(h.hero_scale);
+        }
+        if let Some(mut mat) = debuff_mats.get_mut(&mat_h.0) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.z = h.splinter_slow_frac;
+        }
+    }
+
+    for h in &sync.heroes {
+        if h.is_dead || h.splinter_slow_frac <= 0.001 {
+            continue;
+        }
+        if !existing_debuff.contains(&(h.slot_index, 0)) {
+            let mat = debuff_mats.add(CanopySplinterDebuffMaterial {
+                uniforms: CanopySplinterDebuffUniforms {
+                    params: Vec4::new(t, 0.0, h.splinter_slow_frac, 0.0),
+                    thorn_color: Vec4::new(0.86, 0.54, 0.22, 1.0),
+                    ember_color: Vec4::new(1.0, 0.36, 0.16, 1.0),
+                },
+            });
+            commands.spawn((
+                CanopySplinterDebuffHeroVfx { slot_index: h.slot_index, part: 0 },
+                Mesh3d(thorn_torus_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * (1.02 * h.hero_scale))
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+        if !existing_debuff.contains(&(h.slot_index, 1)) {
+            let mat = debuff_mats.add(CanopySplinterDebuffMaterial {
+                uniforms: CanopySplinterDebuffUniforms {
+                    params: Vec4::new(t, 1.0, h.splinter_slow_frac, 0.0),
+                    thorn_color: Vec4::new(0.76, 0.44, 0.18, 1.0),
+                    ember_color: Vec4::new(1.0, 0.32, 0.14, 1.0),
+                },
+            });
+            commands.spawn((
+                CanopySplinterDebuffHeroVfx { slot_index: h.slot_index, part: 1 },
+                Mesh3d(bramble_ground_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(h.pos + Vec3::Y * 0.07)
+                    .with_scale(Vec3::splat(h.hero_scale)),
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_canopy_burst_and_vine_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut canopy_q: ResMut<CanopyVfxQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut cone_mats: ResMut<Assets<CanopySplinterConeMaterial>>,
+    mut vine_mats: ResMut<Assets<CanopyVineMaterial>>,
+    mut active_cones: Query<(Entity, &mut CanopySplinterConeVfx)>,
+    mut active_vines: Query<(Entity, &mut CanopyVineTetherVfx)>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>)>>,
+) {
+    let (cone_plane_mesh, vine_cyl_mesh) = cached_meshes.get_or_insert_with(|| {
+        (
+            meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
+            meshes.add(Cylinder::new(0.085, 1.0).mesh().resolution(10).segments(1)),
+        )
+    });
+    let cone_plane_mesh = cone_plane_mesh.clone();
+    let vine_cyl_mesh = vine_cyl_mesh.clone();
+    let dt = time.delta();
+    let t = time.elapsed_secs();
+
+    // Spawn pending directional Splinter Cone bursts
+    for req in canopy_q.bursts.drain(..) {
+        let flat_dir = Vec3::new(req.dir.x, 0.0, req.dir.z).normalize_or_zero();
+        let fwd = if flat_dir.length_squared() > 1e-4 { flat_dir } else { Vec3::Z };
+        let yaw = fwd.x.atan2(fwd.z);
+        let center = req.origin + fwd * (req.range * 0.5) + Vec3::Y * 0.55;
+        let width = (req.range * 2.0 * req.half_angle_rad.tan()).max(req.range * 0.85);
+        let mat = cone_mats.add(CanopySplinterConeMaterial {
+            uniforms: CanopySplinterConeUniforms {
+                params: Vec4::new(0.0, req.half_angle_rad, req.splinter_count as f32, t),
+                bark_color: Vec4::new(0.86, 0.58, 0.26, 1.0),
+                sap_color: Vec4::new(0.28, 0.98, 0.52, 1.0),
+            },
+        });
+        commands.spawn((
+            CanopySplinterConeVfx {
+                timer: Timer::from_seconds(0.42, TimerMode::Once),
+                mat: mat.clone(),
+            },
+            Mesh3d(cone_plane_mesh.clone()),
+            MeshMaterial3d(mat),
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_y(yaw))
+                .with_scale(Vec3::new(width, 1.0, req.range)),
+            NotShadowCaster,
+        ));
+        commands.spawn((
+            PointLight {
+                color: Color::srgb(0.45, 0.95, 0.42),
+                intensity: 340_000.0,
+                range: req.range * 1.15,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(req.origin + Vec3::Y * 1.1),
+            OneShotLightFade {
+                timer: Timer::from_seconds(0.24, TimerMode::Once),
+                initial_intensity: 340_000.0,
+            },
+        ));
+    }
+
+    // Spawn pending Bark-Hook living vine tethers
+    for req in canopy_q.vines.drain(..) {
+        let delta = req.end - req.start;
+        let len = delta.length().max(0.25);
+        let dir = delta / len;
+        let mid = (req.start + req.end) * 0.5;
+        let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+        let dur = req.duration_secs.max(0.28);
+        let mat = vine_mats.add(CanopyVineMaterial {
+            uniforms: CanopyVineUniforms {
+                params: Vec4::new(t, 0.0, len, 0.0),
+                vine_color: Vec4::new(0.18, 0.78, 0.36, 1.0),
+                pulse_color: Vec4::new(0.56, 1.0, 0.68, 1.0),
+            },
+        });
+        commands.spawn((
+            CanopyVineTetherVfx {
+                timer: Timer::from_seconds(dur, TimerMode::Once),
+                mat: mat.clone(),
+            },
+            Mesh3d(vine_cyl_mesh.clone()),
+            MeshMaterial3d(mat),
+            Transform::from_translation(mid)
+                .with_rotation(rot)
+                .with_scale(Vec3::new(1.0, len, 1.0)),
+            NotShadowCaster,
+        ));
+    }
+
+    // Tick active splinter cones
+    for (ent, mut vfx) in &mut active_cones {
+        vfx.timer.tick(dt);
+        if let Some(mut mat) = cone_mats.get_mut(&vfx.mat) {
+            mat.uniforms.params.x = vfx.timer.fraction();
+            mat.uniforms.params.w = t;
+        }
+        if vfx.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
+        }
+    }
+
+    // Tick active vine tethers
+    for (ent, mut vfx) in &mut active_vines {
+        vfx.timer.tick(dt);
+        if let Some(mut mat) = vine_mats.get_mut(&vfx.mat) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.y = vfx.timer.fraction();
+        }
+        if vfx.timer.is_finished() {
+            safe_despawn(&mut commands, ent);
         }
     }
 }

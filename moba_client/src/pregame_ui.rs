@@ -9130,7 +9130,7 @@ fn demo_hero_category(wk: WeaponKind) -> usize {
         WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
         WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
         WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
-        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::UmbraNeedler | WeaponKind::Pistol => 3,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::UmbraNeedler | WeaponKind::SplinterCarbine | WeaponKind::Pistol => 3,
     }
 }
 
@@ -9150,6 +9150,7 @@ fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static 
         WeaponKind::Harpoon => ("AMBUSHER  |  TRAPPER", 3, "HARPOON"),
         WeaponKind::SwarmPod => ("DISRUPTOR  |  SWARM HACKER", 3, "SWARM POD"),
         WeaponKind::UmbraNeedler => ("ASSASSIN  |  ECLIPSE HUNTER", 3, "UMBRA NEEDLER"),
+        WeaponKind::SplinterCarbine => ("AMBUSHER  |  CANOPY STALKER", 3, "SPLINTER CARBINE"),
         WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
     }
 }
@@ -9265,6 +9266,13 @@ fn demo_primary_summary(h: &HeroDef) -> (String, String) {
             format!(
                 "Rapid, silenced shadow needles ({:.0} dmg). During Nighttime or inside an Eclipse Orb, gains {:.0}% Ambush Crit (x{:.2} dmg) and +{:.0}% Night Stalker move speed!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Blackout Dart pistol to sever enemy allied shared vision (Nearsight).",
                 w.damage, w.umbra_night_crit_chance * 100.0, w.umbra_night_crit_multiplier, w.umbra_night_move_speed_bonus_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
+        WeaponKind::SplinterCarbine => (
+            "SPLINTER CARBINE".to_string(),
+            format!(
+                "High-velocity wood-piercing carbine ({:.0} dmg). Shooting ANY Tree (map or Seedling) shatters a {:.0}m directional Splinter Cone ({:.0} dmg + -{:.0}% Slow for {:.1}s) out the far side!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nPairs with Bark-Hook Sidearm & Seedling Pod to create ambush angles anywhere.",
+                w.damage, w.splinter_cone_range, w.splinter_cone_damage, w.splinter_slow_ratio * 100.0, w.splinter_slow_duration_secs, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
         WeaponKind::Pistol => (
@@ -9399,6 +9407,19 @@ fn demo_pistol_summary(h: &HeroDef) -> (&'static str, &'static str, String, Stri
             format!("Shoot an ally needing help to CLEANSE all combat debuffs, heal +{:.0} HP & restore +{:.0} Stamina. Passes through healthy allies. Enemy hits refund -{:.1}s CD.", p.on_hit_triage_heal, p.on_hit_triage_stamina_restore, p.on_hit_triage_enemy_cd_refund_secs),
             format!("Lvl 1 -> 25: +{:.0}->{:.0} HP | +{:.0}->{:.0} Stm | {:.1}s->{:.1}s CD", p.on_hit_triage_heal, p.on_hit_triage_heal_max, p.on_hit_triage_stamina_restore, p.on_hit_triage_stamina_restore_max, p.on_hit_triage_cooldown_secs, p.on_hit_triage_cooldown_min_secs),
         )
+    } else if p.bark_hook_max_range > 0.0 && p.bark_hook_pull_speed > 0.0 {
+        (
+            "BRK",
+            "BARK-HOOK SIDEARM",
+            format!(
+                "Shoot ANY Tree (map or Seedling) within {:.0}m to launch a living vine grapple ({:.0} m/s) and gain +{:.0}% Canopy Rush speed & leaf-veil shimmer for {:.1}s.",
+                p.bark_hook_max_range, p.bark_hook_pull_speed, p.bark_hook_camo_move_speed_pct * 100.0, p.bark_hook_camo_duration_secs
+            ),
+            format!(
+                "Range: {:.0}m | CD: {:.1}s | Stamina: {:.0} | Rush: +{:.0}% ({:.1}s)",
+                p.bark_hook_max_range, p.bark_hook_cooldown_secs, p.bark_hook_stamina_cost, p.bark_hook_camo_move_speed_pct * 100.0, p.bark_hook_camo_duration_secs
+            ),
+        )
     } else {
         (
             "PST",
@@ -9427,6 +9448,7 @@ fn demo_grenade_summary(h: &HeroDef) -> String {
         GrenadeKind::LaserTripwire => format!("Spans an invisible-in-fog laser tripwire for {:.0}s. First enemy Hero/Creep crossing takes {:.0} dmg, is Rooted ({:.1}s) & Revealed ({:.1}s).", g.effect_duration_secs, g.damage, g.effect_strength, g.secondary_effect_strength),
         GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion ({:.1}s) with 50% HP/Armor/Damage that accurately shoots enemy Heroes (identical to enemies, blue to allies; reveals & swarms attackers for {:.1}s).", g.effect_duration_secs, g.secondary_effect_strength),
         GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", g.aoe_radius, g.effect_duration_secs, g.effect_strength * 100.0),
+        GrenadeKind::SeedlingPod => format!("Sprouts a destructible {:.0} HP Seedling Tree for {:.1}s that blocks movement & vision and triggers both Splinter Carbine cones and Bark-Hook grapples.", g.effect_strength, g.effect_duration_secs),
     }
 }
 

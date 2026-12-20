@@ -6917,11 +6917,22 @@ fn client_receive_snapshot_and_sync_system(
         }
 
         prediction.traversal_active = snap.traversal_active;
+        prediction.is_climbing = render_state.current_locomotion.starts_with("climbing_");
+        prediction.active_weapon = snap.hero.active_weapon;
+        prediction.is_reloading = render_state.upper_action == UpperBodyAction::Reloading;
+        prediction.ammo_in_mag = snap.hero.ammo_in_mag;
+        prediction.server_firing_anim_active = render_state.upper_action == UpperBodyAction::FiringRifle;
         prediction.is_dead = snap.is_dead;
         prediction.match_ended = snap.winning_team.is_some();
         prediction.is_paused = snap.pause.phase != PausePhase::Running;
         if let Some(h_idx) = config.heroes.iter().position(|h| h.id == snap.hero.hero_id) {
             prediction.hero_index = h_idx;
+        }
+        let active_hero_cfg = config.active_hero(prediction.hero_index);
+        if snap.hero.stamina <= 0.01 {
+            prediction.is_stamina_exhausted = true;
+        } else if snap.hero.stamina >= active_hero_cfg.stamina_exhausted_resume_min {
+            prediction.is_stamina_exhausted = false;
         }
         prediction.latest_hero_scale = snap.hero.hero_scale;
         prediction.latest_move_speed_multiplier = Some(snap.hero.move_speed / config.soldier.run_speed.max(0.1));
@@ -6992,7 +7003,38 @@ fn client_receive_snapshot_and_sync_system(
             }
         }
 
-        let live_muzzle_opt = hud_sync.muzzle_query.single().ok().map(|gtf| gtf.translation());
+        // جبران اختلاف ۱ فریمی بین موقعیت فعلی هیرو و GlobalTransform سر لوله هنگام حرکت
+        let soldier_vis_frame_delta = if let (Ok(s_phys_tf), Ok(s_vis_tf)) = (
+            soldier_physics_query.single(),
+            soldier_visual_query.single(),
+        ) {
+            let h_scale = snap.hero.hero_scale;
+            let curr_feet = Vec3::new(
+                s_phys_tf.translation.x,
+                s_phys_tf.translation.y - config.physics.soldier_capsule_center_y * h_scale,
+                s_phys_tf.translation.z,
+            );
+            let interp_feet = if hud_sync.fixed_history.initialized {
+                let alpha = hud_sync.fixed_time.overstep_fraction();
+                hud_sync.fixed_history.prev_feet.lerp(hud_sync.fixed_history.curr_feet, alpha)
+            } else {
+                curr_feet
+            };
+            let target_now = interp_feet + hud_sync.fixed_history.visual_error_offset;
+            Vec3::new(
+                target_now.x - s_vis_tf.translation.x,
+                0.0,
+                target_now.z - s_vis_tf.translation.z,
+            )
+            .clamp_length_max(1.0)
+        } else {
+            Vec3::ZERO
+        };
+        let live_muzzle_opt = hud_sync
+            .muzzle_query
+            .single()
+            .ok()
+            .map(|gtf| gtf.translation() + soldier_vis_frame_delta);
         for b_snap in &snap.bullets {
             if !seen_bullets.contains(&b_snap.id) {
                 let dir = b_snap.velocity.normalize_or_zero();
@@ -7016,10 +7058,20 @@ fn client_receive_snapshot_and_sync_system(
                 } else {
                     Quat::from_rotation_arc(Vec3::Y, dir)
                 };
-                let (vis_off, vis_blend) = if let Some(muzzle) = live_muzzle_opt {
-                    let diff = muzzle - b_snap.translation;
-                    if diff.length_squared() <= 5.0 * 5.0 {
-                        (diff, 1.0)
+                let is_local_hero_bullet = matches!(
+                    &b_snap.vfx_source,
+                    BulletVfxSource::Hero { hero_id, .. } if *hero_id == snap.hero.hero_id
+                );
+                let (vis_off, vis_blend) = if is_local_hero_bullet {
+                    if let Some(muzzle) = live_muzzle_opt {
+                        let rel = b_snap.translation - muzzle;
+                        let fwd = rel.dot(dir);
+                        let perp = (rel - dir * fwd).length();
+                        if rel.length_squared() <= 11.0 * 11.0 && fwd >= -1.8 && perp <= 2.8 {
+                            (muzzle - b_snap.translation, 1.0)
+                        } else {
+                            (Vec3::ZERO, 0.0)
+                        }
                     } else {
                         (Vec3::ZERO, 0.0)
                     }
@@ -7177,7 +7229,37 @@ fn client_receive_snapshot_and_sync_system(
         }
     }
 
-    let fx_live_muzzle = hud_sync.muzzle_query.single().ok().map(|gtf| gtf.translation());
+    let fx_vis_delta = if let (Ok(s_phys_tf), Ok(s_vis_tf)) = (
+        soldier_physics_query.single(),
+        soldier_visual_query.single(),
+    ) {
+        let h_scale = hud_sync.hero_hud.0.hero_scale;
+        let curr_feet = Vec3::new(
+            s_phys_tf.translation.x,
+            s_phys_tf.translation.y - config.physics.soldier_capsule_center_y * h_scale,
+            s_phys_tf.translation.z,
+        );
+        let interp_feet = if hud_sync.fixed_history.initialized {
+            let alpha = hud_sync.fixed_time.overstep_fraction();
+            hud_sync.fixed_history.prev_feet.lerp(hud_sync.fixed_history.curr_feet, alpha)
+        } else {
+            curr_feet
+        };
+        let target_now = interp_feet + hud_sync.fixed_history.visual_error_offset;
+        Vec3::new(
+            target_now.x - s_vis_tf.translation.x,
+            0.0,
+            target_now.z - s_vis_tf.translation.z,
+        )
+        .clamp_length_max(1.0)
+    } else {
+        Vec3::ZERO
+    };
+    let fx_live_muzzle = hud_sync
+        .muzzle_query
+        .single()
+        .ok()
+        .map(|gtf| gtf.translation() + fx_vis_delta);
     for fx in all_fx_events {
         if let GameplayFxEvent::HeroKillFeed {
             killer_hero_id,
@@ -7337,7 +7419,16 @@ fn client_receive_snapshot_and_sync_system(
         };
         if !spec_paused && hud_sync.pause_state.0.phase == PausePhase::Running {
             let dt = time.delta_secs().min(0.05) * speed_mult;
-            for (_, vis, mut tf, _) in &mut bullet_query {
+            let decay = (-16.0 * dt).exp();
+            for (_, mut vis, mut tf, _) in &mut bullet_query {
+                let prev_blend = vis.visual_offset_blend;
+                if prev_blend > 0.0 {
+                    vis.visual_offset_blend *= decay;
+                    if vis.visual_offset_blend < 0.005 {
+                        vis.visual_offset_blend = 0.0;
+                    }
+                    tf.translation += vis.visual_offset * (vis.visual_offset_blend - prev_blend);
+                }
                 tf.translation += vis.velocity * dt;
             }
         }
@@ -21452,6 +21543,7 @@ struct FixedSoldierTransformHistory {
     predicted_ring: std::collections::VecDeque<(f64, Vec3)>,
     visual_error_offset: Vec3,
     pending_server_feet: Option<(Vec3, f64)>,
+    last_moving_time_secs: f64,
 }
 
 fn client_reconcile_fixed_system(
@@ -21461,6 +21553,16 @@ fn client_reconcile_fixed_system(
     mut history: ResMut<FixedSoldierTransformHistory>,
     mut soldier_phys_q: Query<&mut Transform, With<PhysicsSoldier>>,
 ) {
+    let now_secs = real_time.elapsed_secs_f64();
+    let has_move_input = prediction
+        .latest_input
+        .as_ref()
+        .map_or(false, |inp| inp.move_input.x.abs() > 0.05 || inp.move_input.z.abs() > 0.05);
+    let is_moving = prediction.move_vel_xz.length_squared() > 0.04 || has_move_input;
+    if is_moving && !prediction.is_climbing {
+        history.last_moving_time_secs = now_secs;
+    }
+
     let Some((auth_feet, rtt_secs)) = history.pending_server_feet.take() else {
         return;
     };
@@ -21475,6 +21577,27 @@ fn client_reconcile_fixed_system(
         phys_tf.translation.y - y_off,
         phys_tf.translation.z,
     );
+
+    // در حالت کوهنوردی، XZ کاملاً قفل به دیواره کوه است و حرکت صرفاً در محور Y نرم از سرور دنبال می‌شود
+    if prediction.is_climbing {
+        let dist = curr_pred_feet.distance(auth_feet);
+        if dist > config.physics.position_reconcile_snap_dist {
+            phys_tf.translation = auth_capsule_pos;
+            history.prev_feet = auth_feet;
+            history.curr_feet = auth_feet;
+        } else {
+            let xz_lerp = config.physics.position_reconcile_lerp_factor.max(0.65);
+            let y_lerp = config.physics.position_reconcile_lerp_factor.max(0.55);
+            phys_tf.translation = Vec3::new(
+                phys_tf.translation.x.lerp(auth_capsule_pos.x, xz_lerp),
+                phys_tf.translation.y.lerp(auth_capsule_pos.y, y_lerp),
+                phys_tf.translation.z.lerp(auth_capsule_pos.z, xz_lerp),
+            );
+        }
+        history.visual_error_offset = Vec3::ZERO;
+        history.predicted_ring.clear();
+        return;
+    }
 
     // در حالت مرگ، پاز، پایان بازی یا traversal (زیپ‌لاین/اسلاید/پرش سرور-محور)، فیزیک به سرور می‌چسبد
     if prediction.traversal_active
@@ -21499,14 +21622,15 @@ fn client_reconcile_fixed_system(
             history.curr_feet += corr;
             history.visual_error_offset = (history.visual_error_offset - corr).clamp_length_max(1.2);
         }
+        history.predicted_ring.clear();
         return;
     }
 
-    let is_moving = prediction.move_vel_xz.length_squared() > 0.04;
-    if is_moving && !history.predicted_ring.is_empty() {
-        let now_secs = real_time.elapsed_secs_f64();
+    // تا وقتی پکت‌های در راه (RTT + حاشیه ایمنی) بعد از توقف نرسیده‌اند، همچنان با تاریخچه RTT مقایسه کن تا هنگام ایستادن به عقب کشیده نشود
+    let recently_moving = is_moving || (now_secs - history.last_moving_time_secs) < (rtt_secs + 0.16);
+    if recently_moving && !history.predicted_ring.is_empty() {
         let target_t = now_secs - rtt_secs * 0.5;
-        let min_t = now_secs - rtt_secs - 0.08;
+        let min_t = now_secs - rtt_secs - 0.12;
 
         // مقایسه موقعیت سرور با تاریخچه پیش‌بینی‌شده در زمان RTT/2 (جلوگیری از عقب‌کشیدن کاراکتر به‌خاطر پینگ!)
         let mut best_hist = curr_pred_feet;
@@ -21549,7 +21673,7 @@ fn client_reconcile_fixed_system(
             }
         }
     } else {
-        // حالت ایستاده: هم‌ترازی دقیق و بدون پرش با موقعیت نهایی سرور
+        // حالت ایستاده واقعی (پس از رسیدن اسنپ‌شات نهایی توقف از سرور): هم‌ترازی نرم و بدون پرش
         let err = auth_feet - curr_pred_feet;
         let dist = err.length();
         if dist > config.physics.position_reconcile_snap_dist {
@@ -21558,8 +21682,8 @@ fn client_reconcile_fixed_system(
             history.curr_feet = auth_feet;
             history.visual_error_offset = Vec3::ZERO;
             history.predicted_ring.clear();
-        } else if dist > 0.03 {
-            let corr = err * 0.30;
+        } else if dist > 0.04 {
+            let corr = err * 0.20;
             phys_tf.translation += corr;
             history.prev_feet += corr;
             history.curr_feet += corr;

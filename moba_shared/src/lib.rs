@@ -12170,6 +12170,13 @@ pub struct SharedTraversalState {
 pub struct ClientPhysicsPredictionState {
     pub latest_input: Option<ClientInputCommand>,
     pub traversal_active: bool,
+    pub is_climbing: bool,
+    pub is_stamina_exhausted: bool,
+    pub active_weapon: ActiveWeaponSlot,
+    pub is_reloading: bool,
+    pub ammo_in_mag: u32,
+    pub server_firing_anim_active: bool,
+    pub predicted_firing_anim_remaining: f32,
     pub base_stance: Stance,
     pub effective_stance: Stance,
     pub is_dead: bool,
@@ -12187,6 +12194,13 @@ impl ClientPhysicsPredictionState {
         Self {
             latest_input: None,
             traversal_active: false,
+            is_climbing: false,
+            is_stamina_exhausted: false,
+            active_weapon: ActiveWeaponSlot::Primary,
+            is_reloading: false,
+            ammo_in_mag: 30,
+            server_firing_anim_active: false,
+            predicted_firing_anim_remaining: 0.0,
             base_stance: Stance::Run,
             effective_stance: Stance::Run,
             is_dead: false,
@@ -20550,12 +20564,33 @@ fn shared_drive_single_player(
                 1.0
             };
             let momentum_speed_mult = 1.0 + world.momentum_move_speed_bonus();
+            let eclipse_mult = if world.eclipse_night_bonus_active
+                && world.hero_weapon.umbra_night_move_speed_bonus_pct > 0.0
+            {
+                1.0 + world.hero_weapon.umbra_night_move_speed_bonus_pct
+            } else {
+                1.0
+            };
+            let canopy_camo_mult = if world.canopy_camo_remaining > 0.0 {
+                1.0 + world.canopy_camo_move_speed_bonus_pct
+            } else {
+                1.0
+            };
+            let splinter_slow_mult = if !debuff_immune && world.splinter_slow_remaining > 0.0 {
+                (1.0 - world.splinter_slow_ratio)
+                    .clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
+            } else {
+                1.0
+            };
             let hero_move_mult = (world.hero_move_speed_multiplier
                 * toxic_slow_mult
                 * cryo_slow_mult
                 * gren_slow_mult
                 * pistol_slow_mult
                 * momentum_speed_mult
+                * eclipse_mult
+                * canopy_camo_mult
+                * splinter_slow_mult
                 * if world.invisibility_remaining > 0.0 {
                     1.0 + world.invis_move_speed_bonus_pct
                 } else {
@@ -30182,7 +30217,14 @@ pub fn shared_client_drive_system(
         return;
     };
 
-    if prediction.match_ended || prediction.is_paused || prediction.is_dead || prediction.traversal_active {
+    if prediction.match_ended
+        || prediction.is_paused
+        || prediction.is_dead
+        || prediction.traversal_active
+        || prediction.is_climbing
+    {
+        prediction.move_vel_xz = Vec2::ZERO;
+        prediction.predicted_firing_anim_remaining = 0.0;
         controller.translation = None;
         return;
     }
@@ -30214,22 +30256,52 @@ pub fn shared_client_drive_system(
         .map(|(_, flow)| Vec3::new(flow.x, 0.0, flow.y) * 0.35 * dt)
         .unwrap_or(Vec3::ZERO);
 
-    let Some(ref input) = prediction.latest_input else {
-        controller.translation = Some(Vec3::new(flow_drift.x, grav_y, flow_drift.z));
+    let Some((move_input, fire_held, fire_just_pressed, shift_held)) =
+        prediction.latest_input.as_ref().map(|inp| {
+            (
+                inp.move_input,
+                inp.fire_held,
+                inp.fire_just_pressed,
+                inp.shift_held,
+            )
+        })
+    else {
+        prediction.move_vel_xz = config.step_ground_momentum_xz(prediction.move_vel_xz, Vec2::ZERO, dt);
+        let delta = Vec3::new(prediction.move_vel_xz.x, 0.0, prediction.move_vel_xz.y) * dt + flow_drift;
+        controller.translation = Some(Vec3::new(delta.x, grav_y, delta.z));
         return;
     };
 
-    let flat_input = Vec3::new(input.move_input.x, 0.0, input.move_input.z);
-    let predicted_stance = if (input.fire_held || input.fire_just_pressed)
-        && prediction.effective_stance == Stance::Run
-    {
+    if prediction.predicted_firing_anim_remaining > 0.0 {
+        prediction.predicted_firing_anim_remaining =
+            (prediction.predicted_firing_anim_remaining - dt).max(0.0);
+    }
+    if prediction.active_weapon == ActiveWeaponSlot::Pistol || prediction.is_reloading {
+        prediction.predicted_firing_anim_remaining = 0.0;
+    } else if (fire_held || fire_just_pressed) && prediction.ammo_in_mag > 0 {
+        prediction.predicted_firing_anim_remaining = config.exact_anim_duration("firing_rifle");
+    }
+
+    let flat_input = Vec3::new(move_input.x, 0.0, move_input.z);
+    let is_firing_commitment = fire_held
+        || fire_just_pressed
+        || prediction.predicted_firing_anim_remaining > 0.0
+        || prediction.server_firing_anim_active;
+    let predicted_stance = if shift_held {
+        Stance::Walk
+    } else if is_firing_commitment && prediction.base_stance == Stance::Run {
         Stance::Walk
     } else {
-        prediction.effective_stance
+        prediction.base_stance
+    };
+    let run_stamina_mult = if predicted_stance == Stance::Run && prediction.is_stamina_exhausted {
+        hero_cfg.exhausted_run_speed_multiplier
+    } else {
+        1.0
     };
     let desired_vel_xz = if flat_input != Vec3::ZERO {
         let speed = match predicted_stance {
-            Stance::Run => config.soldier.run_speed,
+            Stance::Run => config.soldier.run_speed * run_stamina_mult,
             Stance::Walk => config.soldier.walk_speed,
             Stance::Crouch => config.soldier.crouch_speed,
         } * speed_mult;

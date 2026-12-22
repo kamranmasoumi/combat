@@ -13969,7 +13969,6 @@ struct TerrainActionSprayEntity {
 #[derive(Default, Clone, Debug)]
 struct TerrainActionPlayerTracker {
     last_pos: Option<Vec3>,
-    slide_track_accum: f32,
     slide_spray_timer: f32,
     was_traversal_active: bool,
     was_jump_impact_traversal: bool,
@@ -14204,7 +14203,6 @@ fn update_terrain_action_vfx_system(
     let mut active_particles = existing_particles_q.iter().count();
 
     let mode_offset = if is_rainy { 3.0_f32 } else { 0.0_f32 };
-    let slide_track_mode = if is_rainy { 2.0_f32 } else { 0.0_f32 };
     let jump_track_mode = if is_rainy { 3.0_f32 } else { 1.0_f32 };
 
     for p in &snow_inter.heroes {
@@ -14221,7 +14219,6 @@ fn update_terrain_action_vfx_system(
         let moved_dist = delta_xz.length();
         if moved_dist > 8.0 {
             tracker.last_pos = Some(feet_pos);
-            tracker.slide_track_accum = 0.0;
             tracker.slide_spray_timer = 0.0;
             tracker.was_traversal_active = p.traversal_active;
             tracker.was_jump_impact_traversal = false;
@@ -14376,30 +14373,8 @@ fn update_terrain_action_vfx_system(
             }
         }
 
-        // ۳. اسلاید در هوای صاف (رد کشیدگی خاک + توده‌های غبار و سنگریزه) یا بارانی (شیار گل‌آلود + پاشش V شکل آب و قطرات)
+        // ۳. اسلاید در هوای صاف و بارانی: فقط پخش ذرات به اطراف (خط زمین فقط در هوای برفی نمایش داده می‌شود)
         if is_sliding && !on_water && valid_loco {
-            tracker.slide_track_accum += moved_dist;
-            if tracker.slide_track_accum >= ta.slide_track_step_distance || !tracker.was_traversal_active {
-                tracker.slide_track_accum = 0.0;
-                let seed = fx.next_rand01() * 100.0;
-                spawn_terrain_action_track(
-                    &mut commands,
-                    &mut track_mats,
-                    &mut pool,
-                    &ground_mesh,
-                    &config,
-                    is_rainy,
-                    night_blend,
-                    feet_pos,
-                    move_dir,
-                    Vec2::new(ta.slide_track_size.0 * scale, ta.slide_track_size.1 * scale),
-                    ta.slide_track_lifetime_secs,
-                    slide_track_mode,
-                    seed,
-                    &mut active_tracks,
-                );
-            }
-
             tracker.slide_spray_timer += dt;
             if tracker.slide_spray_timer >= ta.slide_spray_interval_secs {
                 tracker.slide_spray_timer = 0.0;

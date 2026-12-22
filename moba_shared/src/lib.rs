@@ -24399,20 +24399,29 @@ fn shared_authoritative_react_system(
                     }
                     let prev_hp = world.creeps[ci].hp;
                     world.creeps[ci].hp = (prev_hp - total_dmg).max(0.0);
+                    aggro_creep_and_camp_on_hit(&mut world, ci, Some(owner_slot), &config);
                     world.pending_fx.push(GameplayFxEvent::DamageNumber {
                         pos: c_pos + Vec3::Y * 1.35,
                         amount: total_dmg,
                         is_crit: total_dmg > base_emp_dmg + 1.0,
                     });
-                    if world.creeps[ci].hp <= 0.0 {
+                    if world.creeps[ci].hp <= 0.0 && !world.creeps[ci].is_dead {
                         let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
                         world.creeps[ci].is_dead = true;
                         world.creeps[ci].anim_state = CreepAnimState::Die;
                         world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
+                        on_creep_killed_check_roshan(&mut world, ci, &config, &items_cfg);
+                        let gold_bounty = lane_creep_gold_bounty(
+                            &config,
+                            world.match_elapsed_secs,
+                            world.creeps[ci].camp_index.is_none(),
+                            c_stats.gold_bounty,
+                        );
+                        let xp_bounty = c_stats.xp_bounty;
                         let active_slot = world.active_slot;
                         let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == owner_slot) {
                             p.last_hits += 1;
-                            p.hero_gold += c_stats.gold_bounty;
+                            p.hero_gold += gold_bounty;
                             if p.slot_index == active_slot {
                                 Some((p.last_hits, p.hero_gold))
                             } else {
@@ -24424,6 +24433,34 @@ fn shared_authoritative_react_system(
                         if let Some((lh, gold)) = synced {
                             world.last_hits = lh;
                             world.hero_gold = gold;
+                        }
+                        world.pending_private_fx.push((
+                            owner_slot,
+                            GameplayFxEvent::LastHitGold {
+                                pos: c_pos,
+                                gold: gold_bounty,
+                            },
+                        ));
+                        let eligible_indices: Vec<usize> = world
+                            .players
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| {
+                                !p.is_dead
+                                    && p.hero_team == owner_team
+                                    && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
+                                        || (config.gameplay_rules.last_hitter_always_gets_xp
+                                            && owner_slot == p.slot_index))
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        if !eligible_indices.is_empty() {
+                            let share = xp_bounty / (eligible_indices.len() as u32);
+                            let w_inner = &mut *world;
+                            for idx in eligible_indices {
+                                let p = &mut w_inner.players[idx];
+                                grant_xp_to_player_slot(p, share, &config, &items_cfg, &mut w_inner.pending_private_fx);
+                            }
                         }
                     }
                 }
@@ -29526,7 +29563,7 @@ fn shared_authoritative_react_system(
             mode: 2,
         });
     }
-    for (ci, src_slot, _src_team, slam_dmg, slam_stun, s_pos, e_pos) in polarity_creep_slams {
+    for (ci, src_slot, src_team, slam_dmg, slam_stun, s_pos, e_pos) in polarity_creep_slams {
         if world.creeps[ci].is_dead || world.creeps[ci].polarity_slam_cooldown > 0.0 {
             continue;
         }
@@ -29535,7 +29572,9 @@ fn shared_authoritative_react_system(
         world.creeps[ci].polarity_remaining = 0.0;
         world.creeps[ci].polarity_total = 0.0;
         world.creeps[ci].root_remaining = world.creeps[ci].root_remaining.max(slam_stun);
+        let c_pos = world.creeps[ci].pos;
         world.creeps[ci].hp = (world.creeps[ci].hp - slam_dmg).max(0.0);
+        aggro_creep_and_camp_on_hit(&mut world, ci, src_slot, &config);
         world.pending_fx.push(GameplayFxEvent::DamageNumber {
             pos: s_pos + Vec3::Y * 0.35,
             amount: slam_dmg,
@@ -29546,16 +29585,24 @@ fn shared_authoritative_react_system(
             end_pos: e_pos,
             mode: 2,
         });
-        if world.creeps[ci].hp <= 0.0 {
+        if world.creeps[ci].hp <= 0.0 && !world.creeps[ci].is_dead {
             let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
             world.creeps[ci].is_dead = true;
             world.creeps[ci].anim_state = CreepAnimState::Die;
             world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
+            on_creep_killed_check_roshan(&mut world, ci, &config, &items_cfg);
+            let gold_bounty = lane_creep_gold_bounty(
+                &config,
+                world.match_elapsed_secs,
+                world.creeps[ci].camp_index.is_none(),
+                c_stats.gold_bounty,
+            );
+            let xp_bounty = c_stats.xp_bounty;
             if let Some(os) = src_slot {
                 let active_slot = world.active_slot;
                 let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == os) {
                     p.last_hits += 1;
-                    p.hero_gold += c_stats.gold_bounty;
+                    p.hero_gold += gold_bounty;
                     if p.slot_index == active_slot {
                         Some((p.last_hits, p.hero_gold))
                     } else {
@@ -29567,6 +29614,34 @@ fn shared_authoritative_react_system(
                 if let Some((lh, gold)) = synced {
                     world.last_hits = lh;
                     world.hero_gold = gold;
+                }
+                world.pending_private_fx.push((
+                    os,
+                    GameplayFxEvent::LastHitGold {
+                        pos: c_pos,
+                        gold: gold_bounty,
+                    },
+                ));
+            }
+            let eligible_indices: Vec<usize> = world
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    !p.is_dead
+                        && p.hero_team == src_team
+                        && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
+                            || (config.gameplay_rules.last_hitter_always_gets_xp
+                                && src_slot == Some(p.slot_index)))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if !eligible_indices.is_empty() {
+                let share = xp_bounty / (eligible_indices.len() as u32);
+                let w_inner = &mut *world;
+                for idx in eligible_indices {
+                    let p = &mut w_inner.players[idx];
+                    grant_xp_to_player_slot(p, share, &config, &items_cfg, &mut w_inner.pending_private_fx);
                 }
             }
         }

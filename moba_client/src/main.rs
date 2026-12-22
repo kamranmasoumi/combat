@@ -64,7 +64,7 @@ mod vfx_client;
 use backend_client::BackendClient;
 use pregame_ui::{AppScreenState, PendingMatchConnection, PreGamePlugin, PreGameSessionState};
 use bevy::core_pipeline::prepass::DepthPrepass;
-use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, SeedlingTreeMaterial, SeedlingTreeUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
+use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, SeedlingTreeMaterial, SeedlingTreeUniforms, PolarityAnchorMaterial, PolarityAnchorUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
 use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
@@ -1636,6 +1636,8 @@ fn build_initial_hero_snapshot(config: &GameConfig) -> HeroSnapshot {
         is_nearsighted: false,
         canopy_camo_frac: 0.0,
         splinter_slow_frac: 0.0,
+        polarity_sign: 0,
+        polarity_frac: 0.0,
         vision_steal_debuff_stacks: 0,
         vision_steal_buff_stacks: 0,
         blast_mark_stacks: 0,
@@ -3915,6 +3917,7 @@ enum GrenadeZoneVisualHandle {
     HoloDecoy(Handle<HoloDecoyMaterial>),
     EclipseOrb(Handle<EclipseOrbMaterial>),
     SeedlingTree(Handle<SeedlingTreeMaterial>, Handle<SeedlingTreeMaterial>, Handle<SeedlingTreeMaterial>),
+    PolarityAnchor(Handle<PolarityAnchorMaterial>, Handle<PolarityAnchorMaterial>),
 }
 
 #[derive(Component)]
@@ -3939,6 +3942,7 @@ struct GrenadeZoneMaterials<'w> {
     holo_decoy_mats: ResMut<'w, Assets<HoloDecoyMaterial>>,
     eclipse_orb_mats: ResMut<'w, Assets<EclipseOrbMaterial>>,
     seedling_tree_mats: ResMut<'w, Assets<SeedlingTreeMaterial>>,
+    polarity_anchor_mats: ResMut<'w, Assets<PolarityAnchorMaterial>>,
 }
 
 /// ساخت مش سه‌بعدی نیم‌کره (Hemisphere) برای ابر دود که دقیقاً از کف زمین (y = 0) تا قله (y = 1) قوس می‌زند
@@ -4207,6 +4211,16 @@ fn sync_grenade_zones_visual_system(
                     }
                     if let Some(mut mat) = zone_mats.seedling_tree_mats.get_mut(root_h) {
                         mat.uniforms.params = Vec4::new(t_secs, frac, 2.0, is_ally);
+                    }
+                }
+                GrenadeZoneVisualHandle::PolarityAnchor(pylon_h, field_h) => {
+                    let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                    tf.translation = snap.pos;
+                    if let Some(mut mat) = zone_mats.polarity_anchor_mats.get_mut(pylon_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, 0.0, is_ally);
+                    }
+                    if let Some(mut mat) = zone_mats.polarity_anchor_mats.get_mut(field_h) {
+                        mat.uniforms.params = Vec4::new(t_secs, frac, 1.0, is_ally);
                     }
                 }
             }
@@ -4727,6 +4741,63 @@ fn sync_grenade_zones_visual_system(
                             MeshMaterial3d(root_mat),
                             Transform::from_translation(Vec3::Y * 0.06)
                                 .with_scale(Vec3::new(r * 1.65, 1.0, r * 1.65)),
+                            NotShadowCaster,
+                        ));
+                    });
+            }
+            GrenadeZoneKind::PolarityAnchor => {
+                let is_ally = if snap.owner_team == hero_snap.0.team { 1.0 } else { 0.0 };
+                let frac = (snap.remaining_secs / snap.total_duration.max(0.01)).clamp(0.0, 1.0);
+                let core_col = Vec4::new(0.22, 0.85, 1.0, 1.0);
+                let field_col = if is_ally > 0.5 {
+                    Vec4::new(0.14, 0.68, 1.0, 1.0)
+                } else {
+                    Vec4::new(0.45, 0.32, 1.0, 1.0)
+                };
+                let pylon_mat = zone_mats.polarity_anchor_mats.add(PolarityAnchorMaterial {
+                    uniforms: PolarityAnchorUniforms {
+                        params: Vec4::new(t_secs, frac, 0.0, is_ally),
+                        core_color: core_col,
+                        field_color: field_col,
+                    },
+                });
+                let field_mat = zone_mats.polarity_anchor_mats.add(PolarityAnchorMaterial {
+                    uniforms: PolarityAnchorUniforms {
+                        params: Vec4::new(t_secs, frac, 1.0, is_ally),
+                        core_color: core_col,
+                        field_color: field_col,
+                    },
+                });
+                let pull_r = snap.radius.max(2.5);
+                commands
+                    .spawn((
+                        GrenadeZoneVisual { id: snap.id, kind: snap.kind },
+                        GrenadeZoneVisualHandle::PolarityAnchor(pylon_mat.clone(), field_mat.clone()),
+                        Transform::from_translation(snap.pos),
+                        Visibility::default(),
+                        PointLight {
+                            color: Color::srgb(0.20, 0.80, 1.0),
+                            intensity: 115_000.0,
+                            range: pull_r * 1.25,
+                            shadow_maps_enabled: false,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|parent| {
+                        // Part 0: Spinning vertical negative-polarity coil pylon
+                        parent.spawn((
+                            Mesh3d(zm.cyl_12.clone()),
+                            MeshMaterial3d(pylon_mat),
+                            Transform::from_translation(Vec3::Y * 0.95)
+                                .with_scale(Vec3::new(0.42, 1.9, 0.42)),
+                            NotShadowCaster,
+                        ));
+                        // Part 1: Ground pull-radius magnetic suction disc (exact pull_radius)
+                        parent.spawn((
+                            Mesh3d(zm.plane_2.clone()),
+                            MeshMaterial3d(field_mat),
+                            Transform::from_translation(Vec3::Y * 0.08)
+                                .with_scale(Vec3::new(pull_r, 1.0, pull_r)),
                             NotShadowCaster,
                         ));
                     });
@@ -7968,6 +8039,34 @@ fn spawn_fx_from_server_event(
                 start: start_pos,
                 end: anchor_pos,
                 duration_secs,
+            });
+        }
+        GameplayFxEvent::PolarityFluxArc {
+            start_pos,
+            end_pos,
+            mode,
+        } => {
+            vfx_q.0.push(ClientVfxEvent::PolarityFluxArc {
+                start: start_pos,
+                end: end_pos,
+                mode,
+            });
+        }
+        GameplayFxEvent::GaussOverchargePulse {
+            pos,
+            radius,
+            detonated_count,
+        } => {
+            vfx_q.0.push(ClientVfxEvent::GaussOverchargePulse {
+                pos,
+                radius,
+                detonated_count,
+            });
+            audio_q.0.push(ClientAudioEvent::GrenadeExploded {
+                pos,
+                grenade_kind: GrenadeKind::GaussOvercharge,
+                in_water: false,
+                weapon_source: None,
             });
         }
         GameplayFxEvent::GrenadeIntercepted { pos, kind } => {
@@ -13163,6 +13262,7 @@ fn weapon_kind_short_badge(wk: WeaponKind) -> (&'static str, Color) {
         WeaponKind::SwarmPod => ("SWM", Color::srgb(0.56, 1.0, 0.28)),
         WeaponKind::UmbraNeedler => ("UMB", Color::srgb(0.64, 0.36, 1.0)),
         WeaponKind::SplinterCarbine => ("CNP", Color::srgb(0.26, 0.90, 0.46)),
+        WeaponKind::FluxCoilgun => ("FLX", Color::srgb(1.0, 0.76, 0.22)),
     }
 }
 
@@ -14239,6 +14339,7 @@ fn hero_archetype_label(wk: WeaponKind) -> &'static str {
         WeaponKind::SwarmPod => "DISRUPTOR  |  SWARM HACKER",
         WeaponKind::UmbraNeedler => "ASSASSIN  |  ECLIPSE HUNTER",
         WeaponKind::SplinterCarbine => "AMBUSHER  |  CANOPY STALKER",
+        WeaponKind::FluxCoilgun => "CONTROLLER  |  POLARITY ENGINEER",
         WeaponKind::Pistol => "OPERATIVE  |  SIDEARM",
     }
 }
@@ -14439,6 +14540,13 @@ fn describe_primary_weapon_mechanic(h: &moba_shared::HeroDef) -> (String, String
                 w.damage, w.splinter_cone_range, w.splinter_cone_damage, w.splinter_slow_ratio * 100.0, w.splinter_slow_duration_secs, w.bark_hook_camo_move_speed_pct * 100.0, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
+        WeaponKind::FluxCoilgun => (
+            "FLUX COILGUN".to_string(),
+            format!(
+                "Semi-auto electromagnetic coilgun ({:.0} dmg) that charges hit enemies & creeps with POSITIVE (+) polarity for {:.1}s. Opposite poles (+ and -) violently attract within {:.0}m into a {:.0} dmg + {:.2}s Stun Magnetic Slam; like poles repel within {:.0}m!\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m",
+                w.damage, w.polarity_mark_duration_secs, w.polarity_pull_radius, w.polarity_slam_damage, w.polarity_slam_stun_secs, w.polarity_repel_radius, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
+            ),
+        ),
         WeaponKind::Pistol => (
             "STANDARD SIDEARM".to_string(),
             format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
@@ -14453,6 +14561,18 @@ fn describe_custom_pistol_ability(
     let g = &h.level_growth;
     let max_lvl_gain = 24.0_f32;
 
+    if p.polarity_anchor_duration_secs > 0.0 {
+        return (
+            "POL",
+            "POLARITY INVERTER",
+            "Marks enemies (-) or magnetizes Cover, Trees & Turrets",
+            format!(
+                "Charges hit enemies with NEGATIVE (-) polarity for {:.1}s, OR shoots any Cover, Tree, or Turret to plant a {:.1}s Negative Anchor (max {}). Pulls (+) enemies in {:.0}m into a {:.0} dmg + {:.2}s Stun Wall-Slam!\nBase Pistol: {:.0} dmg | Mag {} | {:.2}s ROF | {:.0}m range",
+                p.polarity_mark_duration_secs, p.polarity_anchor_duration_secs, p.polarity_anchor_max_active, p.polarity_pull_radius, p.polarity_slam_damage, p.polarity_slam_stun_secs, p.damage, p.magazine_size, p.fire_rate_secs, p.max_range
+            ),
+            format!("Pull: {:.0}m @ {:.1} m/s | Wall-Slam: {:.0} dmg + {:.2}s Stun", p.polarity_pull_radius, p.polarity_pull_speed, p.polarity_slam_damage, p.polarity_slam_stun_secs),
+        );
+    }
     if p.on_hit_reveal_duration_secs > 0.0 {
         let lvl25_dur = p.on_hit_reveal_duration_secs + g.pistol_reveal_duration_per_level * max_lvl_gain;
         (
@@ -15360,6 +15480,7 @@ fn match_overlay_ui_system(
                     GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion for {:.1}s with 50% HP, Armor & Damage that accurately shoots enemy Heroes (looks identical to enemies, blue tint for allies; reveals & swarms attackers for {:.1}s).", h.grenade.effect_duration_secs, h.grenade.secondary_effect_strength),
                     GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", h.grenade.aoe_radius, h.grenade.effect_duration_secs, h.grenade.effect_strength * 100.0),
                     GrenadeKind::SeedlingPod => format!("Sprouts a destructible {:.0} HP Seedling Tree for {:.1}s that blocks movement & vision and triggers both Splinter Carbine cones and Bark-Hook grapples.", h.grenade.effect_strength, h.grenade.effect_duration_secs),
+                    GrenadeKind::GaussOvercharge => format!("Triggers a {:.1}m EMP pulse ({:.0} base dmg) that detonates ALL (+) & (-) marks and Anchors inside for +{:.0} burst dmg each (up to +{:.0}% bonus when pulled close together).", h.grenade.aoe_radius, h.grenade.effect_strength, h.grenade.secondary_effect_strength, h.grenade.effect_duration_secs * 100.0),
                 };
 
                 let env_tooltip_body = format!(
@@ -25413,10 +25534,12 @@ fn sync_tactical_aura_snapshots_system(
     render_state: Res<ClientRenderState>,
     hero_hud: Res<LatestHeroSnapshot>,
     remote_players: Res<LatestRemotePlayers>,
+    creeps: Res<LatestCreeps>,
     muzzle_q: Query<&GlobalTransform, With<MuzzlePoint>>,
     mut aura_sync: ResMut<vfx_client::TacticalAuraSyncState>,
 ) {
     aura_sync.heroes.clear();
+    aura_sync.polarity_creeps.clear();
     if !match_flow.is_in_game() {
         return;
     }
@@ -25447,6 +25570,8 @@ fn sync_tactical_aura_snapshots_system(
             is_nearsighted: hero_hud.0.is_nearsighted,
             canopy_camo_frac: hero_hud.0.canopy_camo_frac,
             splinter_slow_frac: hero_hud.0.splinter_slow_frac,
+            polarity_sign: hero_hud.0.polarity_sign,
+            polarity_frac: hero_hud.0.polarity_frac,
             vision_steal_debuff_stacks: hero_hud.0.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: hero_hud.0.vision_steal_buff_stacks,
             blast_mark_stacks: hero_hud.0.blast_mark_stacks,
@@ -25482,6 +25607,8 @@ fn sync_tactical_aura_snapshots_system(
             is_nearsighted: rp.is_nearsighted,
             canopy_camo_frac: rp.canopy_camo_frac,
             splinter_slow_frac: rp.splinter_slow_frac,
+            polarity_sign: rp.polarity_sign,
+            polarity_frac: rp.polarity_frac,
             vision_steal_debuff_stacks: rp.vision_steal_debuff_stacks,
             vision_steal_buff_stacks: rp.vision_steal_buff_stacks,
             blast_mark_stacks: rp.blast_mark_stacks,
@@ -25494,6 +25621,11 @@ fn sync_tactical_aura_snapshots_system(
             tremor_stacks: rp.tremor_stacks,
             muzzle_pos: remote_muzzle_pos,
         });
+    }
+    for c in &creeps.0 {
+        if !c.is_dead && c.is_visible && c.polarity_sign != 0 && c.polarity_frac > 0.001 {
+            aura_sync.polarity_creeps.push((c.id, c.pos, c.polarity_sign, c.polarity_frac));
+        }
     }
 }
 

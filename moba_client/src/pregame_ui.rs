@@ -9130,7 +9130,7 @@ fn demo_hero_category(wk: WeaponKind) -> usize {
         WeaponKind::AutomaticRifle | WeaponKind::Sniper | WeaponKind::SpinningBlade => 0,
         WeaponKind::Shotgun | WeaponKind::FractureBoulder => 1,
         WeaponKind::Throwable | WeaponKind::ElectricBeam | WeaponKind::FlameBeam => 2,
-        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::UmbraNeedler | WeaponKind::SplinterCarbine | WeaponKind::Pistol => 3,
+        WeaponKind::RicochetRail | WeaponKind::DualImpactDart | WeaponKind::DelayRift | WeaponKind::Harpoon | WeaponKind::SwarmPod | WeaponKind::UmbraNeedler | WeaponKind::SplinterCarbine | WeaponKind::FluxCoilgun | WeaponKind::Pistol => 3,
     }
 }
 
@@ -9151,6 +9151,7 @@ fn demo_hero_role_and_complexity(wk: WeaponKind) -> (&'static str, u8, &'static 
         WeaponKind::SwarmPod => ("DISRUPTOR  |  SWARM HACKER", 3, "SWARM POD"),
         WeaponKind::UmbraNeedler => ("ASSASSIN  |  ECLIPSE HUNTER", 3, "UMBRA NEEDLER"),
         WeaponKind::SplinterCarbine => ("AMBUSHER  |  CANOPY STALKER", 3, "SPLINTER CARBINE"),
+        WeaponKind::FluxCoilgun => ("CONTROLLER  |  POLARITY ENGINEER", 3, "FLUX COILGUN"),
         WeaponKind::Pistol => ("OPERATIVE  |  SIDEARM", 1, "SIDEARM"),
     }
 }
@@ -9275,6 +9276,13 @@ fn demo_primary_summary(h: &HeroDef) -> (String, String) {
                 w.damage, w.splinter_cone_range, w.splinter_cone_damage, w.splinter_slow_ratio * 100.0, w.splinter_slow_duration_secs, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range
             ),
         ),
+        WeaponKind::FluxCoilgun => (
+            "FLUX COILGUN".to_string(),
+            format!(
+                "Precision semi-auto electromagnetic coilgun ({:.0} dmg) that charges hit enemies & creeps with POSITIVE Polarity (+) for {:.1}s.\nMag: {} | Fire Rate: {:.2}s | Reload: {:.1}s | Range: {:.0}m\nOpposite poles (+ and -) violently attract within {:.0}m and trigger Magnetic Slam ({:.0} dmg + {:.2}s Stun); same poles repel within {:.0}m!",
+                w.damage, w.polarity_mark_duration_secs, w.magazine_size, w.fire_rate_secs, w.reload_duration_secs, w.max_range, w.polarity_pull_radius, w.polarity_slam_damage, w.polarity_slam_stun_secs, w.polarity_repel_radius
+            ),
+        ),
         WeaponKind::Pistol => (
             "STANDARD SIDEARM".to_string(),
             format!("Deals {:.0} dmg up to {:.0}m.", w.damage, w.max_range),
@@ -9286,6 +9294,20 @@ fn demo_pistol_summary(h: &HeroDef) -> (&'static str, &'static str, String, Stri
     let p = &h.pistol;
     let g = &h.level_growth;
     let max_gain = 24.0_f32;
+    if p.polarity_anchor_duration_secs > 0.0 {
+        return (
+            "POL",
+            "POLARITY INVERTER",
+            format!(
+                "Charges hit enemies with NEGATIVE Polarity (-) for {:.1}s, OR shoots any Cover, Tree, or Turret to magnetize a {:.1}s Negative Anchor (max {}). Pulls (+) enemies in {:.0}m into a {:.0} dmg + {:.2}s Stun Wall-Slam!",
+                p.polarity_mark_duration_secs, p.polarity_anchor_duration_secs, p.polarity_anchor_max_active, p.polarity_pull_radius, p.polarity_slam_damage, p.polarity_slam_stun_secs
+            ),
+            format!(
+                "Anchor Pull: {:.0}m @ {:.1} m/s | Wall-Slam: {:.0} dmg + {:.2}s Stun",
+                p.polarity_pull_radius, p.polarity_pull_speed, p.polarity_slam_damage, p.polarity_slam_stun_secs
+            ),
+        );
+    }
     if p.on_hit_reveal_duration_secs > 0.0 {
         let l25 = p.on_hit_reveal_duration_secs + g.pistol_reveal_duration_per_level * max_gain;
         (
@@ -9449,6 +9471,7 @@ fn demo_grenade_summary(h: &HeroDef) -> String {
         GrenadeKind::HoloDecoy => format!("Spawns a true Hero Illusion ({:.1}s) with 50% HP/Armor/Damage that accurately shoots enemy Heroes (identical to enemies, blue to allies; reveals & swarms attackers for {:.1}s).", g.effect_duration_secs, g.secondary_effect_strength),
         GrenadeKind::EclipseOrb => format!("Creates a {:.0}m artificial Night dome for {:.1}s even at midday: drops enemy vision by {:.0}% and activates all of Eclipse's Night bonuses inside.", g.aoe_radius, g.effect_duration_secs, g.effect_strength * 100.0),
         GrenadeKind::SeedlingPod => format!("Sprouts a destructible {:.0} HP Seedling Tree for {:.1}s that blocks movement & vision and triggers both Splinter Carbine cones and Bark-Hook grapples.", g.effect_strength, g.effect_duration_secs),
+        GrenadeKind::GaussOvercharge => format!("Triggers a {:.1}m EMP pulse ({:.0} base dmg) that detonates ALL (+) & (-) marks and Anchors inside: +{:.0} burst dmg per marked target, scaling up to +{:.0}% bonus when charged targets/anchors are pulled close together!", g.aoe_radius, g.effect_strength, g.secondary_effect_strength, g.effect_duration_secs * 100.0),
     }
 }
 

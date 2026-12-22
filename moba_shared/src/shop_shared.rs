@@ -1862,6 +1862,12 @@ pub fn recompute_player_slot_stats(
                 p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(3.0);
             }
         }
+        GrenadeKind::GaussOvercharge => {
+            p.hero_grenade.damage = 0.0;
+            let pwr = (1.0 + total_mod.grenade_power_pct * 0.65).max(lim.min_grenade_duration_mult);
+            p.hero_grenade.effect_strength = (base_g.effect_strength * pwr).max(15.0);
+            p.hero_grenade.secondary_effect_strength = (base_g.secondary_effect_strength * pwr).max(20.0);
+        }
     }
     p.hero_grenade.max_charges =
         ((base_g.max_charges as i32) + total_mod.grenade_max_charges_bonus).max(1) as u32;

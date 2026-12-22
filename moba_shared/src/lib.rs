@@ -1780,6 +1780,30 @@ impl GameConfig {
                     hero.id
                 );
             }
+            if hero.weapon.weapon_kind == WeaponKind::FluxCoilgun {
+                assert!(
+                    hero.weapon.polarity_mark_duration_secs > 0.0
+                        && hero.weapon.polarity_pull_radius > 0.0
+                        && hero.weapon.polarity_pull_speed > 0.0
+                        && hero.weapon.polarity_repel_radius > 0.0
+                        && hero.weapon.polarity_repel_speed > 0.0
+                        && hero.weapon.polarity_slam_damage > 0.0
+                        && hero.weapon.polarity_slam_stun_secs > 0.0,
+                    "سلاح FluxCoilgun هیرو '{}' باید تمام پارامترهای قطبیت مغناطیسی (duration, pull_radius, pull_speed, repel_radius, repel_speed, slam_damage, slam_stun_secs) را معتبر در config.ron داشته باشد",
+                    hero.id
+                );
+                assert!(
+                    hero.pistol.polarity_mark_duration_secs > 0.0
+                        && hero.pistol.polarity_anchor_duration_secs > 0.0
+                        && hero.pistol.polarity_anchor_max_active > 0
+                        && hero.pistol.polarity_pull_radius > 0.0
+                        && hero.pistol.polarity_pull_speed > 0.0
+                        && hero.pistol.polarity_slam_damage > 0.0
+                        && hero.pistol.polarity_slam_stun_secs > 0.0,
+                    "پیستول Polarity Inverter هیرو '{}' باید تمام پارامترهای لنگر و قطبیت منفی را معتبر در config.ron داشته باشد",
+                    hero.id
+                );
+            }
             if hero.weapon.weapon_kind == WeaponKind::Throwable {
                 assert!(hero.weapon.gravity > 0.0, "سلاح پرتابی هیرو '{}' باید gravity > 0 داشته باشد", hero.id);
                 assert!(hero.weapon.aoe_radius > 0.0, "سلاح پرتابی هیرو '{}' باید aoe_radius > 0 داشته باشد", hero.id);
@@ -1849,6 +1873,16 @@ impl GameConfig {
                 }
                 GrenadeKind::SeedlingPod => {
                     assert!(hero.grenade.effect_duration_secs > 0.0 && hero.grenade.effect_strength > 0.0 && hero.grenade.aoe_radius > 0.0, "نارنجک SeedlingPod هیرو '{}' باید duration > 0، جان درخت (effect_strength > 0) و شعاع تنه (aoe_radius > 0) معتبر داشته باشد", hero.id);
+                }
+                GrenadeKind::GaussOvercharge => {
+                    assert!(
+                        hero.grenade.aoe_radius > 0.0
+                            && hero.grenade.effect_strength > 0.0
+                            && hero.grenade.secondary_effect_strength > 0.0
+                            && hero.grenade.effect_duration_secs > 0.0,
+                        "نارنجک GaussOvercharge هیرو '{}' باید aoe_radius، دمیج پایه (effect_strength)، دمیج انفجار قطبی (secondary_effect_strength) و ضریب هم‌جواری (effect_duration_secs) معتبر داشته باشد",
+                        hero.id
+                    );
                 }
             }
             assert!(hero.level_growth.grenade_power_per_level >= 0.0 && hero.level_growth.grenade_duration_per_level >= 0.0 && hero.level_growth.grenade_aoe_per_level >= 0.0, "ضرایب ارتقای نارنجک هیرو '{}' نمی‌توانند منفی باشند", hero.id);
@@ -3613,6 +3647,7 @@ pub enum WeaponKind {
     SwarmPod,
     UmbraNeedler,
     SplinterCarbine,
+    FluxCoilgun,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3809,6 +3844,24 @@ pub struct HeroWeaponDef {
     pub bark_hook_camo_duration_secs: f32,
     #[serde(default)]
     pub bark_hook_camo_move_speed_pct: f32,
+    #[serde(default)]
+    pub polarity_mark_duration_secs: f32,
+    #[serde(default)]
+    pub polarity_pull_radius: f32,
+    #[serde(default)]
+    pub polarity_pull_speed: f32,
+    #[serde(default)]
+    pub polarity_repel_radius: f32,
+    #[serde(default)]
+    pub polarity_repel_speed: f32,
+    #[serde(default)]
+    pub polarity_slam_damage: f32,
+    #[serde(default)]
+    pub polarity_slam_stun_secs: f32,
+    #[serde(default)]
+    pub polarity_anchor_duration_secs: f32,
+    #[serde(default)]
+    pub polarity_anchor_max_active: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3847,6 +3900,7 @@ pub enum GrenadeKind {
     HoloDecoy,
     EclipseOrb,
     SeedlingPod,
+    GaussOvercharge,
 }
 
 impl GrenadeKind {
@@ -3868,6 +3922,7 @@ impl GrenadeKind {
             GrenadeKind::HoloDecoy => "Holo-Decoy",
             GrenadeKind::EclipseOrb => "Eclipse Orb",
             GrenadeKind::SeedlingPod => "Seedling Pod",
+            GrenadeKind::GaussOvercharge => "Gauss Overcharge",
         }
     }
 
@@ -3889,6 +3944,7 @@ impl GrenadeKind {
             GrenadeKind::HoloDecoy => "HOLO",
             GrenadeKind::EclipseOrb => "ECLP",
             GrenadeKind::SeedlingPod => "SEED",
+            GrenadeKind::GaussOvercharge => "GAUS",
         }
     }
 }
@@ -3909,6 +3965,7 @@ pub enum GrenadeZoneKind {
     HoloDecoy,
     EclipseOrb,
     SeedlingTree,
+    PolarityAnchor,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -5933,6 +5990,16 @@ pub enum GameplayFxEvent {
         anchor_pos: Vec3,
         duration_secs: f32,
     },
+    PolarityFluxArc {
+        start_pos: Vec3,
+        end_pos: Vec3,
+        mode: i8,
+    },
+    GaussOverchargePulse {
+        pos: Vec3,
+        radius: f32,
+        detonated_count: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6043,6 +6110,10 @@ pub struct CreepSnapshot {
     pub attack_range: f32,
     pub fire_rate_secs: f32,
     pub is_visible: bool,
+    #[serde(default)]
+    pub polarity_sign: i8,
+    #[serde(default)]
+    pub polarity_frac: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -6721,6 +6792,10 @@ pub struct HeroSnapshot {
     pub canopy_camo_frac: f32,
     #[serde(default)]
     pub splinter_slow_frac: f32,
+    #[serde(default)]
+    pub polarity_sign: i8,
+    #[serde(default)]
+    pub polarity_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -6867,6 +6942,10 @@ pub struct RemotePlayerSnapshot {
     pub canopy_camo_frac: f32,
     #[serde(default)]
     pub splinter_slow_frac: f32,
+    #[serde(default)]
+    pub polarity_sign: i8,
+    #[serde(default)]
+    pub polarity_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -10265,6 +10344,16 @@ pub struct PhysicsBullet {
     pub bark_hook_cooldown_secs: f32,
     pub bark_hook_camo_duration_secs: f32,
     pub bark_hook_camo_move_speed_pct: f32,
+    pub polarity_apply_sign: i8,
+    pub polarity_mark_duration_secs: f32,
+    pub polarity_pull_radius: f32,
+    pub polarity_pull_speed: f32,
+    pub polarity_repel_radius: f32,
+    pub polarity_repel_speed: f32,
+    pub polarity_slam_damage: f32,
+    pub polarity_slam_stun_secs: f32,
+    pub polarity_anchor_duration_secs: f32,
+    pub polarity_anchor_max_active: u32,
     pub bounces_done: u32,
     pub is_shrapnel: bool,
     pub magnetic_charge_stacks: u32,
@@ -12086,6 +12175,18 @@ pub struct LaneCreepState {
     pub dragon_attack_target: Option<Vec3>,
     pub root_remaining: f32,
     pub revealed_remaining: f32,
+    pub polarity_sign: i8,
+    pub polarity_remaining: f32,
+    pub polarity_total: f32,
+    pub polarity_source_slot: Option<usize>,
+    pub polarity_source_team: Option<TeamId>,
+    pub polarity_pull_radius: f32,
+    pub polarity_pull_speed: f32,
+    pub polarity_repel_radius: f32,
+    pub polarity_repel_speed: f32,
+    pub polarity_slam_damage: f32,
+    pub polarity_slam_stun_secs: f32,
+    pub polarity_slam_cooldown: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -12370,6 +12471,19 @@ pub struct PlayerSlotState {
     pub splinter_slow_total: f32,
     pub splinter_slow_ratio: f32,
     pub bark_hook_cooldown_remaining: f32,
+    pub polarity_sign: i8,
+    pub polarity_remaining: f32,
+    pub polarity_total: f32,
+    pub polarity_source_slot: Option<usize>,
+    pub polarity_source_team: Option<TeamId>,
+    pub polarity_pull_radius: f32,
+    pub polarity_pull_speed: f32,
+    pub polarity_repel_radius: f32,
+    pub polarity_repel_speed: f32,
+    pub polarity_slam_damage: f32,
+    pub polarity_slam_stun_secs: f32,
+    pub polarity_slam_cooldown: f32,
+    pub polarity_external_vel_xz: Vec2,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -12632,6 +12746,19 @@ pub struct AuthoritativeWorldState {
     pub splinter_slow_total: f32,
     pub splinter_slow_ratio: f32,
     pub bark_hook_cooldown_remaining: f32,
+    pub polarity_sign: i8,
+    pub polarity_remaining: f32,
+    pub polarity_total: f32,
+    pub polarity_source_slot: Option<usize>,
+    pub polarity_source_team: Option<TeamId>,
+    pub polarity_pull_radius: f32,
+    pub polarity_pull_speed: f32,
+    pub polarity_repel_radius: f32,
+    pub polarity_repel_speed: f32,
+    pub polarity_slam_damage: f32,
+    pub polarity_slam_stun_secs: f32,
+    pub polarity_slam_cooldown: f32,
+    pub polarity_external_vel_xz: Vec2,
     pub fire_grenade_burn_active: bool,
     pub vortex_pull_active: bool,
     pub bio_nano_heal_active: bool,
@@ -13226,6 +13353,8 @@ impl ActiveHeroIllusion {
             is_nearsighted: false,
             canopy_camo_frac: 0.0,
             splinter_slow_frac: 0.0,
+            polarity_sign: 0,
+            polarity_frac: 0.0,
             vision_steal_debuff_stacks: 0,
             vision_steal_buff_stacks: 0,
             blast_mark_stacks: 0,
@@ -13387,6 +13516,19 @@ impl PlayerSlotState {
         self.splinter_slow_total = 0.0;
         self.splinter_slow_ratio = 0.0;
         self.bark_hook_cooldown_remaining = 0.0;
+        self.polarity_sign = 0;
+        self.polarity_remaining = 0.0;
+        self.polarity_total = 0.0;
+        self.polarity_source_slot = None;
+        self.polarity_source_team = None;
+        self.polarity_pull_radius = 0.0;
+        self.polarity_pull_speed = 0.0;
+        self.polarity_repel_radius = 0.0;
+        self.polarity_repel_speed = 0.0;
+        self.polarity_slam_damage = 0.0;
+        self.polarity_slam_stun_secs = 0.0;
+        self.polarity_slam_cooldown = 0.0;
+        self.polarity_external_vel_xz = Vec2::ZERO;
         if self.nearsight_remaining > 0.0 { count += 1; }
         self.nearsight_remaining = 0.0;
         self.nearsight_total = 0.0;
@@ -13862,6 +14004,19 @@ impl AuthoritativeWorldState {
             splinter_slow_total: 0.0,
             splinter_slow_ratio: 0.0,
             bark_hook_cooldown_remaining: 0.0,
+            polarity_sign: 0,
+            polarity_remaining: 0.0,
+            polarity_total: 0.0,
+            polarity_source_slot: None,
+            polarity_source_team: None,
+            polarity_pull_radius: 0.0,
+            polarity_pull_speed: 0.0,
+            polarity_repel_radius: 0.0,
+            polarity_repel_speed: 0.0,
+            polarity_slam_damage: 0.0,
+            polarity_slam_stun_secs: 0.0,
+            polarity_slam_cooldown: 0.0,
+            polarity_external_vel_xz: Vec2::ZERO,
             fire_grenade_burn_active: false,
             vortex_pull_active: false,
             bio_nano_heal_active: false,
@@ -14356,6 +14511,19 @@ impl AuthoritativeWorldState {
         self.splinter_slow_total = 0.0;
         self.splinter_slow_ratio = 0.0;
         self.bark_hook_cooldown_remaining = 0.0;
+        self.polarity_sign = 0;
+        self.polarity_remaining = 0.0;
+        self.polarity_total = 0.0;
+        self.polarity_source_slot = None;
+        self.polarity_source_team = None;
+        self.polarity_pull_radius = 0.0;
+        self.polarity_pull_speed = 0.0;
+        self.polarity_repel_radius = 0.0;
+        self.polarity_repel_speed = 0.0;
+        self.polarity_slam_damage = 0.0;
+        self.polarity_slam_stun_secs = 0.0;
+        self.polarity_slam_cooldown = 0.0;
+        self.polarity_external_vel_xz = Vec2::ZERO;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_anti_heal_active = false;
@@ -14563,6 +14731,19 @@ impl AuthoritativeWorldState {
         std::mem::swap(&mut self.splinter_slow_total, &mut p.splinter_slow_total);
         std::mem::swap(&mut self.splinter_slow_ratio, &mut p.splinter_slow_ratio);
         std::mem::swap(&mut self.bark_hook_cooldown_remaining, &mut p.bark_hook_cooldown_remaining);
+        std::mem::swap(&mut self.polarity_sign, &mut p.polarity_sign);
+        std::mem::swap(&mut self.polarity_remaining, &mut p.polarity_remaining);
+        std::mem::swap(&mut self.polarity_total, &mut p.polarity_total);
+        std::mem::swap(&mut self.polarity_source_slot, &mut p.polarity_source_slot);
+        std::mem::swap(&mut self.polarity_source_team, &mut p.polarity_source_team);
+        std::mem::swap(&mut self.polarity_pull_radius, &mut p.polarity_pull_radius);
+        std::mem::swap(&mut self.polarity_pull_speed, &mut p.polarity_pull_speed);
+        std::mem::swap(&mut self.polarity_repel_radius, &mut p.polarity_repel_radius);
+        std::mem::swap(&mut self.polarity_repel_speed, &mut p.polarity_repel_speed);
+        std::mem::swap(&mut self.polarity_slam_damage, &mut p.polarity_slam_damage);
+        std::mem::swap(&mut self.polarity_slam_stun_secs, &mut p.polarity_slam_stun_secs);
+        std::mem::swap(&mut self.polarity_slam_cooldown, &mut p.polarity_slam_cooldown);
+        std::mem::swap(&mut self.polarity_external_vel_xz, &mut p.polarity_external_vel_xz);
         std::mem::swap(&mut self.fire_grenade_burn_active, &mut p.fire_grenade_burn_active);
         std::mem::swap(&mut self.vortex_pull_active, &mut p.vortex_pull_active);
         std::mem::swap(&mut self.bio_nano_heal_active, &mut p.bio_nano_heal_active);
@@ -15172,6 +15353,19 @@ impl AuthoritativeWorldState {
             splinter_slow_total: 0.0,
             splinter_slow_ratio: 0.0,
             bark_hook_cooldown_remaining: 0.0,
+            polarity_sign: 0,
+            polarity_remaining: 0.0,
+            polarity_total: 0.0,
+            polarity_source_slot: None,
+            polarity_source_team: None,
+            polarity_pull_radius: 0.0,
+            polarity_pull_speed: 0.0,
+            polarity_repel_radius: 0.0,
+            polarity_repel_speed: 0.0,
+            polarity_slam_damage: 0.0,
+            polarity_slam_stun_secs: 0.0,
+            polarity_slam_cooldown: 0.0,
+            polarity_external_vel_xz: Vec2::ZERO,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -15482,6 +15676,19 @@ impl AuthoritativeWorldState {
             splinter_slow_total: 0.0,
             splinter_slow_ratio: 0.0,
             bark_hook_cooldown_remaining: 0.0,
+            polarity_sign: 0,
+            polarity_remaining: 0.0,
+            polarity_total: 0.0,
+            polarity_source_slot: None,
+            polarity_source_team: None,
+            polarity_pull_radius: 0.0,
+            polarity_pull_speed: 0.0,
+            polarity_repel_radius: 0.0,
+            polarity_repel_speed: 0.0,
+            polarity_slam_damage: 0.0,
+            polarity_slam_stun_secs: 0.0,
+            polarity_slam_cooldown: 0.0,
+            polarity_external_vel_xz: Vec2::ZERO,
                 fire_grenade_burn_active: false,
                 vortex_pull_active: false,
                 bio_nano_heal_active: false,
@@ -15775,6 +15982,8 @@ impl AuthoritativeWorldState {
                 is_nearsighted: p.nearsight_remaining > 0.0,
                     canopy_camo_frac: if p.canopy_camo_total > 0.0 { (p.canopy_camo_remaining / p.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
                     splinter_slow_frac: if p.splinter_slow_total > 0.0 { (p.splinter_slow_remaining / p.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
+                    polarity_sign: if p.polarity_remaining > 0.0 { p.polarity_sign } else { 0 },
+                    polarity_frac: if p.polarity_total > 0.0 && p.polarity_remaining > 0.0 { (p.polarity_remaining / p.polarity_total).clamp(0.0, 1.0) } else { 0.0 },
                     vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                     vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                     blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -15966,6 +16175,9 @@ impl AuthoritativeWorldState {
                     || is_pos_vis(gz.pos + fwd)
                     || is_pos_vis(gz.pos - fwd)
             }
+            GrenadeZoneKind::PolarityAnchor => {
+                gz.owner_team == viewer_team || is_pos_vis(gz.pos)
+            }
         });
         snap.electric_beams
             .retain(|eb| is_pos_vis(eb.start_pos) || is_pos_vis(eb.end_pos));
@@ -16138,6 +16350,10 @@ impl AuthoritativeWorldState {
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos - right)
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos + fwd)
                             || self.fog_of_war.is_world_pos_visible(config, gz.pos - fwd)
+                    }
+                    GrenadeZoneKind::PolarityAnchor => {
+                        gz.owner_team == viewer_team
+                            || self.fog_of_war.is_world_pos_visible(config, gz.pos)
                     }
                 }
         });
@@ -16364,6 +16580,8 @@ impl AuthoritativeWorldState {
                 is_nearsighted: p.nearsight_remaining > 0.0,
                     canopy_camo_frac: if p.canopy_camo_total > 0.0 { (p.canopy_camo_remaining / p.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
                     splinter_slow_frac: if p.splinter_slow_total > 0.0 { (p.splinter_slow_remaining / p.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
+                    polarity_sign: if p.polarity_remaining > 0.0 { p.polarity_sign } else { 0 },
+                    polarity_frac: if p.polarity_total > 0.0 && p.polarity_remaining > 0.0 { (p.polarity_remaining / p.polarity_total).clamp(0.0, 1.0) } else { 0.0 },
                 vision_steal_debuff_stacks: if p.vision_steal_debuff_remaining > 0.0 { p.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if p.vision_steal_buff_remaining > 0.0 { p.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if p.blast_mark_remaining > 0.0 { p.blast_mark_stacks } else { 0 },
@@ -16502,6 +16720,8 @@ impl AuthoritativeWorldState {
                             .max(config.creeps.min_fire_rate_secs)
                     },
                     is_visible: true,
+                    polarity_sign: if c.polarity_remaining > 0.0 { c.polarity_sign } else { 0 },
+                    polarity_frac: if c.polarity_total > 0.0 && c.polarity_remaining > 0.0 { (c.polarity_remaining / c.polarity_total).clamp(0.0, 1.0) } else { 0.0 },
                 })
             })
             .collect();
@@ -16679,6 +16899,14 @@ impl AuthoritativeWorldState {
                         || fow.is_world_pos_visible(config, *start_pos)
                         || fow.is_world_pos_visible(config, *anchor_pos)
                 }
+                GameplayFxEvent::PolarityFluxArc { start_pos, end_pos, .. } => {
+                    self.demo_reveal_full_map
+                        || fow.is_world_pos_visible(config, *start_pos)
+                        || fow.is_world_pos_visible(config, *end_pos)
+                }
+                GameplayFxEvent::GaussOverchargePulse { pos, .. } => {
+                    self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
+                }
             };
             if keep {
                 out.push(ev.clone());
@@ -16804,6 +17032,19 @@ impl AuthoritativeWorldState {
         self.splinter_slow_total = 0.0;
         self.splinter_slow_ratio = 0.0;
         self.bark_hook_cooldown_remaining = 0.0;
+        self.polarity_sign = 0;
+        self.polarity_remaining = 0.0;
+        self.polarity_total = 0.0;
+        self.polarity_source_slot = None;
+        self.polarity_source_team = None;
+        self.polarity_pull_radius = 0.0;
+        self.polarity_pull_speed = 0.0;
+        self.polarity_repel_radius = 0.0;
+        self.polarity_repel_speed = 0.0;
+        self.polarity_slam_damage = 0.0;
+        self.polarity_slam_stun_secs = 0.0;
+        self.polarity_slam_cooldown = 0.0;
+        self.polarity_external_vel_xz = Vec2::ZERO;
         self.fire_grenade_burn_active = false;
         self.vortex_pull_active = false;
         self.bio_nano_heal_active = false;
@@ -17004,6 +17245,8 @@ impl AuthoritativeWorldState {
             is_nearsighted: self.nearsight_remaining > 0.0,
             canopy_camo_frac: if self.canopy_camo_total > 0.0 { (self.canopy_camo_remaining / self.canopy_camo_total).clamp(0.0, 1.0) } else { 0.0 },
             splinter_slow_frac: if self.splinter_slow_total > 0.0 { (self.splinter_slow_remaining / self.splinter_slow_total).clamp(0.0, 1.0) } else { 0.0 },
+            polarity_sign: if self.polarity_remaining > 0.0 { self.polarity_sign } else { 0 },
+            polarity_frac: if self.polarity_total > 0.0 && self.polarity_remaining > 0.0 { (self.polarity_remaining / self.polarity_total).clamp(0.0, 1.0) } else { 0.0 },
                 vision_steal_debuff_stacks: if self.vision_steal_debuff_remaining > 0.0 { self.vision_steal_debuff_stacks } else { 0 },
                 vision_steal_buff_stacks: if self.vision_steal_buff_remaining > 0.0 { self.vision_steal_buff_stacks } else { 0 },
                 blast_mark_stacks: if self.blast_mark_remaining > 0.0 { self.blast_mark_stacks } else { 0 },
@@ -18703,6 +18946,19 @@ fn trigger_random_death(world: &mut AuthoritativeWorldState, config: &GameConfig
     world.splinter_slow_total = 0.0;
     world.splinter_slow_ratio = 0.0;
     world.bark_hook_cooldown_remaining = 0.0;
+    world.polarity_sign = 0;
+    world.polarity_remaining = 0.0;
+    world.polarity_total = 0.0;
+    world.polarity_source_slot = None;
+    world.polarity_source_team = None;
+    world.polarity_pull_radius = 0.0;
+    world.polarity_pull_speed = 0.0;
+    world.polarity_repel_radius = 0.0;
+    world.polarity_repel_speed = 0.0;
+    world.polarity_slam_damage = 0.0;
+    world.polarity_slam_stun_secs = 0.0;
+    world.polarity_slam_cooldown = 0.0;
+    world.polarity_external_vel_xz = Vec2::ZERO;
     world.fire_grenade_burn_active = false;
     world.vortex_pull_active = false;
     world.bio_nano_heal_active = false;
@@ -20524,6 +20780,9 @@ fn shared_drive_single_player(
                         }
                     }
                 }
+                if world.bullet_immunity_remaining <= 0.0 && world.kinetic_dash_remaining <= 0.0 {
+                    vortex_pull += Vec3::new(world.polarity_external_vel_xz.x, 0.0, world.polarity_external_vel_xz.y) * dt;
+                }
                 let raw_water_delta = if world.is_moving {
                     world.move_input.normalize() * water_speed * dt + flow_drift + vortex_pull
                 } else {
@@ -20670,6 +20929,9 @@ fn shared_drive_single_player(
                 Vec2::ZERO
             };
             world.move_vel_xz = config.step_ground_momentum_xz(world.move_vel_xz, desired_vel_xz, dt);
+            if world.bullet_immunity_remaining <= 0.0 && world.kinetic_dash_remaining <= 0.0 {
+                vortex_pull += Vec3::new(world.polarity_external_vel_xz.x, 0.0, world.polarity_external_vel_xz.y) * dt;
+            }
             let raw_land_delta =
                 Vec3::new(world.move_vel_xz.x, 0.0, world.move_vel_xz.y) * dt + vortex_pull;
             let desired_delta = apply_harpoon_tether_constraint(world, raw_land_delta, dt);
@@ -22403,6 +22665,22 @@ fn step_shooting_and_grenade_spawn(
                     bark_hook_cooldown_secs: active_w.bark_hook_cooldown_secs,
                     bark_hook_camo_duration_secs: active_w.bark_hook_camo_duration_secs,
                     bark_hook_camo_move_speed_pct: active_w.bark_hook_camo_move_speed_pct,
+                    polarity_apply_sign: if active_w.weapon_kind == WeaponKind::FluxCoilgun {
+                        1
+                    } else if active_w.polarity_anchor_duration_secs > 0.0 {
+                        -1
+                    } else {
+                        0
+                    },
+                    polarity_mark_duration_secs: active_w.polarity_mark_duration_secs,
+                    polarity_pull_radius: active_w.polarity_pull_radius,
+                    polarity_pull_speed: active_w.polarity_pull_speed,
+                    polarity_repel_radius: active_w.polarity_repel_radius,
+                    polarity_repel_speed: active_w.polarity_repel_speed,
+                    polarity_slam_damage: active_w.polarity_slam_damage,
+                    polarity_slam_stun_secs: active_w.polarity_slam_stun_secs,
+                    polarity_anchor_duration_secs: active_w.polarity_anchor_duration_secs,
+                    polarity_anchor_max_active: active_w.polarity_anchor_max_active,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: if active_w.max_bounces > 0 {
@@ -23998,6 +24276,163 @@ fn shared_authoritative_react_system(
                     None,
                 );
             }
+            GrenadeKind::GaussOvercharge => {
+                // دمیج پایه EMP در شعاع نارنجک + انفجار هم‌زمان تمام نشان‌های قطبیت (+ و -) و لنگرهای مغناطیسی
+                let base_emp_dmg = eff_strength;
+                let detonate_base_dmg = eff_secondary_strength;
+                let prox_bonus_mult = eff_dur;
+                let mut charged_positions: Vec<(Vec3, u64)> = Vec::new();
+                for (pi, p) in world.players.iter().enumerate() {
+                    if !p.is_dead && p.hero_team != owner_team && p.polarity_sign != 0 && p.polarity_remaining > 0.0 {
+                        if Vec2::new(p.soldier_pos.x - pos.x, p.soldier_pos.z - pos.z).length() <= aoe_radius {
+                            charged_positions.push((p.soldier_pos, 10_000 + pi as u64));
+                        }
+                    }
+                }
+                for (ci, c) in world.creeps.iter().enumerate() {
+                    if !c.is_dead && c.team != owner_team && c.polarity_sign != 0 && c.polarity_remaining > 0.0 {
+                        if Vec2::new(c.pos.x - pos.x, c.pos.z - pos.z).length() <= aoe_radius {
+                            charged_positions.push((c.pos, 20_000 + ci as u64));
+                        }
+                    }
+                }
+                let mut consumed_anchor_positions: Vec<Vec3> = Vec::new();
+                for z in world.grenade_zones.iter_mut() {
+                    if z.kind == GrenadeZoneKind::PolarityAnchor
+                        && z.owner_team == owner_team
+                        && z.remaining_secs > 0.0
+                        && Vec2::new(z.pos.x - pos.x, z.pos.z - pos.z).length() <= aoe_radius
+                    {
+                        charged_positions.push((z.pos, 30_000 + z.id));
+                        consumed_anchor_positions.push(z.pos);
+                        z.remaining_secs = 0.0;
+                    }
+                }
+                let mut detonated_count: u32 = consumed_anchor_positions.len() as u32;
+                for apos in &consumed_anchor_positions {
+                    world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                        start_pos: pos + Vec3::Y * 0.9,
+                        end_pos: *apos + Vec3::Y * 0.9,
+                        mode: 2,
+                    });
+                }
+                for pi in 0..world.players.len() {
+                    if world.players[pi].is_dead
+                        || world.players[pi].hero_team == owner_team
+                        || world.players[pi].bullet_immunity_remaining > 0.0
+                    {
+                        continue;
+                    }
+                    let h_pos = world.players[pi].soldier_pos;
+                    if Vec2::new(h_pos.x - pos.x, h_pos.z - pos.z).length() > aoe_radius {
+                        continue;
+                    }
+                    let mut total_dmg = base_emp_dmg;
+                    if world.players[pi].polarity_sign != 0 && world.players[pi].polarity_remaining > 0.0 {
+                        let self_key = 10_000 + pi as u64;
+                        let min_d = charged_positions
+                            .iter()
+                            .filter(|(_, k)| *k != self_key)
+                            .map(|(op, _)| Vec2::new(op.x - h_pos.x, op.z - h_pos.z).length())
+                            .fold(None, |acc: Option<f32>, d| Some(acc.map_or(d, |m| m.min(d))));
+                        let prox = min_d.map_or(0.0, |d| 1.0 - (d / aoe_radius.max(0.1)).clamp(0.0, 1.0));
+                        total_dmg += detonate_base_dmg * (1.0 + prox_bonus_mult * prox);
+                        world.players[pi].polarity_sign = 0;
+                        world.players[pi].polarity_remaining = 0.0;
+                        world.players[pi].polarity_total = 0.0;
+                        if world.players[pi].slot_index == world.active_slot {
+                            world.polarity_sign = 0;
+                            world.polarity_remaining = 0.0;
+                            world.polarity_total = 0.0;
+                        }
+                        detonated_count += 1;
+                        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                            start_pos: pos + Vec3::Y * 0.9,
+                            end_pos: h_pos + Vec3::Y * 1.15,
+                            mode: 2,
+                        });
+                    }
+                    let _ = apply_combat_damage_to_hero(
+                        &mut world,
+                        pi,
+                        Some(owner_slot),
+                        None,
+                        None,
+                        total_dmg,
+                        items_cfg.stat_limits.min_weapon_damage,
+                        false,
+                        false,
+                        false,
+                        true,
+                        h_pos + Vec3::Y * 1.1,
+                        &config,
+                        &items_cfg,
+                    );
+                }
+                for ci in 0..world.creeps.len() {
+                    if world.creeps[ci].is_dead || world.creeps[ci].team == owner_team {
+                        continue;
+                    }
+                    let c_pos = world.creeps[ci].pos;
+                    if Vec2::new(c_pos.x - pos.x, c_pos.z - pos.z).length() > aoe_radius {
+                        continue;
+                    }
+                    let mut total_dmg = base_emp_dmg;
+                    if world.creeps[ci].polarity_sign != 0 && world.creeps[ci].polarity_remaining > 0.0 {
+                        let self_key = 20_000 + ci as u64;
+                        let min_d = charged_positions
+                            .iter()
+                            .filter(|(_, k)| *k != self_key)
+                            .map(|(op, _)| Vec2::new(op.x - c_pos.x, op.z - c_pos.z).length())
+                            .fold(None, |acc: Option<f32>, d| Some(acc.map_or(d, |m| m.min(d))));
+                        let prox = min_d.map_or(0.0, |d| 1.0 - (d / aoe_radius.max(0.1)).clamp(0.0, 1.0));
+                        total_dmg += detonate_base_dmg * (1.0 + prox_bonus_mult * prox);
+                        world.creeps[ci].polarity_sign = 0;
+                        world.creeps[ci].polarity_remaining = 0.0;
+                        world.creeps[ci].polarity_total = 0.0;
+                        detonated_count += 1;
+                        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                            start_pos: pos + Vec3::Y * 0.9,
+                            end_pos: c_pos + Vec3::Y * 1.0,
+                            mode: 2,
+                        });
+                    }
+                    let prev_hp = world.creeps[ci].hp;
+                    world.creeps[ci].hp = (prev_hp - total_dmg).max(0.0);
+                    world.pending_fx.push(GameplayFxEvent::DamageNumber {
+                        pos: c_pos + Vec3::Y * 1.35,
+                        amount: total_dmg,
+                        is_crit: total_dmg > base_emp_dmg + 1.0,
+                    });
+                    if world.creeps[ci].hp <= 0.0 {
+                        let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
+                        world.creeps[ci].is_dead = true;
+                        world.creeps[ci].anim_state = CreepAnimState::Die;
+                        world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
+                        let active_slot = world.active_slot;
+                        let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == owner_slot) {
+                            p.last_hits += 1;
+                            p.hero_gold += c_stats.gold_bounty;
+                            if p.slot_index == active_slot {
+                                Some((p.last_hits, p.hero_gold))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((lh, gold)) = synced {
+                            world.last_hits = lh;
+                            world.hero_gold = gold;
+                        }
+                    }
+                }
+                world.pending_fx.push(GameplayFxEvent::GaussOverchargePulse {
+                    pos,
+                    radius: aoe_radius,
+                    detonated_count,
+                });
+            }
             GrenadeKind::Smoke | GrenadeKind::Fire | GrenadeKind::Vision | GrenadeKind::GravityVortex | GrenadeKind::TectonicWall | GrenadeKind::BioNano | GrenadeKind::StasisDome | GrenadeKind::LaserTripwire | GrenadeKind::HoloDecoy | GrenadeKind::EclipseOrb | GrenadeKind::SeedlingPod => {
                 let surface_y = sample_grenade_surface_y_at(
                     &config,
@@ -24398,6 +24833,7 @@ fn shared_authoritative_react_system(
     let mut aoe_bullet_explosions: Vec<(Vec3, Option<usize>, TeamId, f32, f32, BulletVfxSource)> = Vec::new();
     let mut canopy_splinter_bursts: Vec<(Vec3, Vec3, Option<usize>, TeamId, f32, f32, f32, f32, f32, u32)> = Vec::new();
     let mut canopy_grapple_hits: Vec<(Vec3, Vec3, Option<usize>, f32, f32, f32, f32, f32, f32)> = Vec::new();
+    let mut polarity_anchor_hits: Vec<(Vec3, Vec3, Option<usize>, TeamId, f32, u32, f32, f32, f32, f32)> = Vec::new();
     let mut chrono_detonations: Vec<(Vec3, Option<usize>, TeamId, f32, f32, u32)> = Vec::new();
     let mut spawned_toxic_pools: Vec<ActiveToxicPool> = Vec::new();
     world.bullets_snapshot.clear();
@@ -25068,6 +25504,35 @@ fn shared_authoritative_react_system(
                 &config,
                 &items_cfg,
             );
+            if dealt_dmg > 0.0 && !enemy_killed && bullet.polarity_apply_sign != 0 && bullet.polarity_mark_duration_secs > 0.0 {
+                let dur = bullet.polarity_mark_duration_secs;
+                let victim = &mut world.players[enemy_idx];
+                victim.polarity_sign = bullet.polarity_apply_sign;
+                victim.polarity_remaining = dur;
+                victim.polarity_total = dur;
+                victim.polarity_source_slot = bullet.owner_slot;
+                victim.polarity_source_team = Some(bullet.owner_team);
+                victim.polarity_pull_radius = bullet.polarity_pull_radius;
+                victim.polarity_pull_speed = bullet.polarity_pull_speed;
+                victim.polarity_repel_radius = bullet.polarity_repel_radius;
+                victim.polarity_repel_speed = bullet.polarity_repel_speed;
+                victim.polarity_slam_damage = bullet.polarity_slam_damage;
+                victim.polarity_slam_stun_secs = bullet.polarity_slam_stun_secs;
+                let v_slot = victim.slot_index;
+                if v_slot == world.active_slot {
+                    world.polarity_sign = bullet.polarity_apply_sign;
+                    world.polarity_remaining = dur;
+                    world.polarity_total = dur;
+                    world.polarity_source_slot = bullet.owner_slot;
+                    world.polarity_source_team = Some(bullet.owner_team);
+                    world.polarity_pull_radius = bullet.polarity_pull_radius;
+                    world.polarity_pull_speed = bullet.polarity_pull_speed;
+                    world.polarity_repel_radius = bullet.polarity_repel_radius;
+                    world.polarity_repel_speed = bullet.polarity_repel_speed;
+                    world.polarity_slam_damage = bullet.polarity_slam_damage;
+                    world.polarity_slam_stun_secs = bullet.polarity_slam_stun_secs;
+                }
+            }
             if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_reveal_duration_secs > 0.0 {
                 let dur = bullet.on_hit_reveal_duration_secs;
                 world.players[enemy_idx].target_tracked_remaining =
@@ -26008,6 +26473,16 @@ fn shared_authoritative_react_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -26360,6 +26835,24 @@ fn shared_authoritative_react_system(
                 c_hit_pos,
                 &items_cfg,
             );
+            if is_enemy_c
+                && !world.creeps[c_idx].is_dead
+                && bullet.polarity_apply_sign != 0
+                && bullet.polarity_mark_duration_secs > 0.0
+            {
+                let c = &mut world.creeps[c_idx];
+                c.polarity_sign = bullet.polarity_apply_sign;
+                c.polarity_remaining = bullet.polarity_mark_duration_secs;
+                c.polarity_total = bullet.polarity_mark_duration_secs;
+                c.polarity_source_slot = bullet.owner_slot;
+                c.polarity_source_team = Some(bullet.owner_team);
+                c.polarity_pull_radius = bullet.polarity_pull_radius;
+                c.polarity_pull_speed = bullet.polarity_pull_speed;
+                c.polarity_repel_radius = bullet.polarity_repel_radius;
+                c.polarity_repel_speed = bullet.polarity_repel_speed;
+                c.polarity_slam_damage = bullet.polarity_slam_damage;
+                c.polarity_slam_stun_secs = bullet.polarity_slam_stun_secs;
+            }
             // پیستول دارت هک (Override Dart): تبدیل سرباز دشمن کم‌جان به تیم خودی (به‌جز روشان)
             let is_roshan_c = world.creeps[c_idx].creep_type_id.as_deref()
                 == Some(config.neutral_camps.roshan_dragon.creep_type_id.as_str());
@@ -26687,6 +27180,16 @@ fn shared_authoritative_react_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                             bounces_done: 0,
                             is_shrapnel: true,
                             magnetic_charge_stacks: 0,
@@ -27055,6 +27558,24 @@ fn shared_authoritative_react_system(
                     ));
                 }
             }
+            if bullet.polarity_apply_sign < 0
+                && bullet.polarity_anchor_duration_secs > 0.0
+                && bullet.polarity_anchor_max_active > 0
+                && matches!(impact_surface, ImpactSurface::StoneWall | ImpactSurface::Tree | ImpactSurface::Turret)
+            {
+                polarity_anchor_hits.push((
+                    impact_pos,
+                    hit_normal,
+                    bullet.owner_slot,
+                    bullet.owner_team,
+                    bullet.polarity_anchor_duration_secs,
+                    bullet.polarity_anchor_max_active,
+                    bullet.polarity_pull_radius,
+                    bullet.polarity_pull_speed,
+                    bullet.polarity_slam_damage,
+                    bullet.polarity_slam_stun_secs,
+                ));
+            }
             if bullet.aoe_radius > 0.0 {
                 aoe_bullet_explosions.push((
                     impact_pos,
@@ -27225,6 +27746,16 @@ fn shared_authoritative_react_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                                 bounces_done: 0,
                                 is_shrapnel: true,
                                 magnetic_charge_stacks: 0,
@@ -27554,6 +28085,49 @@ fn shared_authoritative_react_system(
                 }
             }
         }
+    }
+
+    // کاشت لنگر قطب منفی (-) پیستول Polarity Inverter روی سنگر، دیوار، درخت یا تاور
+    for (impact_pos, hit_normal, owner_slot, owner_team, dur, max_active, pull_r, pull_spd, slam_dmg, slam_stun) in polarity_anchor_hits {
+        let existing_ids: Vec<u64> = world
+            .grenade_zones
+            .iter()
+            .filter(|z| z.kind == GrenadeZoneKind::PolarityAnchor && z.owner_slot == owner_slot && z.remaining_secs > 0.0)
+            .map(|z| z.id)
+            .collect();
+        if existing_ids.len() >= max_active as usize {
+            let to_drop = existing_ids.len() + 1 - max_active as usize;
+            for drop_id in existing_ids.into_iter().take(to_drop) {
+                if let Some(old_z) = world.grenade_zones.iter_mut().find(|z| z.id == drop_id) {
+                    old_z.remaining_secs = 0.0;
+                }
+            }
+        }
+        let anchor_pos = impact_pos + hit_normal.normalize_or_zero() * 0.18;
+        let zid = world.next_entity_id;
+        world.next_entity_id = world.next_entity_id.wrapping_add(1);
+        world.grenade_zones.push(ActiveGrenadeZone {
+            id: zid,
+            kind: GrenadeZoneKind::PolarityAnchor,
+            pos: anchor_pos,
+            radius: pull_r,
+            height: 4.5,
+            thickness: slam_stun,
+            yaw: hit_normal.x.atan2(hit_normal.z),
+            hp: 1.0,
+            max_hp: 1.0,
+            remaining_secs: dur,
+            total_duration: dur,
+            dps: pull_spd,
+            secondary_strength: slam_dmg,
+            owner_slot,
+            owner_team,
+        });
+        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+            start_pos: anchor_pos + Vec3::Y * 1.45,
+            end_pos: anchor_pos + Vec3::Y * 0.15,
+            mode: -1,
+        });
     }
 
     // پردازش قلاب درختی پیستول (Bark-Hook Sidearm — Canopy Stalker)
@@ -28644,6 +29218,363 @@ fn shared_authoritative_react_system(
             }
         }
     }
+    // =========================================================================
+    // فیزیک مغناطیسی زنده Polarity Engineer (+1 / -1 جذب، دافعه و برخورد به دیوار/همدیگر)
+    // =========================================================================
+    world.polarity_external_vel_xz = Vec2::ZERO;
+    let active_slot = world.active_slot;
+    let mut active_pol_sync: Option<(i8, f32, f32, f32)> = None;
+    for p in &mut world.players {
+        p.polarity_external_vel_xz = Vec2::ZERO;
+        if p.polarity_slam_cooldown > 0.0 {
+            p.polarity_slam_cooldown = (p.polarity_slam_cooldown - dt).max(0.0);
+        }
+        if p.polarity_remaining > 0.0 {
+            p.polarity_remaining = (p.polarity_remaining - dt).max(0.0);
+            if p.polarity_remaining <= 0.0 || p.is_dead {
+                p.polarity_sign = 0;
+                p.polarity_remaining = 0.0;
+                p.polarity_total = 0.0;
+            }
+        }
+        if p.slot_index == active_slot {
+            active_pol_sync = Some((
+                p.polarity_sign,
+                p.polarity_remaining,
+                p.polarity_total,
+                p.polarity_slam_cooldown,
+            ));
+        }
+    }
+    if let Some((ps, pr, pt, pcd)) = active_pol_sync {
+        world.polarity_sign = ps;
+        world.polarity_remaining = pr;
+        world.polarity_total = pt;
+        world.polarity_slam_cooldown = pcd;
+    }
+    for c in &mut world.creeps {
+        if c.polarity_slam_cooldown > 0.0 {
+            c.polarity_slam_cooldown = (c.polarity_slam_cooldown - dt).max(0.0);
+        }
+        if c.polarity_remaining > 0.0 {
+            c.polarity_remaining = (c.polarity_remaining - dt).max(0.0);
+            if c.polarity_remaining <= 0.0 || c.is_dead {
+                c.polarity_sign = 0;
+                c.polarity_remaining = 0.0;
+                c.polarity_total = 0.0;
+            }
+        }
+    }
+
+    let emit_polarity_arc_tick = ((world.match_elapsed_secs * 7.5) as u64) != (((world.match_elapsed_secs - dt).max(0.0) * 7.5) as u64);
+    let mut polarity_slam_events: Vec<(usize, Option<usize>, TeamId, f32, f32, Vec3, Vec3)> = Vec::new();
+    let mut polarity_creep_slams: Vec<(usize, Option<usize>, TeamId, f32, f32, Vec3, Vec3)> = Vec::new();
+
+    for zone in &mut active_gzones {
+        if zone.kind != GrenadeZoneKind::PolarityAnchor || zone.remaining_secs <= 0.0 {
+            continue;
+        }
+        let mut anchor_consumed = false;
+        for pi in 0..world.players.len() {
+            if anchor_consumed {
+                break;
+            }
+            let p = &world.players[pi];
+            if p.is_dead
+                || p.hero_team == zone.owner_team
+                || p.polarity_sign <= 0
+                || p.polarity_remaining <= 0.0
+                || p.bullet_immunity_remaining > 0.0
+            {
+                continue;
+            }
+            let diff_xz = Vec2::new(zone.pos.x - p.soldier_pos.x, zone.pos.z - p.soldier_pos.z);
+            let dist = diff_xz.length();
+            if dist <= zone.radius && (p.soldier_pos.y - zone.pos.y).abs() <= 5.5 {
+                if dist > 0.05 {
+                    let pull_v = (diff_xz / dist) * zone.dps;
+                    world.players[pi].polarity_external_vel_xz += pull_v;
+                }
+                if emit_polarity_arc_tick {
+                    let s_pos = world.players[pi].soldier_pos + Vec3::Y * 1.15;
+                    world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                        start_pos: s_pos,
+                        end_pos: zone.pos + Vec3::Y * 0.85,
+                        mode: 1,
+                    });
+                }
+                if dist <= 1.55 && world.players[pi].polarity_slam_cooldown <= 0.0 {
+                    polarity_slam_events.push((
+                        pi,
+                        zone.owner_slot,
+                        zone.owner_team,
+                        zone.secondary_strength,
+                        zone.thickness,
+                        world.players[pi].soldier_pos + Vec3::Y * 1.15,
+                        zone.pos + Vec3::Y * 0.85,
+                    ));
+                    zone.remaining_secs = 0.0;
+                    anchor_consumed = true;
+                }
+            }
+        }
+        if anchor_consumed {
+            continue;
+        }
+        for ci in 0..world.creeps.len() {
+            if anchor_consumed {
+                break;
+            }
+            let c = &world.creeps[ci];
+            if c.is_dead || c.team == zone.owner_team || c.polarity_sign <= 0 || c.polarity_remaining <= 0.0 {
+                continue;
+            }
+            let diff_xz = Vec2::new(zone.pos.x - c.pos.x, zone.pos.z - c.pos.z);
+            let dist = diff_xz.length();
+            if dist <= zone.radius && (c.pos.y - zone.pos.y).abs() <= 5.5 {
+                if dist > 0.1 {
+                    let step = (zone.dps * dt).min((dist - 0.65).max(0.0));
+                    let dir = diff_xz / dist;
+                    world.creeps[ci].pos.x += dir.x * step;
+                    world.creeps[ci].pos.z += dir.y * step;
+                }
+                if emit_polarity_arc_tick {
+                    let s_pos = world.creeps[ci].pos + Vec3::Y * 1.0;
+                    world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                        start_pos: s_pos,
+                        end_pos: zone.pos + Vec3::Y * 0.85,
+                        mode: 1,
+                    });
+                }
+                if dist <= 1.55 && world.creeps[ci].polarity_slam_cooldown <= 0.0 {
+                    polarity_creep_slams.push((
+                        ci,
+                        zone.owner_slot,
+                        zone.owner_team,
+                        zone.secondary_strength,
+                        zone.thickness,
+                        world.creeps[ci].pos + Vec3::Y * 1.0,
+                        zone.pos + Vec3::Y * 0.85,
+                    ));
+                    zone.remaining_secs = 0.0;
+                    anchor_consumed = true;
+                }
+            }
+        }
+    }
+
+    let p_count = world.players.len();
+    for i in 0..p_count {
+        if world.players[i].is_dead
+            || world.players[i].polarity_sign == 0
+            || world.players[i].polarity_remaining <= 0.0
+            || world.players[i].bullet_immunity_remaining > 0.0
+        {
+            continue;
+        }
+        for j in (i + 1)..p_count {
+            if world.players[j].is_dead
+                || world.players[j].polarity_sign == 0
+                || world.players[j].polarity_remaining <= 0.0
+                || world.players[j].bullet_immunity_remaining > 0.0
+            {
+                continue;
+            }
+            let pos_i = world.players[i].soldier_pos;
+            let pos_j = world.players[j].soldier_pos;
+            if (pos_i.y - pos_j.y).abs() > 4.5 {
+                continue;
+            }
+            let diff = Vec2::new(pos_j.x - pos_i.x, pos_j.z - pos_i.z);
+            let dist = diff.length();
+            if dist <= 0.05 {
+                continue;
+            }
+            let dir = diff / dist;
+            let opposite = world.players[i].polarity_sign == -world.players[j].polarity_sign;
+            if opposite {
+                let pull_r = world.players[i].polarity_pull_radius.max(world.players[j].polarity_pull_radius);
+                let pull_spd = world.players[i].polarity_pull_speed.max(world.players[j].polarity_pull_speed) * 0.72;
+                if dist <= pull_r {
+                    world.players[i].polarity_external_vel_xz += dir * pull_spd;
+                    world.players[j].polarity_external_vel_xz -= dir * pull_spd;
+                    if emit_polarity_arc_tick {
+                        let (s_pos, e_pos) = if world.players[i].polarity_sign > 0 {
+                            (pos_i + Vec3::Y * 1.15, pos_j + Vec3::Y * 1.15)
+                        } else {
+                            (pos_j + Vec3::Y * 1.15, pos_i + Vec3::Y * 1.15)
+                        };
+                        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                            start_pos: s_pos,
+                            end_pos: e_pos,
+                            mode: 1,
+                        });
+                    }
+                    if dist <= 1.65
+                        && world.players[i].polarity_slam_cooldown <= 0.0
+                        && world.players[j].polarity_slam_cooldown <= 0.0
+                    {
+                        let slam_dmg = world.players[i].polarity_slam_damage.max(world.players[j].polarity_slam_damage);
+                        let slam_stun = world.players[i].polarity_slam_stun_secs.max(world.players[j].polarity_slam_stun_secs);
+                        let src_slot = world.players[i].polarity_source_slot.or(world.players[j].polarity_source_slot);
+                        let src_team = world.players[i].polarity_source_team.or(world.players[j].polarity_source_team).unwrap_or(TeamId::Dawn);
+                        polarity_slam_events.push((i, src_slot, src_team, slam_dmg, slam_stun, pos_i + Vec3::Y * 1.15, pos_j + Vec3::Y * 1.15));
+                        polarity_slam_events.push((j, src_slot, src_team, slam_dmg, slam_stun, pos_j + Vec3::Y * 1.15, pos_i + Vec3::Y * 1.15));
+                    }
+                }
+            } else {
+                let repel_r = world.players[i].polarity_repel_radius.max(world.players[j].polarity_repel_radius);
+                let repel_spd = world.players[i].polarity_repel_speed.max(world.players[j].polarity_repel_speed);
+                if dist <= repel_r {
+                    world.players[i].polarity_external_vel_xz -= dir * repel_spd;
+                    world.players[j].polarity_external_vel_xz += dir * repel_spd;
+                    if emit_polarity_arc_tick {
+                        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+                            start_pos: pos_i + Vec3::Y * 1.15,
+                            end_pos: pos_j + Vec3::Y * 1.15,
+                            mode: -1,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    for ci in 0..world.creeps.len() {
+        if world.creeps[ci].is_dead || world.creeps[ci].polarity_sign == 0 || world.creeps[ci].polarity_remaining <= 0.0 {
+            continue;
+        }
+        let c_sign = world.creeps[ci].polarity_sign;
+        let c_pos = world.creeps[ci].pos;
+        for pi in 0..p_count {
+            if world.players[pi].is_dead
+                || world.players[pi].polarity_sign == 0
+                || world.players[pi].polarity_remaining <= 0.0
+                || world.players[pi].bullet_immunity_remaining > 0.0
+            {
+                continue;
+            }
+            let p_pos = world.players[pi].soldier_pos;
+            if (p_pos.y - c_pos.y).abs() > 4.5 {
+                continue;
+            }
+            let diff = Vec2::new(p_pos.x - c_pos.x, p_pos.z - c_pos.z);
+            let dist = diff.length();
+            if dist <= 0.05 {
+                continue;
+            }
+            let dir = diff / dist;
+            if c_sign == -world.players[pi].polarity_sign {
+                let pull_r = world.creeps[ci].polarity_pull_radius.max(world.players[pi].polarity_pull_radius);
+                let pull_spd = world.creeps[ci].polarity_pull_speed.max(world.players[pi].polarity_pull_speed) * 0.65;
+                if dist <= pull_r {
+                    let step = (pull_spd * dt).min((dist - 0.85).max(0.0));
+                    world.creeps[ci].pos.x += dir.x * step;
+                    world.creeps[ci].pos.z += dir.y * step;
+                    world.players[pi].polarity_external_vel_xz -= dir * (pull_spd * 0.45);
+                }
+            } else {
+                let repel_r = world.creeps[ci].polarity_repel_radius.max(world.players[pi].polarity_repel_radius);
+                let repel_spd = world.creeps[ci].polarity_repel_speed.max(world.players[pi].polarity_repel_speed);
+                if dist <= repel_r {
+                    world.creeps[ci].pos.x -= dir.x * repel_spd * dt;
+                    world.creeps[ci].pos.z -= dir.y * repel_spd * dt;
+                }
+            }
+        }
+    }
+
+    for (pi, src_slot, _src_team, slam_dmg, slam_stun, s_pos, e_pos) in polarity_slam_events {
+        if world.players[pi].is_dead || world.players[pi].polarity_slam_cooldown > 0.0 {
+            continue;
+        }
+        world.players[pi].polarity_slam_cooldown = 0.7;
+        world.players[pi].polarity_sign = 0;
+        world.players[pi].polarity_remaining = 0.0;
+        world.players[pi].polarity_total = 0.0;
+        world.players[pi].root_remaining = world.players[pi].root_remaining.max(slam_stun);
+        world.players[pi].root_total = world.players[pi].root_total.max(slam_stun);
+        world.players[pi].disarm_remaining = world.players[pi].disarm_remaining.max(slam_stun);
+        if world.players[pi].slot_index == world.active_slot {
+            world.polarity_slam_cooldown = 0.7;
+            world.polarity_sign = 0;
+            world.polarity_remaining = 0.0;
+            world.polarity_total = 0.0;
+            world.root_remaining = world.root_remaining.max(slam_stun);
+            world.root_total = world.root_total.max(slam_stun);
+            world.disarm_remaining = world.disarm_remaining.max(slam_stun);
+        }
+        let _ = apply_combat_damage_to_hero(
+            &mut world,
+            pi,
+            src_slot,
+            None,
+            None,
+            slam_dmg,
+            items_cfg.stat_limits.min_weapon_damage,
+            false,
+            false,
+            false,
+            true,
+            s_pos,
+            &config,
+            &items_cfg,
+        );
+        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+            start_pos: s_pos,
+            end_pos: e_pos,
+            mode: 2,
+        });
+    }
+    for (ci, src_slot, _src_team, slam_dmg, slam_stun, s_pos, e_pos) in polarity_creep_slams {
+        if world.creeps[ci].is_dead || world.creeps[ci].polarity_slam_cooldown > 0.0 {
+            continue;
+        }
+        world.creeps[ci].polarity_slam_cooldown = 0.7;
+        world.creeps[ci].polarity_sign = 0;
+        world.creeps[ci].polarity_remaining = 0.0;
+        world.creeps[ci].polarity_total = 0.0;
+        world.creeps[ci].root_remaining = world.creeps[ci].root_remaining.max(slam_stun);
+        world.creeps[ci].hp = (world.creeps[ci].hp - slam_dmg).max(0.0);
+        world.pending_fx.push(GameplayFxEvent::DamageNumber {
+            pos: s_pos + Vec3::Y * 0.35,
+            amount: slam_dmg,
+            is_crit: true,
+        });
+        world.pending_fx.push(GameplayFxEvent::PolarityFluxArc {
+            start_pos: s_pos,
+            end_pos: e_pos,
+            mode: 2,
+        });
+        if world.creeps[ci].hp <= 0.0 {
+            let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
+            world.creeps[ci].is_dead = true;
+            world.creeps[ci].anim_state = CreepAnimState::Die;
+            world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
+            if let Some(os) = src_slot {
+                let active_slot = world.active_slot;
+                let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == os) {
+                    p.last_hits += 1;
+                    p.hero_gold += c_stats.gold_bounty;
+                    if p.slot_index == active_slot {
+                        Some((p.last_hits, p.hero_gold))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((lh, gold)) = synced {
+                    world.last_hits = lh;
+                    world.hero_gold = gold;
+                }
+            }
+        }
+    }
+    if let Some(ap) = world.players.iter().find(|p| p.slot_index == world.active_slot) {
+        world.polarity_external_vel_xz = ap.polarity_external_vel_xz;
+    }
+
     active_gzones.retain(|z| {
         z.remaining_secs > 0.0
             && (!matches!(z.kind, GrenadeZoneKind::TectonicWall | GrenadeZoneKind::SeedlingTree) || z.hp > 0.0)
@@ -29130,6 +30061,16 @@ fn shared_authoritative_react_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                     bounces_done: 0,
                     is_shrapnel: false,
                     magnetic_charge_stacks: 0,
@@ -31113,6 +32054,18 @@ fn step_lane_creeps_system(
                         dragon_attack_target: None,
                         root_remaining: 0.0,
                         revealed_remaining: 0.0,
+                        polarity_sign: 0,
+                        polarity_remaining: 0.0,
+                        polarity_total: 0.0,
+                        polarity_source_slot: None,
+                        polarity_source_team: None,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_slam_cooldown: 0.0,
                     });
                 }
             }
@@ -31230,6 +32183,18 @@ fn step_lane_creeps_system(
                     dragon_attack_target: None,
                         root_remaining: 0.0,
                         revealed_remaining: 0.0,
+                        polarity_sign: 0,
+                        polarity_remaining: 0.0,
+                        polarity_total: 0.0,
+                        polarity_source_slot: None,
+                        polarity_source_team: None,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_slam_cooldown: 0.0,
                 });
             }
         }
@@ -31908,6 +32873,16 @@ fn step_lane_creeps_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -32080,6 +33055,16 @@ fn step_lane_creeps_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,
@@ -33218,6 +34203,16 @@ fn step_turrets_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                         bounces_done: 0,
                         is_shrapnel: false,
                         magnetic_charge_stacks: 0,
@@ -33387,6 +34382,16 @@ fn step_turrets_system(
                         bark_hook_cooldown_secs: 0.0,
                         bark_hook_camo_duration_secs: 0.0,
                         bark_hook_camo_move_speed_pct: 0.0,
+                        polarity_apply_sign: 0,
+                        polarity_mark_duration_secs: 0.0,
+                        polarity_pull_radius: 0.0,
+                        polarity_pull_speed: 0.0,
+                        polarity_repel_radius: 0.0,
+                        polarity_repel_speed: 0.0,
+                        polarity_slam_damage: 0.0,
+                        polarity_slam_stun_secs: 0.0,
+                        polarity_anchor_duration_secs: 0.0,
+                        polarity_anchor_max_active: 0,
                             bounces_done: 0,
                             is_shrapnel: false,
                             magnetic_charge_stacks: 0,

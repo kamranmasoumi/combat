@@ -1286,6 +1286,139 @@ impl Material for SplinterBulletMaterial {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct FluxCoilBulletMaterial {
+    #[uniform(0)]
+    pub uniforms: BulletShaderUniforms,
+}
+
+impl Material for FluxCoilBulletMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_flux_coil_bullet.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone, Copy)]
+pub struct PolarityChargeUniforms {
+    pub params: Vec4,
+    pub pos_color: Vec4,
+    pub neg_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct PolarityChargeAuraMaterial {
+    #[uniform(0)]
+    pub uniforms: PolarityChargeUniforms,
+}
+
+impl Material for PolarityChargeAuraMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_polarity_charge_aura.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone, Copy)]
+pub struct PolarityAnchorUniforms {
+    pub params: Vec4,
+    pub core_color: Vec4,
+    pub field_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct PolarityAnchorMaterial {
+    #[uniform(0)]
+    pub uniforms: PolarityAnchorUniforms,
+}
+
+impl Material for PolarityAnchorMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_polarity_anchor.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone, Copy)]
+pub struct PolarityFluxArcUniforms {
+    pub params: Vec4,
+    pub start_color: Vec4,
+    pub end_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct PolarityFluxArcMaterial {
+    #[uniform(0)]
+    pub uniforms: PolarityFluxArcUniforms,
+}
+
+impl Material for PolarityFluxArcMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_polarity_flux_arc.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(ShaderType, Debug, Clone, Copy)]
+pub struct GaussOverchargeUniforms {
+    pub params: Vec4,
+    pub core_color: Vec4,
+    pub arc_color: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+pub struct GaussOverchargeMaterial {
+    #[uniform(0)]
+    pub uniforms: GaussOverchargeUniforms,
+}
+
+impl Material for GaussOverchargeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/vfx_gauss_overcharge.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 pub struct KineticBulletMaterial {
     #[uniform(0)]
     pub uniforms: BulletShaderUniforms,
@@ -1527,6 +1660,7 @@ pub enum BulletMaterialHandle {
     Swarm(Handle<SwarmBulletMaterial>),
     Eclipse(Handle<EclipseBulletMaterial>),
     Splinter(Handle<SplinterBulletMaterial>),
+    FluxCoil(Handle<FluxCoilBulletMaterial>),
 }
 
 #[derive(Clone)]
@@ -1624,6 +1758,9 @@ impl BulletVfxRegistry {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
             BulletMaterialHandle::Splinter(h) => {
+                ent.insert(MeshMaterial3d(h.clone()));
+            }
+            BulletMaterialHandle::FluxCoil(h) => {
                 ent.insert(MeshMaterial3d(h.clone()));
             }
         }
@@ -1733,6 +1870,16 @@ pub enum ClientVfxEvent {
         end: Vec3,
         duration_secs: f32,
     },
+    PolarityFluxArc {
+        start: Vec3,
+        end: Vec3,
+        mode: i8,
+    },
+    GaussOverchargePulse {
+        pos: Vec3,
+        radius: f32,
+        detonated_count: u32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1755,6 +1902,26 @@ struct CanopyGrappleVineReq {
 struct CanopyVfxQueue {
     bursts: Vec<CanopySplinterBurstReq>,
     vines: Vec<CanopyGrappleVineReq>,
+}
+
+#[derive(Clone, Debug)]
+struct PolarityFluxArcReq {
+    start: Vec3,
+    end: Vec3,
+    mode: i8,
+}
+
+#[derive(Clone, Debug)]
+struct GaussOverchargeReq {
+    pos: Vec3,
+    radius: f32,
+    detonated_count: u32,
+}
+
+#[derive(Resource, Default)]
+struct PolarityVfxQueue {
+    arcs: Vec<PolarityFluxArcReq>,
+    gauss_pulses: Vec<GaussOverchargeReq>,
 }
 
 #[derive(Resource, Default)]
@@ -1925,6 +2092,11 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<CanopySplinterDebuffMaterial>::default())
             .add_plugins(MaterialPlugin::<CanopyVineMaterial>::default())
             .init_resource::<CanopyVfxQueue>()
+            .add_plugins(MaterialPlugin::<PolarityChargeAuraMaterial>::default())
+            .add_plugins(MaterialPlugin::<PolarityAnchorMaterial>::default())
+            .add_plugins(MaterialPlugin::<PolarityFluxArcMaterial>::default())
+            .add_plugins(MaterialPlugin::<GaussOverchargeMaterial>::default())
+            .init_resource::<PolarityVfxQueue>()
             .add_plugins(MaterialPlugin::<OverrideHackMaterial>::default())
             .add_plugins(MaterialPlugin::<BlackoutNearsightMaterial>::default())
             .add_plugins(MaterialPlugin::<CampBonfireSolidMaterial>::default())
@@ -1942,6 +2114,7 @@ impl Plugin for MobaVfxPlugin {
             .add_plugins(MaterialPlugin::<SwarmBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<EclipseBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<SplinterBulletMaterial>::default())
+            .add_plugins(MaterialPlugin::<FluxCoilBulletMaterial>::default())
             .add_plugins(MaterialPlugin::<BulletTrailMaterial>::default())
             .add_plugins(MaterialPlugin::<MuzzleFlashMaterial>::default())
             .add_plugins(MaterialPlugin::<ShockwaveRingMaterial>::default())
@@ -2029,6 +2202,8 @@ impl Plugin for MobaVfxPlugin {
                 (
                     sync_canopy_stalker_vfx_system,
                     update_canopy_burst_and_vine_vfx_system,
+                    sync_polarity_engineer_vfx_system,
+                    update_polarity_arc_and_gauss_vfx_system,
                 )
                     .chain(),
             )
@@ -2101,6 +2276,7 @@ struct NewHeroBulletMats<'w> {
     swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
     eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
     splinter_mats: ResMut<'w, Assets<SplinterBulletMaterial>>,
+    flux_coil_mats: ResMut<'w, Assets<FluxCoilBulletMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2241,6 +2417,9 @@ fn register_bullet_profile(
         }
         "shaders/vfx_splinter_bullet.wesl" => {
             BulletMaterialHandle::Splinter(new_mats.splinter_mats.add(SplinterBulletMaterial { uniforms }))
+        }
+        "shaders/vfx_flux_coil_bullet.wesl" => {
+            BulletMaterialHandle::FluxCoil(new_mats.flux_coil_mats.add(FluxCoilBulletMaterial { uniforms }))
         }
         other => panic!(
             "خطای بحرانی VFX: فایل شیدر '{}' در config.ron شناخته شده نیست!",
@@ -3739,6 +3918,7 @@ fn process_vfx_events_system(
     active_counts: VfxActiveCounts,
     mut mats: VfxProcessMaterials,
     mut canopy_q: ResMut<CanopyVfxQueue>,
+    mut polarity_q: ResMut<PolarityVfxQueue>,
     mut rng_seed: Local<u32>,
 ) {
     if *rng_seed == 0 {
@@ -4278,6 +4458,7 @@ fn process_vfx_events_system(
                         GrenadeKind::HoloDecoy => ((0.22, 0.95, 1.0), (0.86, 0.26, 1.0), 1.25, 560_000.0, false, true),
                         GrenadeKind::EclipseOrb => ((0.38, 0.14, 0.88), (0.85, 0.72, 1.0), 1.55, 620_000.0, false, true),
                         GrenadeKind::SeedlingPod => ((0.22, 0.92, 0.44), (0.68, 0.48, 0.24), 1.25, 520_000.0, false, true),
+                        GrenadeKind::GaussOvercharge => ((0.28, 0.85, 1.0), (1.0, 0.80, 0.24), 1.30, 620_000.0, false, true),
                         GrenadeKind::Explosive => unreachable!(),
                     };
 
@@ -4722,6 +4903,20 @@ fn process_vfx_events_system(
                     duration_secs,
                 });
             }
+            ClientVfxEvent::PolarityFluxArc { start, end, mode } => {
+                polarity_q.arcs.push(PolarityFluxArcReq { start, end, mode });
+            }
+            ClientVfxEvent::GaussOverchargePulse {
+                pos,
+                radius,
+                detonated_count,
+            } => {
+                polarity_q.gauss_pulses.push(GaussOverchargeReq {
+                    pos,
+                    radius,
+                    detonated_count,
+                });
+            }
             ClientVfxEvent::StaminaDrainSplash { pos, dir } => {
                 let sd = &config.fx.stamina_drain_vfx;
 
@@ -4851,6 +5046,7 @@ struct ExtraBulletLifetimeMaterials<'w> {
     swarm_mats: ResMut<'w, Assets<SwarmBulletMaterial>>,
     eclipse_mats: ResMut<'w, Assets<EclipseBulletMaterial>>,
     splinter_mats: ResMut<'w, Assets<SplinterBulletMaterial>>,
+    flux_coil_mats: ResMut<'w, Assets<FluxCoilBulletMaterial>>,
 }
 
 #[derive(SystemParam)]
@@ -4865,6 +5061,7 @@ struct ExtraBulletLifetimeQueries<'w, 's> {
     swarm_active_q: Query<'w, 's, (), With<MeshMaterial3d<SwarmBulletMaterial>>>,
     eclipse_active_q: Query<'w, 's, (), With<MeshMaterial3d<EclipseBulletMaterial>>>,
     splinter_active_q: Query<'w, 's, (), With<MeshMaterial3d<SplinterBulletMaterial>>>,
+    flux_coil_active_q: Query<'w, 's, (), With<MeshMaterial3d<FluxCoilBulletMaterial>>>,
 }
 
 #[derive(SystemParam)]
@@ -5149,6 +5346,11 @@ fn update_vfx_lifetimes_system(
     }
     if !extra_q.splinter_active_q.is_empty() {
         for (_, mat) in extra_mats.splinter_mats.iter_mut() {
+            mat.uniforms.params.x = t;
+        }
+    }
+    if !extra_q.flux_coil_active_q.is_empty() {
+        for (_, mat) in extra_mats.flux_coil_mats.iter_mut() {
             mat.uniforms.params.x = t;
         }
     }
@@ -6213,6 +6415,8 @@ pub struct HeroTacticalAuraSnapshot {
     pub is_nearsighted: bool,
     pub canopy_camo_frac: f32,
     pub splinter_slow_frac: f32,
+    pub polarity_sign: i8,
+    pub polarity_frac: f32,
     pub vision_steal_debuff_stacks: u32,
     pub vision_steal_buff_stacks: u32,
     pub blast_mark_stacks: u32,
@@ -6232,6 +6436,7 @@ pub struct TacticalAuraSyncState {
     pub pending_reflect_pulses: Vec<usize>,
     pub pending_lifesteal_heals: Vec<Vec3>,
     pub pending_tactical_pulses: Vec<(Vec3, f32, (f32, f32, f32))>,
+    pub polarity_creeps: Vec<(u64, Vec3, i8, f32)>,
 }
 
 #[derive(Component)]
@@ -10523,6 +10728,7 @@ pub fn grenade_effect_color_rgb(config: &GameConfig, kind: GrenadeKind) -> (f32,
         GrenadeKind::HoloDecoy => (0.76, 0.28, 1.0),
         GrenadeKind::EclipseOrb => (0.48, 0.22, 0.95),
         GrenadeKind::SeedlingPod => (0.24, 0.90, 0.44),
+        GrenadeKind::GaussOvercharge => (0.28, 0.84, 1.0),
     }
 }
 
@@ -15223,6 +15429,252 @@ fn update_canopy_burst_and_vine_vfx_system(
         }
         if vfx.timer.is_finished() {
             safe_despawn(&mut commands, ent);
+        }
+    }
+}
+
+// =============================================================================
+// سیستم‌های VFX اختصاصی هیروی Polarity Engineer (بدون متن / تماماً شیدر چندلایه WESL)
+// =============================================================================
+
+#[derive(Component)]
+struct PolarityAuraVfxEntity {
+    target_key: u64,
+    part: u8,
+    mat: Handle<PolarityChargeAuraMaterial>,
+}
+
+#[derive(Component)]
+struct PolarityFluxArcVfxEntity {
+    elapsed: f32,
+    duration: f32,
+    mat: Handle<PolarityFluxArcMaterial>,
+}
+
+#[derive(Component)]
+struct GaussOverchargeVfxEntity {
+    elapsed: f32,
+    duration: f32,
+    part: u8,
+    radius: f32,
+    mat: Handle<GaussOverchargeMaterial>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_polarity_engineer_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    sync: Res<TacticalAuraSyncState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut aura_mats: ResMut<Assets<PolarityChargeAuraMaterial>>,
+    mut aura_q: Query<(Entity, &mut Transform, &PolarityAuraVfxEntity)>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>)>>,
+) {
+    let t = time.elapsed_secs();
+    let (body_mesh, disc_mesh) = cached_meshes
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Cylinder::new(0.68, 1.85).mesh().resolution(24).without_caps()),
+                meshes.add(
+                    Mesh::from(Rectangle::new(2.35, 2.35))
+                        .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                ),
+            )
+        })
+        .clone();
+
+    let pos_col = Vec4::new(1.0, 0.72, 0.14, 1.0);
+    let neg_col = Vec4::new(0.16, 0.76, 1.0, 1.0);
+
+    let mut active_targets: Vec<(u64, Vec3, f32, i8, f32)> = Vec::new();
+    for h in &sync.heroes {
+        if !h.is_dead && h.polarity_sign != 0 && h.polarity_frac > 0.001 {
+            active_targets.push((1_000 + h.slot_index as u64, h.pos, h.hero_scale.max(0.75), h.polarity_sign, h.polarity_frac));
+        }
+    }
+    for &(cid, cpos, csign, cfrac) in &sync.polarity_creeps {
+        if csign != 0 && cfrac > 0.001 {
+            active_targets.push((100_000 + cid, cpos, 0.82, csign, cfrac));
+        }
+    }
+
+    let mut seen: Vec<(u64, u8)> = Vec::new();
+    for (ent, mut tf, comp) in &mut aura_q {
+        let Some(&(_, pos, scale, sign, frac)) = active_targets.iter().find(|(k, _, _, _, _)| *k == comp.target_key) else {
+            commands.entity(ent).despawn();
+            continue;
+        };
+        seen.push((comp.target_key, comp.part));
+        if comp.part == 0 {
+            tf.translation = pos + Vec3::Y * (1.02 * scale);
+            tf.scale = Vec3::splat(scale);
+        } else {
+            tf.translation = pos + Vec3::Y * 0.08;
+            tf.scale = Vec3::splat(scale);
+        }
+        if let Some(mut mat) = aura_mats.get_mut(&comp.mat) {
+            mat.uniforms.params = Vec4::new(t, comp.part as f32, frac, sign as f32);
+        }
+    }
+
+    for (key, pos, scale, sign, frac) in active_targets {
+        for part in 0..2u8 {
+            if seen.contains(&(key, part)) {
+                continue;
+            }
+            let mat = aura_mats.add(PolarityChargeAuraMaterial {
+                uniforms: PolarityChargeUniforms {
+                    params: Vec4::new(t, part as f32, frac, sign as f32),
+                    pos_color: pos_col,
+                    neg_color: neg_col,
+                },
+            });
+            let (mesh_h, tr) = if part == 0 {
+                (body_mesh.clone(), Transform::from_translation(pos + Vec3::Y * (1.02 * scale)).with_scale(Vec3::splat(scale)))
+            } else {
+                (disc_mesh.clone(), Transform::from_translation(pos + Vec3::Y * 0.08).with_scale(Vec3::splat(scale)))
+            };
+            commands.spawn((
+                Mesh3d(mesh_h),
+                MeshMaterial3d(mat.clone()),
+                tr,
+                NotShadowCaster,
+                PolarityAuraVfxEntity { target_key: key, part, mat },
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_polarity_arc_and_gauss_vfx_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut polarity_q: ResMut<PolarityVfxQueue>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut arc_mats: ResMut<Assets<PolarityFluxArcMaterial>>,
+    mut gauss_mats: ResMut<Assets<GaussOverchargeMaterial>>,
+    mut active_arcs: Query<(Entity, &mut PolarityFluxArcVfxEntity)>,
+    mut active_gauss: Query<(Entity, &mut Transform, &mut GaussOverchargeVfxEntity)>,
+    mut cached_meshes: Local<Option<(Handle<Mesh>, Handle<Mesh>, Handle<Mesh>)>>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    let (arc_mesh, dome_mesh, ground_mesh) = cached_meshes
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Cylinder::new(0.14, 1.0).mesh().resolution(10).without_caps()),
+                meshes.add(Sphere::new(1.0).mesh().uv(24, 14)),
+                meshes.add(
+                    Mesh::from(Rectangle::new(2.0, 2.0))
+                        .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                ),
+            )
+        })
+        .clone();
+
+    let pos_col = Vec4::new(1.0, 0.72, 0.14, 1.0);
+    let neg_col = Vec4::new(0.16, 0.78, 1.0, 1.0);
+    let surge_col = Vec4::new(0.85, 0.96, 1.0, 1.0);
+
+    for req in polarity_q.arcs.drain(..) {
+        let delta = req.end - req.start;
+        let len = delta.length();
+        if len < 0.05 {
+            continue;
+        }
+        let mid = (req.start + req.end) * 0.5;
+        let dir = delta / len;
+        let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+        let (dur, width_s, s_col, e_col) = if req.mode == 2 {
+            (0.36, 2.1, pos_col, surge_col)
+        } else if req.mode < 0 {
+            (0.24, 1.35, neg_col, neg_col)
+        } else {
+            (0.22, 1.25, pos_col, neg_col)
+        };
+        let mat = arc_mats.add(PolarityFluxArcMaterial {
+            uniforms: PolarityFluxArcUniforms {
+                params: Vec4::new(t, 0.0, len, req.mode as f32),
+                start_color: s_col,
+                end_color: e_col,
+            },
+        });
+        commands.spawn((
+            Mesh3d(arc_mesh.clone()),
+            MeshMaterial3d(mat.clone()),
+            Transform::from_translation(mid)
+                .with_rotation(rot)
+                .with_scale(Vec3::new(width_s, len, width_s)),
+            NotShadowCaster,
+            PolarityFluxArcVfxEntity { elapsed: 0.0, duration: dur, mat },
+        ));
+    }
+
+    for req in polarity_q.gauss_pulses.drain(..) {
+        let boost = 1.0 + (req.detonated_count as f32 * 0.35).min(1.8);
+        let dur = 0.62;
+        for part in 0..2u8 {
+            let mat = gauss_mats.add(GaussOverchargeMaterial {
+                uniforms: GaussOverchargeUniforms {
+                    params: Vec4::new(0.0, t, part as f32, boost),
+                    core_color: Vec4::new(0.30, 0.84, 1.0, 1.0),
+                    arc_color: Vec4::new(1.0, 0.80, 0.24, 1.0),
+                },
+            });
+            let (m_h, tr) = if part == 0 {
+                (
+                    dome_mesh.clone(),
+                    Transform::from_translation(req.pos + Vec3::Y * 0.45).with_scale(Vec3::splat(req.radius * 0.2)),
+                )
+            } else {
+                (
+                    ground_mesh.clone(),
+                    Transform::from_translation(req.pos + Vec3::Y * 0.12).with_scale(Vec3::splat(req.radius)),
+                )
+            };
+            commands.spawn((
+                Mesh3d(m_h),
+                MeshMaterial3d(mat.clone()),
+                tr,
+                NotShadowCaster,
+                GaussOverchargeVfxEntity {
+                    elapsed: 0.0,
+                    duration: dur,
+                    part,
+                    radius: req.radius,
+                    mat,
+                },
+            ));
+        }
+    }
+
+    for (ent, mut inst) in &mut active_arcs {
+        inst.elapsed += dt;
+        let prog = (inst.elapsed / inst.duration.max(0.01)).clamp(0.0, 1.0);
+        if inst.elapsed >= inst.duration {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        if let Some(mut mat) = arc_mats.get_mut(&inst.mat) {
+            mat.uniforms.params.x = t;
+            mat.uniforms.params.y = prog;
+        }
+    }
+
+    for (ent, mut tf, mut inst) in &mut active_gauss {
+        inst.elapsed += dt;
+        let prog = (inst.elapsed / inst.duration.max(0.01)).clamp(0.0, 1.0);
+        if inst.elapsed >= inst.duration {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        if inst.part == 0 {
+            let s = inst.radius * (0.20 + 0.85 * prog.powf(0.55));
+            tf.scale = Vec3::new(s, s * 0.62, s);
+        }
+        if let Some(mut mat) = gauss_mats.get_mut(&inst.mat) {
+            mat.uniforms.params.x = prog;
+            mat.uniforms.params.y = t;
         }
     }
 }

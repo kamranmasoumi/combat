@@ -212,6 +212,54 @@ pub struct AudioConfig {
     pub grenade_bionano_loop_volume: f32,
     pub dart_ally_heal_sound: String,
     pub dart_ally_heal_volume: f32,
+    #[serde(default = "default_grenade_stasis_detonate_sound")]
+    pub grenade_stasis_detonate_sound: String,
+    #[serde(default = "default_audio_vol_100")]
+    pub grenade_stasis_detonate_volume: f32,
+    #[serde(default = "default_grenade_eclipse_detonate_sound")]
+    pub grenade_eclipse_detonate_sound: String,
+    #[serde(default = "default_audio_vol_100")]
+    pub grenade_eclipse_detonate_volume: f32,
+    #[serde(default = "default_grenade_seedling_detonate_sound")]
+    pub grenade_seedling_detonate_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub grenade_seedling_detonate_volume: f32,
+    #[serde(default = "default_grenade_gauss_detonate_sound")]
+    pub grenade_gauss_detonate_sound: String,
+    #[serde(default = "default_audio_vol_100")]
+    pub grenade_gauss_detonate_volume: f32,
+    #[serde(default = "default_harpoon_tether_attach_sound")]
+    pub harpoon_tether_attach_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub harpoon_tether_attach_volume: f32,
+    #[serde(default = "default_harpoon_reel_pull_sound")]
+    pub harpoon_reel_pull_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub harpoon_reel_pull_volume: f32,
+    #[serde(default = "default_override_creep_convert_sound")]
+    pub override_creep_convert_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub override_creep_convert_volume: f32,
+    #[serde(default = "default_canopy_bark_hook_sound")]
+    pub canopy_bark_hook_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub canopy_bark_hook_volume: f32,
+    #[serde(default = "default_polarity_anchor_plant_sound")]
+    pub polarity_anchor_plant_sound: String,
+    #[serde(default = "default_audio_vol_095")]
+    pub polarity_anchor_plant_volume: f32,
+    #[serde(default = "default_polarity_mark_apply_sound")]
+    pub polarity_mark_apply_sound: String,
+    #[serde(default = "default_audio_vol_090")]
+    pub polarity_mark_apply_volume: f32,
+    #[serde(default = "default_polarity_attract_sound")]
+    pub polarity_attract_sound: String,
+    #[serde(default = "default_audio_vol_092")]
+    pub polarity_attract_volume: f32,
+    #[serde(default = "default_polarity_repel_sound")]
+    pub polarity_repel_sound: String,
+    #[serde(default = "default_audio_vol_092")]
+    pub polarity_repel_volume: f32,
     pub footstep_sounds: Vec<String>,
     pub footstep_volume: f32,
     pub rain_footstep_sounds: Vec<String>,
@@ -334,6 +382,23 @@ pub struct AudioConfig {
     pub level_up_volume: f32,
     pub ambient_zones: Vec<AmbientZoneAudioDef>,
 }
+
+fn default_audio_vol_100() -> f32 { 1.0 }
+fn default_audio_vol_095() -> f32 { 0.95 }
+fn default_audio_vol_092() -> f32 { 0.92 }
+fn default_audio_vol_090() -> f32 { 0.90 }
+fn default_grenade_stasis_detonate_sound() -> String { "audio/weapons/grenade_stasis_detonate.wav".to_string() }
+fn default_grenade_eclipse_detonate_sound() -> String { "audio/weapons/grenade_eclipse_detonate.wav".to_string() }
+fn default_grenade_seedling_detonate_sound() -> String { "audio/weapons/grenade_seedling_detonate.wav".to_string() }
+fn default_grenade_gauss_detonate_sound() -> String { "audio/weapons/grenade_gauss_detonate.wav".to_string() }
+fn default_harpoon_tether_attach_sound() -> String { "audio/weapons/harpoon_tether_attach.wav".to_string() }
+fn default_harpoon_reel_pull_sound() -> String { "audio/weapons/harpoon_reel_pull.wav".to_string() }
+fn default_override_creep_convert_sound() -> String { "audio/weapons/override_creep_convert.wav".to_string() }
+fn default_canopy_bark_hook_sound() -> String { "audio/weapons/canopy_bark_hook.wav".to_string() }
+fn default_polarity_anchor_plant_sound() -> String { "audio/weapons/polarity_anchor_plant.wav".to_string() }
+fn default_polarity_mark_apply_sound() -> String { "audio/weapons/polarity_mark_apply.wav".to_string() }
+fn default_polarity_attract_sound() -> String { "audio/weapons/polarity_attract.wav".to_string() }
+fn default_polarity_repel_sound() -> String { "audio/weapons/polarity_repel.wav".to_string() }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WeatherKind {
@@ -6005,6 +6070,28 @@ pub enum GameplayFxEvent {
         pos: Vec3,
         radius: f32,
         detonated_count: u32,
+    },
+    HarpoonTetherAttached {
+        pos: Vec3,
+    },
+    HarpoonReelPull {
+        pos: Vec3,
+    },
+    CreepConverted {
+        pos: Vec3,
+    },
+    PolarityAnchorCreated {
+        pos: Vec3,
+    },
+    PolarityMarkApplied {
+        pos: Vec3,
+        sign: i8,
+    },
+    PolarityAttract {
+        pos: Vec3,
+    },
+    PolarityRepel {
+        pos: Vec3,
     },
 }
 
@@ -16912,7 +16999,14 @@ impl AuthoritativeWorldState {
                         || fow.is_world_pos_visible(config, *start_pos)
                         || fow.is_world_pos_visible(config, *end_pos)
                 }
-                GameplayFxEvent::GaussOverchargePulse { pos, .. } => {
+                GameplayFxEvent::GaussOverchargePulse { pos, .. }
+                | GameplayFxEvent::HarpoonTetherAttached { pos }
+                | GameplayFxEvent::HarpoonReelPull { pos }
+                | GameplayFxEvent::CreepConverted { pos }
+                | GameplayFxEvent::PolarityAnchorCreated { pos }
+                | GameplayFxEvent::PolarityMarkApplied { pos, .. }
+                | GameplayFxEvent::PolarityAttract { pos }
+                | GameplayFxEvent::PolarityRepel { pos } => {
                     self.demo_reveal_full_map || fow.is_world_pos_visible(config, *pos)
                 }
             };
@@ -25677,6 +25771,10 @@ fn shared_authoritative_react_system(
                     world.polarity_slam_damage = bullet.polarity_slam_damage;
                     world.polarity_slam_stun_secs = bullet.polarity_slam_stun_secs;
                 }
+                world.pending_fx.push(GameplayFxEvent::PolarityMarkApplied {
+                    pos: impact_pos,
+                    sign: bullet.polarity_apply_sign,
+                });
             }
             if dealt_dmg > 0.0 && !enemy_killed && bullet.on_hit_reveal_duration_secs > 0.0 {
                 let dur = bullet.on_hit_reveal_duration_secs;
@@ -26309,6 +26407,9 @@ fn shared_authoritative_react_system(
                     owner_team: bullet.owner_team,
                     is_tree_anchor,
                 });
+                world.pending_fx.push(GameplayFxEvent::HarpoonTetherAttached {
+                    pos: v_pos + Vec3::Y * 1.0,
+                });
             }
             // پیستول کشش و ردیاب (Snap-Reel): کشیدن شدید هدفِ زنجیرشده به سمت درخت/لنگر + ردیابی در مه
             if dealt_dmg > 0.0
@@ -26347,6 +26448,9 @@ fn shared_authoritative_react_system(
                     }
                 }
                 if reeled {
+                    world.pending_fx.push(GameplayFxEvent::HarpoonReelPull {
+                        pos: v_pos + Vec3::Y * 1.0,
+                    });
                     if bullet.on_hit_harpoon_reel_bonus_damage > 0.0 {
                         let _ = apply_combat_damage_to_hero(
                             &mut world,
@@ -26997,6 +27101,10 @@ fn shared_authoritative_react_system(
                 c.polarity_repel_speed = bullet.polarity_repel_speed;
                 c.polarity_slam_damage = bullet.polarity_slam_damage;
                 c.polarity_slam_stun_secs = bullet.polarity_slam_stun_secs;
+                world.pending_fx.push(GameplayFxEvent::PolarityMarkApplied {
+                    pos: c_hit_pos,
+                    sign: bullet.polarity_apply_sign,
+                });
             }
             // پیستول دارت هک (Override Dart): تبدیل سرباز دشمن کم‌جان به تیم خودی (به‌جز روشان)
             let is_roshan_c = world.creeps[c_idx].creep_type_id.as_deref()
@@ -27031,6 +27139,9 @@ fn shared_authoritative_react_system(
                     radius: 2.6,
                     color_rgb: (0.20, 1.0, 0.68),
                     ability: crate::shop_shared::ItemActiveAbility::None,
+                });
+                world.pending_fx.push(GameplayFxEvent::CreepConverted {
+                    pos: c_pos + Vec3::Y * 0.85,
                 });
                 world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
                     start: old_pos,
@@ -28202,6 +28313,9 @@ fn shared_authoritative_react_system(
             end_pos: anchor_pos + Vec3::Y * 0.15,
             mode: -1,
         });
+        world.pending_fx.push(GameplayFxEvent::PolarityAnchorCreated {
+            pos: anchor_pos + Vec3::Y * 0.75,
+        });
     }
 
     // پردازش قلاب درختی پیستول (Bark-Hook Sidearm — Canopy Stalker)
@@ -29223,6 +29337,9 @@ fn shared_authoritative_react_system(
                         end_pos: zone.pos + Vec3::Y * 0.85,
                         mode: 1,
                     });
+                    world.pending_fx.push(GameplayFxEvent::PolarityAttract {
+                        pos: (s_pos + zone.pos) * 0.5,
+                    });
                 }
                 if dist <= 1.55 && world.players[pi].polarity_slam_cooldown <= 0.0 {
                     polarity_slam_events.push((
@@ -29265,6 +29382,9 @@ fn shared_authoritative_react_system(
                         start_pos: s_pos,
                         end_pos: zone.pos + Vec3::Y * 0.85,
                         mode: 1,
+                    });
+                    world.pending_fx.push(GameplayFxEvent::PolarityAttract {
+                        pos: (s_pos + zone.pos) * 0.5,
                     });
                 }
                 if dist <= 1.55 && world.creeps[ci].polarity_slam_cooldown <= 0.0 {
@@ -29330,6 +29450,9 @@ fn shared_authoritative_react_system(
                             end_pos: e_pos,
                             mode: 1,
                         });
+                        world.pending_fx.push(GameplayFxEvent::PolarityAttract {
+                            pos: (s_pos + e_pos) * 0.5,
+                        });
                     }
                     if dist <= 1.65
                         && world.players[i].polarity_slam_cooldown <= 0.0
@@ -29354,6 +29477,9 @@ fn shared_authoritative_react_system(
                             start_pos: pos_i + Vec3::Y * 1.15,
                             end_pos: pos_j + Vec3::Y * 1.15,
                             mode: -1,
+                        });
+                        world.pending_fx.push(GameplayFxEvent::PolarityRepel {
+                            pos: (pos_i + pos_j) * 0.5 + Vec3::Y * 1.15,
                         });
                     }
                 }
@@ -29393,6 +29519,11 @@ fn shared_authoritative_react_system(
                     world.creeps[ci].pos.x += dir.x * step;
                     world.creeps[ci].pos.z += dir.y * step;
                     world.players[pi].polarity_external_vel_xz -= dir * (pull_spd * 0.45);
+                    if emit_polarity_arc_tick {
+                        world.pending_fx.push(GameplayFxEvent::PolarityAttract {
+                            pos: (c_pos + p_pos) * 0.5 + Vec3::Y * 1.0,
+                        });
+                    }
                 }
             } else {
                 let repel_r = world.creeps[ci].polarity_repel_radius.max(world.players[pi].polarity_repel_radius);
@@ -29400,6 +29531,11 @@ fn shared_authoritative_react_system(
                 if dist <= repel_r {
                     world.creeps[ci].pos.x -= dir.x * repel_spd * dt;
                     world.creeps[ci].pos.z -= dir.y * repel_spd * dt;
+                    if emit_polarity_arc_tick {
+                        world.pending_fx.push(GameplayFxEvent::PolarityRepel {
+                            pos: (c_pos + p_pos) * 0.5 + Vec3::Y * 1.0,
+                        });
+                    }
                 }
             }
         }

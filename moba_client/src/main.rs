@@ -8039,6 +8039,7 @@ fn spawn_fx_from_server_event(
                 end: anchor_pos,
                 duration_secs,
             });
+            audio_q.0.push(ClientAudioEvent::CanopyBarkHook { pos: start_pos });
         }
         GameplayFxEvent::PolarityFluxArc {
             start_pos,
@@ -8067,6 +8068,27 @@ fn spawn_fx_from_server_event(
                 in_water: false,
                 weapon_source: None,
             });
+        }
+        GameplayFxEvent::HarpoonTetherAttached { pos } => {
+            audio_q.0.push(ClientAudioEvent::HarpoonTetherAttached { pos });
+        }
+        GameplayFxEvent::HarpoonReelPull { pos } => {
+            audio_q.0.push(ClientAudioEvent::HarpoonReelPull { pos });
+        }
+        GameplayFxEvent::CreepConverted { pos } => {
+            audio_q.0.push(ClientAudioEvent::CreepConverted { pos });
+        }
+        GameplayFxEvent::PolarityAnchorCreated { pos } => {
+            audio_q.0.push(ClientAudioEvent::PolarityAnchorCreated { pos });
+        }
+        GameplayFxEvent::PolarityMarkApplied { pos, sign: _ } => {
+            audio_q.0.push(ClientAudioEvent::PolarityMarkApplied { pos });
+        }
+        GameplayFxEvent::PolarityAttract { pos } => {
+            audio_q.0.push(ClientAudioEvent::PolarityAttract { pos });
+        }
+        GameplayFxEvent::PolarityRepel { pos } => {
+            audio_q.0.push(ClientAudioEvent::PolarityRepel { pos });
         }
         GameplayFxEvent::GrenadeIntercepted { pos, kind } => {
             vfx_q.0.push(ClientVfxEvent::GrenadeIntercepted {

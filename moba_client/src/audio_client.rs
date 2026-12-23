@@ -127,6 +127,30 @@ pub enum ClientAudioEvent {
     DartAllyHeal {
         pos: Vec3,
     },
+    HarpoonTetherAttached {
+        pos: Vec3,
+    },
+    HarpoonReelPull {
+        pos: Vec3,
+    },
+    CreepConverted {
+        pos: Vec3,
+    },
+    CanopyBarkHook {
+        pos: Vec3,
+    },
+    PolarityAnchorCreated {
+        pos: Vec3,
+    },
+    PolarityMarkApplied {
+        pos: Vec3,
+    },
+    PolarityAttract {
+        pos: Vec3,
+    },
+    PolarityRepel {
+        pos: Vec3,
+    },
     LastHitGold,
     CreepDenied,
     SoulOrbClaimed {
@@ -373,6 +397,8 @@ struct AudioRuntimeTimers {
     rain_audio_blend: f32,
     snow_audio_blend: f32,
     pending_thunder_timers: Vec<(f32, f32)>,
+    polarity_attract_cooldown: f32,
+    polarity_repel_cooldown: f32,
     rng_state: u64,
 }
 
@@ -592,6 +618,8 @@ fn process_audio_events_system(
     }
 
     let dt = time.delta_secs();
+    timers.polarity_attract_cooldown = (timers.polarity_attract_cooldown - dt).max(0.0);
+    timers.polarity_repel_cooldown = (timers.polarity_repel_cooldown - dt).max(0.0);
     let mut thunder_idx = 0;
     while thunder_idx < timers.pending_thunder_timers.len() {
         timers.pending_thunder_timers[thunder_idx].0 -= dt;
@@ -817,12 +845,12 @@ fn process_audio_events_system(
                         GrenadeKind::GravityVortex => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
                         GrenadeKind::TectonicWall => (&a.grenade_wall_detonate_sound, a.grenade_wall_detonate_volume),
                         GrenadeKind::BioNano => (&a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
-                        GrenadeKind::StasisDome => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume),
+                        GrenadeKind::StasisDome => (&a.grenade_stasis_detonate_sound, a.grenade_stasis_detonate_volume),
                         GrenadeKind::LaserTripwire => (&a.grenade_disarm_detonate_sound, a.grenade_disarm_detonate_volume),
                         GrenadeKind::HoloDecoy => (&a.grenade_bionano_detonate_sound, a.grenade_bionano_detonate_volume),
-                        GrenadeKind::EclipseOrb => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume * 0.90),
-                    GrenadeKind::SeedlingPod => (&a.grenade_wall_detonate_sound, a.grenade_wall_detonate_volume * 0.88),
-                    GrenadeKind::GaussOvercharge => (&a.grenade_vortex_detonate_sound, a.grenade_vortex_detonate_volume * 1.05),
+                        GrenadeKind::EclipseOrb => (&a.grenade_eclipse_detonate_sound, a.grenade_eclipse_detonate_volume),
+                        GrenadeKind::SeedlingPod => (&a.grenade_seedling_detonate_sound, a.grenade_seedling_detonate_volume),
+                        GrenadeKind::GaussOvercharge => (&a.grenade_gauss_detonate_sound, a.grenade_gauss_detonate_volume),
                     };
                     play_spatial_sound(
                         &mut commands,
@@ -853,6 +881,132 @@ fn process_audio_events_system(
                     &a.dart_ally_heal_sound,
                     a.dart_ally_heal_volume,
                 );
+            }
+            ClientAudioEvent::HarpoonTetherAttached { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.harpoon_tether_attach_sound,
+                    a.harpoon_tether_attach_volume,
+                );
+            }
+            ClientAudioEvent::HarpoonReelPull { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.harpoon_reel_pull_sound,
+                    a.harpoon_reel_pull_volume,
+                );
+            }
+            ClientAudioEvent::CreepConverted { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.override_creep_convert_sound,
+                    a.override_creep_convert_volume,
+                );
+            }
+            ClientAudioEvent::CanopyBarkHook { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.canopy_bark_hook_sound,
+                    a.canopy_bark_hook_volume,
+                );
+            }
+            ClientAudioEvent::PolarityAnchorCreated { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.polarity_anchor_plant_sound,
+                    a.polarity_anchor_plant_volume,
+                );
+            }
+            ClientAudioEvent::PolarityMarkApplied { pos } => {
+                play_spatial_sound(
+                    &mut commands,
+                    &asset_server,
+                    &mut cache,
+                    &settings,
+                    &config,
+                    ctx.listener_pos,
+                    pos,
+                    duck,
+                    AudioCategory::Weapons,
+                    &a.polarity_mark_apply_sound,
+                    a.polarity_mark_apply_volume,
+                );
+            }
+            ClientAudioEvent::PolarityAttract { pos } => {
+                if timers.polarity_attract_cooldown <= 0.0 {
+                    timers.polarity_attract_cooldown = 0.38;
+                    play_spatial_sound(
+                        &mut commands,
+                        &asset_server,
+                        &mut cache,
+                        &settings,
+                        &config,
+                        ctx.listener_pos,
+                        pos,
+                        duck,
+                        AudioCategory::Weapons,
+                        &a.polarity_attract_sound,
+                        a.polarity_attract_volume,
+                    );
+                }
+            }
+            ClientAudioEvent::PolarityRepel { pos } => {
+                if timers.polarity_repel_cooldown <= 0.0 {
+                    timers.polarity_repel_cooldown = 0.38;
+                    play_spatial_sound(
+                        &mut commands,
+                        &asset_server,
+                        &mut cache,
+                        &settings,
+                        &config,
+                        ctx.listener_pos,
+                        pos,
+                        duck,
+                        AudioCategory::Weapons,
+                        &a.polarity_repel_sound,
+                        a.polarity_repel_volume,
+                    );
+                }
             }
             ClientAudioEvent::LastHitGold => {
                 play_2d_sound(&mut commands, &asset_server, &mut cache, &settings, duck, AudioCategory::Ui, &a.gold_gain_sound, a.gold_gain_volume);
@@ -1877,13 +2031,12 @@ fn update_grenade_zone_loops_system(
                 GrenadeZoneKind::BioNano => a.grenade_bionano_loop_volume,
                 GrenadeZoneKind::StasisDome => a.grenade_vortex_loop_volume,
                 GrenadeZoneKind::ChronoEcho => a.grenade_vortex_loop_volume * 0.45,
-                GrenadeZoneKind::HarpoonTether => a.grenade_vortex_loop_volume * 0.50,
+                GrenadeZoneKind::HarpoonTether | GrenadeZoneKind::EclipseOrb => 0.0,
                 GrenadeZoneKind::LaserTripwire => a.grenade_vision_loop_volume * 0.35,
                 GrenadeZoneKind::SwarmColony => a.grenade_bionano_loop_volume * 0.45,
                 GrenadeZoneKind::HoloDecoy => a.grenade_vision_loop_volume * 0.40,
-                GrenadeZoneKind::EclipseOrb => a.grenade_vortex_loop_volume * 0.45,
-            GrenadeZoneKind::SeedlingTree => a.grenade_wall_loop_volume * 0.35,
-            GrenadeZoneKind::PolarityAnchor => a.grenade_vortex_loop_volume * 0.40,
+                GrenadeZoneKind::SeedlingTree => a.grenade_wall_loop_volume * 0.35,
+                GrenadeZoneKind::PolarityAnchor => a.grenade_vortex_loop_volume * 0.40,
             };
             let dist = ctx.listener_pos.distance(z_pos);
             let atten = (1.0 - dist / a.max_hearing_distance).clamp(0.0, 1.0);
@@ -1897,22 +2050,24 @@ fn update_grenade_zone_loops_system(
         if active_ids.contains(&(zid, zkind)) {
             continue;
         }
-        let (path, base_vol) = match zkind {
-            GrenadeZoneKind::Smoke => (&a.grenade_smoke_loop_sound, a.grenade_smoke_loop_volume),
-            GrenadeZoneKind::Fire => (&a.grenade_fire_loop_sound, a.grenade_fire_loop_volume),
-            GrenadeZoneKind::Vision => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume),
-            GrenadeZoneKind::GravityVortex => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
-            GrenadeZoneKind::TectonicWall => (&a.grenade_wall_loop_sound, a.grenade_wall_loop_volume),
-            GrenadeZoneKind::BioNano => (&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume),
-            GrenadeZoneKind::StasisDome => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume),
-            GrenadeZoneKind::ChronoEcho => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.45),
-            GrenadeZoneKind::HarpoonTether => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.50),
-            GrenadeZoneKind::LaserTripwire => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.35),
-            GrenadeZoneKind::SwarmColony => (&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume * 0.45),
-            GrenadeZoneKind::HoloDecoy => (&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.40),
-            GrenadeZoneKind::EclipseOrb => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.45),
-            GrenadeZoneKind::SeedlingTree => (&a.grenade_wall_loop_sound, a.grenade_wall_loop_volume * 0.35),
-            GrenadeZoneKind::PolarityAnchor => (&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.40),
+        let Some((path, base_vol)) = (match zkind {
+            GrenadeZoneKind::Smoke => Some((&a.grenade_smoke_loop_sound, a.grenade_smoke_loop_volume)),
+            GrenadeZoneKind::Fire => Some((&a.grenade_fire_loop_sound, a.grenade_fire_loop_volume)),
+            GrenadeZoneKind::Vision => Some((&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume)),
+            GrenadeZoneKind::GravityVortex => Some((&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume)),
+            GrenadeZoneKind::TectonicWall => Some((&a.grenade_wall_loop_sound, a.grenade_wall_loop_volume)),
+            GrenadeZoneKind::BioNano => Some((&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume)),
+            GrenadeZoneKind::StasisDome => Some((&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume)),
+            GrenadeZoneKind::ChronoEcho => Some((&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.45)),
+            // طناب Wire-Trapper و کره Eclipse فقط صدای تک‌شات دارند و نباید صدای لوپ پخش کنند
+            GrenadeZoneKind::HarpoonTether | GrenadeZoneKind::EclipseOrb => None,
+            GrenadeZoneKind::LaserTripwire => Some((&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.35)),
+            GrenadeZoneKind::SwarmColony => Some((&a.grenade_bionano_loop_sound, a.grenade_bionano_loop_volume * 0.45)),
+            GrenadeZoneKind::HoloDecoy => Some((&a.grenade_vision_loop_sound, a.grenade_vision_loop_volume * 0.40)),
+            GrenadeZoneKind::SeedlingTree => Some((&a.grenade_wall_loop_sound, a.grenade_wall_loop_volume * 0.35)),
+            GrenadeZoneKind::PolarityAnchor => Some((&a.grenade_vortex_loop_sound, a.grenade_vortex_loop_volume * 0.40)),
+        }) else {
+            continue;
         };
         if let Some(handle) = cache.get_or_load(path, &asset_server) {
             let dist = ctx.listener_pos.distance(z_pos);

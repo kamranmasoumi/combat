@@ -1409,24 +1409,6 @@ pub fn recompute_player_slot_stats(
             .is_some_and(|d| d.active_ability == ItemActiveAbility::ReflectArmor)
     });
 
-    // به‌روزرسانی آنی سرعت نمایشی (حتی وقتی هیرو ایستاده است)
-    let invis_mult = if p.invisibility_remaining > 0.0 {
-        1.0 + p.invis_move_speed_bonus_pct
-    } else {
-        1.0
-    };
-    let debuff_immune = p.bullet_immunity_remaining > 0.0;
-    let toxic_mult = if debuff_immune { 1.0 } else { p.toxic_slow_multiplier };
-    let cryo_mult = if !debuff_immune && p.cryo_debuff_remaining > 0.0 {
-        (1.0 - p.cryo_slow_ratio).clamp(lim.min_cryo_slow_multiplier, 1.0)
-    } else {
-        1.0
-    };
-    p.current_move_speed = config.soldier.run_speed
-        * p.hero_move_speed_multiplier
-        * toxic_mult
-        * cryo_mult
-        * invis_mult;
 
     // اسلحه اصلی (Primary) با پشتیبانی کامل از تمام WeaponKindها
     let base_p_rate =
@@ -1507,6 +1489,43 @@ pub fn recompute_player_slot_stats(
         p.hero_weapon.toxic_pool_duration_secs = (base.weapon.toxic_pool_duration_secs
             + growth.toxic_duration_per_level * levels_gained)
             .max(0.0);
+    }
+
+    // مکانیک‌های اصلی ۴ هیروی جدید: اعمال رشد سطح و آیتم‌های دمیج سلاح اصلی
+    if base.weapon.weapon_kind == WeaponKind::DelayRift || base.weapon.chrono_echo_base_damage > 0.0 {
+        p.hero_weapon.chrono_echo_base_damage = (base.weapon.chrono_echo_base_damage
+            + growth.damage_per_level * levels_gained
+            + total_mod.primary_damage_bonus)
+            .max(lim.min_weapon_damage);
+    } else {
+        p.hero_weapon.chrono_echo_base_damage = 0.0;
+    }
+
+    if base.weapon.weapon_kind == WeaponKind::SwarmPod || base.weapon.swarm_dps > 0.0 {
+        p.hero_weapon.swarm_dps = (base.weapon.swarm_dps
+            + growth.damage_per_level * levels_gained
+            + total_mod.primary_damage_bonus * lim.toxic_dps_per_primary_damage)
+            .max(lim.min_weapon_damage);
+    } else {
+        p.hero_weapon.swarm_dps = 0.0;
+    }
+
+    if base.weapon.weapon_kind == WeaponKind::SplinterCarbine || base.weapon.splinter_cone_damage > 0.0 {
+        p.hero_weapon.splinter_cone_damage = (base.weapon.splinter_cone_damage
+            + growth.damage_per_level * levels_gained
+            + total_mod.primary_damage_bonus)
+            .max(lim.min_weapon_damage);
+    } else {
+        p.hero_weapon.splinter_cone_damage = 0.0;
+    }
+
+    if base.weapon.weapon_kind == WeaponKind::FluxCoilgun || base.weapon.polarity_slam_damage > 0.0 {
+        p.hero_weapon.polarity_slam_damage = (base.weapon.polarity_slam_damage
+            + growth.damage_per_level * levels_gained
+            + total_mod.primary_damage_bonus)
+            .max(lim.min_weapon_damage);
+    } else {
+        p.hero_weapon.polarity_slam_damage = 0.0;
     }
 
     // اسلحه دوم (Pistol) با رشد تدریجی در هر لول + بونوس آیتم‌ها
@@ -1706,6 +1725,14 @@ pub fn recompute_player_slot_stats(
         ((base.pistol.magazine_size as i32) + total_mod.pistol_magazine_bonus).max(1) as u32;
     p.hero_pistol.max_range = (base.pistol.max_range + total_mod.pistol_range_bonus)
         .clamp(lim.min_weapon_range, lim.max_pistol_range);
+    p.hero_pistol.polarity_slam_damage = if base.pistol.polarity_slam_damage > 0.0 {
+        (base.pistol.polarity_slam_damage
+            + growth.damage_per_level * levels_gained
+            + total_mod.primary_damage_bonus)
+            .max(lim.min_weapon_damage)
+    } else {
+        0.0
+    };
 
     let is_beam_primary = base.weapon.weapon_kind == WeaponKind::ElectricBeam
         || base.weapon.weapon_kind == WeaponKind::FlameBeam;
@@ -1741,10 +1768,15 @@ pub fn recompute_player_slot_stats(
         + base.level_growth.grenade_aoe_per_level * g_lvl_steps
         + total_mod.grenade_aoe_bonus)
         .max(lim.min_grenade_aoe);
-    p.hero_grenade.effect_duration_secs = if base_g.effect_duration_secs > 0.0 {
+    p.hero_grenade.effect_duration_secs = if base_g.kind == GrenadeKind::GaussOvercharge {
+        // برای GaussOvercharge فیلد effect_duration_secs ضریب هم‌جواری (adjacency multiplier) است و نباید در g_dur_mult ضرب شود
+        (base_g.effect_duration_secs
+            + base.level_growth.grenade_duration_per_level * g_lvl_steps)
+            .max(0.0)
+    } else if base_g.effect_duration_secs > 0.0 {
         ((base_g.effect_duration_secs + base.level_growth.grenade_duration_per_level * g_lvl_steps)
             * g_dur_mult)
-            .max(0.25)
+            .max(lim.min_grenade_duration_mult)
     } else {
         0.0
     };
@@ -1820,53 +1852,61 @@ pub fn recompute_player_slot_stats(
         }
         GrenadeKind::StasisDome => {
             p.hero_grenade.damage = 0.0;
-            p.hero_grenade.effect_strength = base_g.effect_strength.clamp(0.05, 0.50);
-            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
-                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.5).max(lim.min_grenade_duration_mult);
-                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(0.25);
-            }
+            let raw_time_scale = (base_g.effect_strength
+                - base.level_growth.grenade_power_per_level * g_lvl_steps)
+                / g_power_mult;
+            let min_time_scale = base_g.effect_strength * lim.min_grenade_power_mult;
+            p.hero_grenade.effect_strength =
+                raw_time_scale.clamp(min_time_scale, lim.max_grenade_slow_ratio);
         }
         GrenadeKind::LaserTripwire => {
-            p.hero_grenade.damage = (base_g.damage * g_power_mult).max(10.0);
-            p.hero_grenade.effect_strength = base_g.effect_strength.max(0.5);
-            p.hero_grenade.secondary_effect_strength = base_g.secondary_effect_strength.max(1.5);
-            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
-                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.5).max(lim.min_grenade_duration_mult);
-                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(5.0);
-            }
+            p.hero_grenade.damage = ((base_g.damage
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .max(lim.min_weapon_damage);
+            p.hero_grenade.effect_strength =
+                (base_g.effect_strength * g_dur_mult).max(lim.min_grenade_duration_mult);
+            p.hero_grenade.secondary_effect_strength =
+                (base_g.secondary_effect_strength * g_dur_mult).max(lim.min_grenade_duration_mult);
         }
         GrenadeKind::HoloDecoy => {
             p.hero_grenade.damage = 0.0;
-            p.hero_grenade.effect_strength = base_g.effect_strength.max(3.0);
-            p.hero_grenade.secondary_effect_strength = base_g.secondary_effect_strength.max(2.0);
-            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
-                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.5).max(lim.min_grenade_duration_mult);
-                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(2.0);
-            }
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(
+                    config.soldier.run_speed * lim.min_move_speed_multiplier,
+                    config.soldier.run_speed * lim.max_move_speed_multiplier,
+                );
+            p.hero_grenade.secondary_effect_strength =
+                (base_g.secondary_effect_strength * g_dur_mult).max(lim.min_grenade_duration_mult);
         }
         GrenadeKind::EclipseOrb => {
             p.hero_grenade.damage = 0.0;
-            let raw = base_g.effect_strength * (1.0 + total_mod.grenade_power_pct * 0.35);
-            p.hero_grenade.effect_strength = raw.clamp(0.15, 0.75);
-            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
-                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.45).max(lim.min_grenade_duration_mult);
-                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(2.5);
-            }
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(
+                    lim.min_sonic_vision_multiplier,
+                    lim.max_sonic_vision_reduction_ratio,
+                );
         }
         GrenadeKind::SeedlingPod => {
             p.hero_grenade.damage = 0.0;
-            let hp_mult = (1.0 + total_mod.grenade_power_pct * 0.55).max(lim.min_grenade_duration_mult);
-            p.hero_grenade.effect_strength = (base_g.effect_strength * hp_mult).max(120.0);
-            if total_mod.grenade_power_pct.abs() > 0.0001 && p.hero_grenade.effect_duration_secs > 0.0 {
-                let extra_dur_mult = (1.0 + total_mod.grenade_power_pct * 0.40).max(lim.min_grenade_duration_mult);
-                p.hero_grenade.effect_duration_secs = (p.hero_grenade.effect_duration_secs * extra_dur_mult).max(3.0);
-            }
+            p.hero_grenade.effect_strength = ((base_g.effect_strength
+                + base.level_growth.grenade_power_per_level * g_lvl_steps)
+                * g_power_mult)
+                .clamp(lim.min_max_hp, lim.max_tectonic_wall_hp);
         }
         GrenadeKind::GaussOvercharge => {
             p.hero_grenade.damage = 0.0;
-            let pwr = (1.0 + total_mod.grenade_power_pct * 0.65).max(lim.min_grenade_duration_mult);
-            p.hero_grenade.effect_strength = (base_g.effect_strength * pwr).max(15.0);
-            p.hero_grenade.secondary_effect_strength = (base_g.secondary_effect_strength * pwr).max(20.0);
+            let lvl_pwr = base.level_growth.grenade_power_per_level * g_lvl_steps;
+            p.hero_grenade.effect_strength = ((base_g.effect_strength + lvl_pwr) * g_power_mult)
+                .max(lim.min_weapon_damage);
+            p.hero_grenade.secondary_effect_strength = ((base_g.secondary_effect_strength
+                + lvl_pwr)
+                * g_power_mult)
+                .max(lim.min_weapon_damage);
         }
     }
     p.hero_grenade.max_charges =
@@ -1877,6 +1917,11 @@ pub fn recompute_player_slot_stats(
     p.grenade_charges = p.grenade_charges.min(p.hero_grenade.max_charges);
     if p.grenade_charges < p.hero_grenade.max_charges && p.grenade_recharge_remaining <= 0.0 {
         p.grenade_recharge_remaining = p.hero_grenade.recharge_secs;
+    }
+
+    // به‌روزرسانی آنی سرعت نمایشی با فرمول جامع و یکپارچه (همه اسلوها، باف‌ها و محدودیت‌های سرعت)
+    if p.kinetic_dash_remaining <= 0.0 {
+        p.current_move_speed = p.effective_move_speed(config, items_cfg);
     }
 }
 
@@ -4688,14 +4733,16 @@ pub fn try_activate_item_ability(
             true
         }
         ItemActiveAbility::NullPulse => {
-            let (caster_team, caster_pos, caster_in_water) = {
+            let (caster_slot, caster_team, caster_pos, caster_in_water) = {
                 let p = &mut world.players[slot_index];
                 if p.null_mute_remaining > 0.0 || p.null_pulse_cooldown_remaining > 0.0 {
                     return false;
                 }
                 p.null_pulse_cooldown_remaining = items_cfg.null_pulse.cooldown_secs;
-                (p.hero_team, p.soldier_pos, p.in_water)
+                (p.slot_index, p.hero_team, p.soldier_pos, p.in_water)
             };
+            let now = world.match_elapsed_secs;
+            let assist_window = config.combat.hero_assist_window_secs;
             let cfg = &items_cfg.null_pulse;
             let is_rain = world.current_weather == WeatherKind::Rainy;
             let base_radius = if is_rain || caster_in_water {
@@ -4729,6 +4776,12 @@ pub fn try_activate_item_ability(
                     enemy.is_revealed_by_turret = false;
                     enemy.null_mute_remaining = cfg.mute_duration_secs;
                     enemy.null_mute_total_secs = cfg.mute_duration_secs;
+                    crate::record_assist_timestamp(
+                        &mut enemy.recent_hero_damagers,
+                        caster_slot,
+                        now,
+                        assist_window,
+                    );
                     purged_fx.push((enemy.slot_index, enemy.soldier_pos));
                     if had_sb {
                         ended_sb.push((enemy.slot_index, enemy.soldier_pos));
@@ -4757,14 +4810,16 @@ pub fn try_activate_item_ability(
             true
         }
         ItemActiveAbility::SonarReveal => {
-            let (caster_team, caster_pos) = {
+            let (caster_slot, caster_team, caster_pos) = {
                 let p = &mut world.players[slot_index];
                 if p.null_mute_remaining > 0.0 || p.sonar_reveal_cooldown_remaining > 0.0 {
                     return false;
                 }
                 p.sonar_reveal_cooldown_remaining = items_cfg.sonar_reveal.cooldown_secs;
-                (p.hero_team, p.soldier_pos)
+                (p.slot_index, p.hero_team, p.soldier_pos)
             };
+            let now = world.match_elapsed_secs;
+            let assist_window = config.combat.hero_assist_window_secs;
             let cfg = &items_cfg.sonar_reveal;
             let mut revealed_positions: Vec<Vec3> = Vec::new();
             let mut immune_positions: Vec<Vec3> = Vec::new();
@@ -4788,6 +4843,12 @@ pub fn try_activate_item_ability(
                     }
                     enemy.sonar_revealed_remaining = cfg.reveal_duration_secs;
                     enemy.sonar_revealed_total_secs = cfg.reveal_duration_secs;
+                    crate::record_assist_timestamp(
+                        &mut enemy.recent_hero_damagers,
+                        caster_slot,
+                        now,
+                        assist_window,
+                    );
                     if enemy.invisibility_remaining > 0.0 {
                         enemy.is_revealed_by_turret = true;
                     }

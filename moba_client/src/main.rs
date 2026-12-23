@@ -30,8 +30,8 @@ use moba_shared::{
     WeatherKind,
     ancient_physics_bundle, barracks_physics_bundle, center_bridge_physics_bundle, is_point_in_roshan_pit_circle, roshan_pit_collider_transform, roshan_pit_physics_bundles, create_shared_renet_client,
     custom_stair_physics_bundle, entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
-    mountain_physics_bundle, obstacle_physics_bundle, orient_soldier_towards,
-    particle_physics_bundle, ramp_physics_bundle, reconcile_soldier_physics_pos,
+    mountain_physics_bundle, obstacle_physics_bundle,
+    particle_physics_bundle, ramp_physics_bundle,
     target_physics_bundle,
     terrain_platform_physics_bundle, tree_physics_bundle, turret_physics_bundle,
     apply_client_cli_overrides, ClientInputCommand, ClientLobbyMessage, CourierOrder, CourierSnapshot, CreepAnimState, CreepSnapshot,
@@ -6481,7 +6481,6 @@ fn weapon_live_calibration_system(
 
 #[derive(SystemParam)]
 struct SampleInputExtraParams<'w, 's> {
-    config: Res<'w, GameConfig>,
     render_state: Res<'w, ClientRenderState>,
     courier_ctrl: ResMut<'w, CourierControlState>,
     inspected: ResMut<'w, InspectedUnit>,
@@ -12929,6 +12928,7 @@ struct HeroLockInButtonText;
 
 #[derive(Component)]
 struct HeroPreviewRoot {
+    #[allow(dead_code)]
     weapon_kind: WeaponKind,
 }
 
@@ -14293,6 +14293,7 @@ struct WeaponShowcaseStudio {
 
 #[derive(Component)]
 struct WeaponShowcaseCamera {
+    #[allow(dead_code)]
     is_pistol: bool,
 }
 

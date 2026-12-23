@@ -108,6 +108,7 @@ struct AimDirective {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 enum LaneCreepDirective {
     /// هدف آماده ضربه آخر (Last-Hit دشمن یا Deny خودی) — شلیک فوری
     KillNow {

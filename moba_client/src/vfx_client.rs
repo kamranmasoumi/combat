@@ -12235,8 +12235,17 @@ fn init_camp_bonfires_system(
 
     for (idx, camp) in config.neutral_camps.camps.iter().enumerate() {
         let center = Vec3::new(camp.center.0, camp.center.1, camp.center.2);
-        let is_roshan = camp.id == "camp_roshan_pit";
-        let s = if is_roshan { 1.35 } else { 1.0 };
+        let is_roshan = camp.id == "camp_roshan_pit"
+            || moba_shared::is_point_in_roshan_pit_circle(
+                &config.map.roshan_pit,
+                center.x,
+                center.z,
+                config.map.roshan_pit.outer_radius,
+            );
+        if is_roshan {
+            continue;
+        }
+        let s = 1.0_f32;
         let base_yaw = (idx as f32) * 1.17;
 
         // ۱. بستر خاکستر و اخگر گداخته
@@ -12298,7 +12307,7 @@ fn init_camp_bonfires_system(
         ));
 
         // ۵. نور گرم و سوسوزن آتش کمپ
-        let base_intensity = if is_roshan { 110_000.0 } else { 65_000.0 };
+        let base_intensity = 65_000.0_f32;
         commands.spawn((
             CampBonfireLight {
                 base_intensity,
@@ -12307,7 +12316,7 @@ fn init_camp_bonfires_system(
             PointLight {
                 color: Color::srgb(1.0, 0.54, 0.16),
                 intensity: base_intensity,
-                range: if is_roshan { 12.0 } else { 8.5 },
+                range: 8.5,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -14540,10 +14549,12 @@ struct TreeShakeMeshClone {
 
 #[derive(Component, Clone, Debug)]
 pub struct TreeHitShakeVisual {
+    #[allow(dead_code)]
     pub base_translation: Vec3,
     pub trunk_radius: f32,
     pub canopy_radius: f32,
     pub trunk_height: f32,
+    #[allow(dead_code)]
     pub canopy_height: f32,
     pub amplitude: f32,
     pub elapsed: f32,

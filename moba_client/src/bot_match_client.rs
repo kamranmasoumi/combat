@@ -65,6 +65,7 @@ impl Drop for EmbeddedBotServerHandle {
 }
 
 #[derive(Resource)]
+#[allow(dead_code)]
 pub struct ActiveBotMatchSession {
     pub handle: Option<EmbeddedBotServerHandle>,
     pub is_active: bool,

@@ -4195,6 +4195,10 @@ pub struct SoldierConfig {
     pub vault_animations: Vec<String>,
 }
 
+fn default_first_blood_bonus_gold() -> u32 {
+    135
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CombatConfig {
     pub fire_cooldown_secs: f32,
@@ -4245,6 +4249,8 @@ pub struct CombatConfig {
     pub passive_gold_interval_secs: f32,
     pub passive_gold_amount: u32,
     pub hero_kill_gold: u32,
+    #[serde(default = "default_first_blood_bonus_gold")]
+    pub first_blood_bonus_gold: u32,
     pub hero_kill_xp: u32,
     pub hero_assist_gold: u32,
     pub hero_assist_xp: u32,
@@ -12187,6 +12193,7 @@ pub struct LaneCreepState {
     pub polarity_slam_damage: f32,
     pub polarity_slam_stun_secs: f32,
     pub polarity_slam_cooldown: f32,
+    pub is_converted_camp_creep: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -13698,7 +13705,7 @@ impl PlayerSlotState {
         } else {
             1.0
         };
-        let splinter_slow_mult = if self.splinter_slow_remaining > 0.0 {
+        let splinter_slow_mult = if !debuff_immune && self.splinter_slow_remaining > 0.0 {
             (1.0 - self.splinter_slow_ratio).clamp(items_cfg.stat_limits.min_pistol_slow_multiplier, 1.0)
         } else {
             1.0
@@ -16687,6 +16694,7 @@ impl AuthoritativeWorldState {
                     ).1,
                     is_dead: c.is_dead,
                     is_deniable: !c.is_dead
+                        && !c.is_converted_camp_creep
                         && c.team == self.hero_team
                         && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio,
                     move_speed: resolve_creep_stats(config, c.creep_type_id.as_deref()).move_speed,
@@ -18339,13 +18347,59 @@ fn record_hero_damage_on_victim(
                 + config.combat.creep_hero_aggro_cooldown_secs;
         }
     }
-    let damagers = &mut world.players[victim_idx].recent_hero_damagers;
+    record_assist_timestamp(
+        &mut world.players[victim_idx].recent_hero_damagers,
+        attacker_slot,
+        now,
+        window,
+    );
+}
+
+/// ثبت یکپارچه مشارکت در Assist (چه از طریق دمیج و چه از طریق دیباف/کنترل/آیتم‌های غیر‌دمیجی)
+pub fn record_assist_timestamp(
+    damagers: &mut Vec<(usize, f32)>,
+    contributor_slot: usize,
+    now: f32,
+    window: f32,
+) {
     damagers.retain(|&(_, ts)| (now - ts) <= window);
-    if let Some(entry) = damagers.iter_mut().find(|(s, _)| *s == attacker_slot) {
+    if let Some(entry) = damagers.iter_mut().find(|(s, _)| *s == contributor_slot) {
         entry.1 = now;
     } else {
-        damagers.push((attacker_slot, now));
+        damagers.push((contributor_slot, now));
     }
+}
+
+/// ثبت مشارکت غیر‌دمیجی (دیباف/کنترل مثل Slow، Sonic، Disarm، Vortex، BioNano، NullPulse و ...) برای Assist بدون ایجاد Aggro سرباز
+pub fn record_hero_assist_contribution(
+    world: &mut AuthoritativeWorldState,
+    victim_idx: usize,
+    contributor_slot_opt: Option<usize>,
+    config: &GameConfig,
+) {
+    let Some(contributor_slot) = contributor_slot_opt else {
+        return;
+    };
+    if victim_idx >= world.players.len() {
+        return;
+    }
+    let victim_team = world.players[victim_idx].hero_team;
+    let is_enemy = world
+        .players
+        .iter()
+        .find(|p| p.slot_index == contributor_slot)
+        .is_some_and(|p| p.hero_team != victim_team);
+    if !is_enemy {
+        return;
+    }
+    let now = world.match_elapsed_secs;
+    let window = config.combat.hero_assist_window_secs;
+    record_assist_timestamp(
+        &mut world.players[victim_idx].recent_hero_damagers,
+        contributor_slot,
+        now,
+        window,
+    );
 }
 
 pub fn grant_xp_to_player_slot(
@@ -18489,6 +18543,12 @@ fn award_hero_kill_rewards(
     if let Some(k_slot) = effective_killer_slot {
         let mut awarded_kill_gold = 0_u32;
         let mut killer_level_diff = 0_i32;
+        let is_first_blood = !world.first_blood_claimed;
+        let first_blood_gold = if is_first_blood {
+            c.first_blood_bonus_gold
+        } else {
+            0
+        };
 
         if let Some(attacker) = world.players.iter_mut().find(|p| p.slot_index == k_slot) {
             let attacker_level = attacker.hero_level.max(1);
@@ -18497,7 +18557,8 @@ fn award_hero_kill_rewards(
                 compute_level_diff_bounty_multipliers(victim_level, attacker_level, c);
 
             let kill_gold = ((base_kill_gold * g_mult).round().max(1.0) as u32)
-                .saturating_add(streak_gold_bonus);
+                .saturating_add(streak_gold_bonus)
+                .saturating_add(first_blood_gold);
             let kill_xp = ((base_kill_xp * x_mult).round().max(1.0) as u32)
                 .saturating_add(streak_xp_bonus);
             awarded_kill_gold = kill_gold;
@@ -18536,7 +18597,7 @@ fn award_hero_kill_rewards(
             .find(|p| p.slot_index == k_slot)
             .map(|p| p.multi_kill_count)
             .unwrap_or(1);
-        let announcement_kind = if !world.first_blood_claimed {
+        let announcement_kind = if is_first_blood {
             world.first_blood_claimed = true;
             KillAnnouncementKind::FirstBlood
         } else {
@@ -18569,7 +18630,13 @@ fn award_hero_kill_rewards(
             ));
         }
 
-        if streak_steps > 0 {
+        if is_first_blood && first_blood_gold > 0 {
+            world.pending_fx.push(GameplayFxEvent::CombatPopup {
+                pos: victim_pos + Vec3::Y * 2.4,
+                text: format!("FIRST BLOOD +{}g!", first_blood_gold),
+                color_rgb: (1.0, 0.32, 0.22),
+            });
+        } else if streak_steps > 0 {
             world.pending_fx.push(GameplayFxEvent::CombatPopup {
                 pos: victim_pos + Vec3::Y * 2.4,
                 text: format!("SHUTDOWN +{}g!", streak_gold_bonus),
@@ -18582,37 +18649,47 @@ fn award_hero_kill_rewards(
                 color_rgb: (0.35, 0.96, 0.72),
             });
         }
+    }
 
-        // اعطای Assist پویا به هم‌تیمی‌ها (متناسب با لول قربانی و اختلاف لول هر Assister)
-        let mut assister_indices: Vec<usize> = Vec::new();
-        for (idx, p) in world.players.iter().enumerate() {
-            if p.slot_index == k_slot || p.hero_team != killer_team {
-                continue;
-            }
-            let dealt_recent_damage = recent_damagers.iter().any(|&(s, _)| s == p.slot_index);
-            let nearby_alive =
-                !p.is_dead && p.soldier_pos.distance(victim_pos) <= p.hero_xp_gain_radius;
-            if dealt_recent_damage || nearby_alive {
-                assister_indices.push(idx);
-            }
+    // اعطای Assist و XP مجاورتی به تیم مقابل (حتی اگر مرگ توسط تاور/سرباز/چشمه و بدون قاتل مستقیم باشد):
+    // - مشارکت‌کنندگان واقعی (دمیج یا دیباف/کنترل در پنجره Assist): دریافت assists +1، assist_gold و assist_xp
+    // - هم‌تیمی‌های زنده صرفاً در شعاع XP (بدون دمیج/دیباف): فقط assist_xp (بدون تورم آمار Assist یا طلای رایگان)
+    let mut assist_entries: Vec<(usize, bool)> = Vec::new();
+    for (idx, p) in world.players.iter().enumerate() {
+        if effective_killer_slot == Some(p.slot_index) || p.hero_team != killer_team {
+            continue;
         }
-        for idx in assister_indices {
-            let p = &mut world.players[idx];
-            let (ag_mult, ax_mult) =
-                compute_level_diff_bounty_multipliers(victim_level, p.hero_level.max(1), c);
-            let assist_gold = (base_assist_gold * ag_mult).round().max(1.0) as u32;
-            let assist_xp = (base_assist_xp * ax_mult).round().max(1.0) as u32;
+        let contributed = recent_damagers.iter().any(|&(s, _)| s == p.slot_index);
+        let nearby_alive =
+            !p.is_dead && p.soldier_pos.distance(victim_pos) <= p.hero_xp_gain_radius;
+        if contributed || nearby_alive {
+            assist_entries.push((idx, contributed));
+        }
+    }
+    for (idx, contributed) in assist_entries {
+        let p = &mut world.players[idx];
+        let (ag_mult, ax_mult) =
+            compute_level_diff_bounty_multipliers(victim_level, p.hero_level.max(1), c);
+        let assist_xp = (base_assist_xp * ax_mult).round().max(1.0) as u32;
+        let assist_gold = if contributed {
+            (base_assist_gold * ag_mult).round().max(1.0) as u32
+        } else {
+            0
+        };
+        if contributed {
             p.assists += 1;
             p.hero_gold = p.hero_gold.saturating_add(assist_gold);
-            let phero_id = p.hero_id.clone();
-            let pname = p.hero_display_name.clone();
-            grant_xp_to_player_slot(
-                p,
-                assist_xp,
-                config,
-                items_cfg,
-                &mut world.pending_private_fx,
-            );
+        }
+        let phero_id = p.hero_id.clone();
+        let pname = p.hero_display_name.clone();
+        grant_xp_to_player_slot(
+            p,
+            assist_xp,
+            config,
+            items_cfg,
+            &mut world.pending_private_fx,
+        );
+        if contributed {
             rewards.push(HeroKillRewardEntry {
                 hero_id: phero_id,
                 player_name: pname,
@@ -18665,6 +18742,9 @@ fn resolve_soul_orb_shot(
 ) {
     let is_deny = shooter_team == orb.creep_team;
     if is_deny {
+        if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == shooter_slot) {
+            p.denies += 1;
+        }
         world.pending_fx.push(GameplayFxEvent::SoulOrbBurst {
             pos: orb.pos,
             denied: true,
@@ -18690,15 +18770,150 @@ fn resolve_soul_orb_shot(
     }
 }
 
-fn on_creep_killed_check_roshan(
+/// تابع واحد و جامع مدیریت مرگ هر سرباز (لاین، کمپ جنگل یا روشان) از تمام منابع آسیب.
+/// هر سلاح اصلی، پیستول، پرتو، نارنجک، استخر سم، کلونی، تله، بازتاب آرمور، تاور یا سرباز باید فقط از این مسیر عبور کند.
+fn resolve_creep_death(
     world: &mut AuthoritativeWorldState,
     creep_idx: usize,
+    killer_slot: Option<usize>,
+    killer_team: TeamId,
     config: &GameConfig,
     items_cfg: &ItemsConfig,
 ) {
-    // اسپاون گوی طلایی درخشان پس از مرگ هر سرباز لاین (غیر از کریپ‌های جنگل/روشان)
-    if let Some(c) = world.creeps.get(creep_idx) {
-        if c.camp_index.is_none() && c.team != TeamId::Neutral {
+    if creep_idx >= world.creeps.len() || world.creeps[creep_idx].is_dead {
+        return;
+    }
+    let c_stats = resolve_creep_stats(config, world.creeps[creep_idx].creep_type_id.as_deref());
+    let creep_pos = world.creeps[creep_idx].pos;
+    let creep_team = world.creeps[creep_idx].team;
+    let is_lane_creep = world.creeps[creep_idx].camp_index.is_none()
+        && !world.creeps[creep_idx].is_converted_camp_creep;
+    let is_deny = killer_team == creep_team && creep_team != TeamId::Neutral;
+
+    world.creeps[creep_idx].is_dead = true;
+    world.creeps[creep_idx].anim_state = CreepAnimState::Die;
+    world.creeps[creep_idx].despawn_timer = c_stats.die_despawn_delay_secs;
+    on_creep_killed_check_roshan(world, creep_idx, !is_deny, config, items_cfg);
+
+    let gold_bounty = lane_creep_gold_bounty(
+        config,
+        world.match_elapsed_secs,
+        is_lane_creep,
+        c_stats.gold_bounty,
+    );
+    let xp_bounty = c_stats.xp_bounty;
+
+    if is_deny {
+        if let Some(o_slot) = killer_slot {
+            if let Some(denier) = world.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                denier.denies += 1;
+            }
+        }
+        world.pending_fx.push(GameplayFxEvent::CreepDenied { pos: creep_pos });
+        let total_denied_xp =
+            ((xp_bounty as f32) * config.creeps.deny_enemy_xp_multiplier).round() as u32;
+        if total_denied_xp > 0 {
+            let eligible_indices: Vec<usize> = world
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    !p.is_dead
+                        && p.hero_level < 25
+                        && p.hero_team != creep_team
+                        && p.soldier_pos.distance(creep_pos) <= p.hero_xp_gain_radius
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if !eligible_indices.is_empty() {
+                let n = eligible_indices.len() as u32;
+                let base_share = total_denied_xp / n;
+                let rem = total_denied_xp % n;
+                for (order, idx) in eligible_indices.into_iter().enumerate() {
+                    let share = base_share + if (order as u32) < rem { 1 } else { 0 };
+                    grant_xp_to_player_slot(
+                        &mut world.players[idx],
+                        share,
+                        config,
+                        items_cfg,
+                        &mut world.pending_private_fx,
+                    );
+                }
+            }
+        }
+    } else {
+        if let Some(o_slot) = killer_slot {
+            if let Some(killer) = world.players.iter_mut().find(|p| p.slot_index == o_slot) {
+                killer.last_hits += 1;
+                killer.hero_gold = killer.hero_gold.saturating_add(gold_bounty);
+            }
+            world.pending_private_fx.push((
+                o_slot,
+                GameplayFxEvent::LastHitGold {
+                    pos: creep_pos,
+                    gold: gold_bounty,
+                },
+            ));
+        }
+
+        // اگر سرباز خنثی (مثلاً در Neutral Pull یا آتش اژدها) یک سرباز لاین را بکشد، XP به تیم مقابل آن سرباز لاین می‌رسد
+        let xp_recipient_team = if killer_team != TeamId::Neutral {
+            Some(killer_team)
+        } else {
+            match creep_team {
+                TeamId::Dawn => Some(TeamId::Dusk),
+                TeamId::Dusk => Some(TeamId::Dawn),
+                TeamId::Neutral => None,
+            }
+        };
+
+        if let Some(rx_team) = xp_recipient_team {
+            if xp_bounty > 0 {
+                let eligible_indices: Vec<usize> = world
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| {
+                        !p.is_dead
+                            && p.hero_level < 25
+                            && p.hero_team == rx_team
+                            && (p.soldier_pos.distance(creep_pos) <= p.hero_xp_gain_radius
+                                || (config.gameplay_rules.last_hitter_always_gets_xp
+                                    && killer_slot == Some(p.slot_index)))
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if !eligible_indices.is_empty() {
+                    let n = eligible_indices.len() as u32;
+                    let base_share = xp_bounty / n;
+                    let rem = xp_bounty % n;
+                    for (order, idx) in eligible_indices.into_iter().enumerate() {
+                        let share = base_share + if (order as u32) < rem { 1 } else { 0 };
+                        grant_xp_to_player_slot(
+                            &mut world.players[idx],
+                            share,
+                            config,
+                            items_cfg,
+                            &mut world.pending_private_fx,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn on_creep_killed_check_roshan(
+    world: &mut AuthoritativeWorldState,
+    creep_idx: usize,
+    allow_soul_orb: bool,
+    config: &GameConfig,
+    items_cfg: &ItemsConfig,
+) {
+    // اسپاون گوی طلایی درخشان پس از مرگ هر سرباز لاین (به‌جز Deny، کریپ‌های جنگل/روشان و سربازان کمپ هک‌شده)
+    if allow_soul_orb {
+        if let Some(c) = world.creeps.get(creep_idx) {
+            if c.camp_index.is_none() && !c.is_converted_camp_creep && c.team != TeamId::Neutral {
             let so = &config.creeps.soul_orb;
             let orb_id = world.next_entity_id;
             world.next_entity_id += 1;
@@ -18714,6 +18929,7 @@ fn on_creep_killed_check_roshan(
                 remaining_secs: so.lifetime_secs,
                 total_secs: so.lifetime_secs,
             });
+            }
         }
     }
     let sf = &items_cfg.simorgh_feather;
@@ -20301,6 +20517,7 @@ fn shared_drive_single_player(
                     && c.team == world.hero_team
                     && c.hp < c.max_hp - 0.01;
                 let is_deniable = !can_heal_allies_aim
+                    && !c.is_converted_camp_creep
                     && c.team == world.hero_team
                     && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
                 if !is_enemy && !is_deniable && !is_healable_ally_creep {
@@ -23049,26 +23266,8 @@ pub fn apply_combat_damage_to_hero(
                         });
                     }
                     if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                        world.creeps[c_idx].is_dead = true;
-                        world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                        world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                        on_creep_killed_check_roshan(world, c_idx, config, items_cfg);
-                        let gold_bounty = lane_creep_gold_bounty(
-                            config,
-                            world.match_elapsed_secs,
-                            world.creeps[c_idx].camp_index.is_none(),
-                            c_stats.gold_bounty,
-                        );
-                        world.players[victim_idx].last_hits += 1;
-                        world.players[victim_idx].hero_gold =
-                            world.players[victim_idx].hero_gold.saturating_add(gold_bounty);
-                        world.pending_private_fx.push((
-                            victim_slot,
-                            GameplayFxEvent::LastHitGold {
-                                pos: cpos,
-                                gold: gold_bounty,
-                            },
-                        ));
+                        let victim_team = world.players[victim_idx].hero_team;
+                        resolve_creep_death(world, c_idx, Some(victim_slot), victim_team, config, items_cfg);
                     }
                 }
             }
@@ -23768,45 +23967,7 @@ fn apply_aoe_explosion(
             world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
             aggro_creep_and_camp_on_hit(world, c_idx, owner_slot, config);
             if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                world.creeps[c_idx].is_dead = true;
-                world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(world, c_idx, config, items_cfg);
-                let gold_bounty = lane_creep_gold_bounty(config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
-                let xp_bounty = c_stats.xp_bounty;
-                if let Some(o_slot) = owner_slot {
-                    if let Some(killer) = world.players.iter_mut().find(|p| p.slot_index == o_slot) {
-                        killer.last_hits += 1;
-                        killer.hero_gold += gold_bounty;
-                        world.pending_private_fx.push((
-                            o_slot,
-                            GameplayFxEvent::LastHitGold {
-                                pos: c_pos,
-                                gold: gold_bounty,
-                            },
-                        ));
-                    }
-                }
-                let eligible_indices: Vec<usize> = world
-                    .players
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| {
-                        !p.is_dead
-                            && p.hero_team == owner_team
-                            && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
-                                || (config.gameplay_rules.last_hitter_always_gets_xp
-                                    && owner_slot == Some(p.slot_index)))
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
-                if !eligible_indices.is_empty() {
-                    let share = xp_bounty / (eligible_indices.len() as u32);
-                    for idx in eligible_indices {
-                        let p = &mut world.players[idx];
-                        grant_xp_to_player_slot(p, share, config, items_cfg, &mut world.pending_private_fx);
-                    }
-                }
+                resolve_creep_death(world, c_idx, owner_slot, owner_team, config, items_cfg);
             }
         }
     }
@@ -24406,62 +24567,7 @@ fn shared_authoritative_react_system(
                         is_crit: total_dmg > base_emp_dmg + 1.0,
                     });
                     if world.creeps[ci].hp <= 0.0 && !world.creeps[ci].is_dead {
-                        let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
-                        world.creeps[ci].is_dead = true;
-                        world.creeps[ci].anim_state = CreepAnimState::Die;
-                        world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
-                        on_creep_killed_check_roshan(&mut world, ci, &config, &items_cfg);
-                        let gold_bounty = lane_creep_gold_bounty(
-                            &config,
-                            world.match_elapsed_secs,
-                            world.creeps[ci].camp_index.is_none(),
-                            c_stats.gold_bounty,
-                        );
-                        let xp_bounty = c_stats.xp_bounty;
-                        let active_slot = world.active_slot;
-                        let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == owner_slot) {
-                            p.last_hits += 1;
-                            p.hero_gold += gold_bounty;
-                            if p.slot_index == active_slot {
-                                Some((p.last_hits, p.hero_gold))
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-                        if let Some((lh, gold)) = synced {
-                            world.last_hits = lh;
-                            world.hero_gold = gold;
-                        }
-                        world.pending_private_fx.push((
-                            owner_slot,
-                            GameplayFxEvent::LastHitGold {
-                                pos: c_pos,
-                                gold: gold_bounty,
-                            },
-                        ));
-                        let eligible_indices: Vec<usize> = world
-                            .players
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| {
-                                !p.is_dead
-                                    && p.hero_team == owner_team
-                                    && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
-                                        || (config.gameplay_rules.last_hitter_always_gets_xp
-                                            && owner_slot == p.slot_index))
-                            })
-                            .map(|(i, _)| i)
-                            .collect();
-                        if !eligible_indices.is_empty() {
-                            let share = xp_bounty / (eligible_indices.len() as u32);
-                            let w_inner = &mut *world;
-                            for idx in eligible_indices {
-                                let p = &mut w_inner.players[idx];
-                                grant_xp_to_player_slot(p, share, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                            }
-                        }
+                        resolve_creep_death(&mut world, ci, Some(owner_slot), owner_team, &config, &items_cfg);
                     }
                 }
                 world.pending_fx.push(GameplayFxEvent::GaussOverchargePulse {
@@ -24780,6 +24886,7 @@ fn shared_authoritative_react_system(
                             }
                             continue;
                         }
+                        record_hero_assist_contribution(&mut world, p_idx, Some(owner_slot), &config);
                         let is_active_slot = world.players[p_idx].slot_index == world.active_slot;
                         match g_kind {
                             GrenadeKind::Sonic => {
@@ -25262,6 +25369,7 @@ fn shared_authoritative_react_system(
                     && c.team == bullet.owner_team
                     && c.hp < c.max_hp - 0.01;
                 let is_deniable_by_hero = bullet.ally_heal_amount <= 0.0
+                    && !c.is_converted_camp_creep
                     && bullet.owner_slot.is_some()
                     && c.team == bullet.owner_team
                     && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
@@ -26905,6 +27013,9 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].team = bullet.owner_team;
                 world.creeps[c_idx].hp = (world.creeps[c_idx].hp.max(1.0) + world.creeps[c_idx].max_hp * 0.35)
                     .min(world.creeps[c_idx].max_hp);
+                if world.creeps[c_idx].camp_index.is_some() {
+                    world.creeps[c_idx].is_converted_camp_creep = true;
+                }
                 world.creeps[c_idx].camp_index = None;
                 world.creeps[c_idx].waypoint_index = usize::MAX;
                 world.creeps[c_idx].facing_dir = -world.creeps[c_idx].facing_dir;
@@ -26934,92 +27045,14 @@ fn shared_authoritative_react_system(
 
             let creep_killed = world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead;
             if creep_killed {
-                world.creeps[c_idx].is_dead = true;
-                world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                let creep_pos = world.creeps[c_idx].pos;
-                let creep_team = world.creeps[c_idx].team;
-                let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
-                let xp_bounty = c_stats.xp_bounty;
-                let is_deny = bullet.owner_team == creep_team;
-
-                if is_deny {
-                    if let Some(owner_slot) = bullet.owner_slot {
-                        if let Some(denier) = world.players.iter_mut().find(|p| p.slot_index == owner_slot) {
-                            denier.denies += 1;
-                        }
-                    }
-                    world.pending_fx.push(GameplayFxEvent::CreepDenied { pos: creep_pos });
-                    let total_denied_xp =
-                        ((xp_bounty as f32) * config.creeps.deny_enemy_xp_multiplier).round() as u32;
-                    let eligible_indices: Vec<usize> = world
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            !p.is_dead
-                                && p.hero_team != creep_team
-                                && p.soldier_pos.distance(creep_pos) <= p.hero_xp_gain_radius
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    if !eligible_indices.is_empty() && total_denied_xp > 0 {
-                        let share = total_denied_xp / (eligible_indices.len() as u32);
-                        let world_inner = &mut *world;
-                        for idx in eligible_indices {
-                            grant_xp_to_player_slot(
-                                &mut world_inner.players[idx],
-                                share,
-                                &config,
-                                &items_cfg,
-                                &mut world_inner.pending_private_fx,
-                            );
-                        }
-                    }
-                } else {
-                    if let Some(owner_slot) = bullet.owner_slot {
-                        let world_inner = &mut *world;
-                        if let Some(killer) = world_inner.players.iter_mut().find(|p| p.slot_index == owner_slot) {
-                            killer.last_hits += 1;
-                            killer.hero_gold += gold_bounty;
-                            world_inner.pending_private_fx.push((
-                                owner_slot,
-                                GameplayFxEvent::LastHitGold {
-                                    pos: creep_pos,
-                                    gold: gold_bounty,
-                                },
-                            ));
-                        }
-                    }
-                    let killer_team = bullet.owner_team;
-                    let eligible_indices: Vec<usize> = world
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            !p.is_dead
-                                && p.hero_team == killer_team
-                                && (p.soldier_pos.distance(creep_pos) <= p.hero_xp_gain_radius
-                                    || (config.gameplay_rules.last_hitter_always_gets_xp
-                                        && bullet.owner_slot == Some(p.slot_index)))
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    if !eligible_indices.is_empty() {
-                        let share = xp_bounty / (eligible_indices.len() as u32);
-                        let world_inner = &mut *world;
-                        for idx in eligible_indices {
-                            grant_xp_to_player_slot(
-                                &mut world_inner.players[idx],
-                                share,
-                                &config,
-                                &items_cfg,
-                                &mut world_inner.pending_private_fx,
-                            );
-                        }
-                    }
-                }
+                resolve_creep_death(
+                    &mut world,
+                    c_idx,
+                    bullet.owner_slot,
+                    bullet.owner_team,
+                    &config,
+                    &items_cfg,
+                );
             }
 
             world.pending_fx.push(GameplayFxEvent::BulletTrailSegment {
@@ -28113,12 +28146,16 @@ fn shared_authoritative_react_system(
                     &items_cfg,
                 );
                 world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+                aggro_creep_and_camp_on_hit(&mut world, c_idx, owner_slot, &config);
                 if eff_dmg >= 0.5 {
                     world.pending_fx.push(GameplayFxEvent::DamageNumber {
                         pos: c_pos + Vec3::Y * 1.1,
                         amount: eff_dmg,
                         is_crit: true,
                     });
+                }
+                if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
+                    resolve_creep_death(&mut world, c_idx, owner_slot, owner_team, &config, &items_cfg);
                 }
             }
         }
@@ -28401,6 +28438,7 @@ fn shared_authoritative_react_system(
             }
             let is_enemy = c.team != owner_team;
             let is_deniable = config.gameplay_rules.allow_beam_deny
+                && !c.is_converted_camp_creep
                 && c.team == owner_team
                 && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
             if !is_enemy && !is_deniable {
@@ -28644,79 +28682,7 @@ fn shared_authoritative_react_system(
             world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
             aggro_creep_and_camp_on_hit(&mut world, c_idx, Some(owner_slot), &config);
             if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                world.creeps[c_idx].is_dead = true;
-                world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                let cpos = world.creeps[c_idx].pos;
-                let creep_team = world.creeps[c_idx].team;
-                let gb = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
-                let xb = c_stats.xp_bounty;
-                let is_deny = owner_team == creep_team;
-
-                if is_deny {
-                    if let Some(denier) = world.players.iter_mut().find(|p| p.slot_index == owner_slot) {
-                        denier.denies += 1;
-                    }
-                    world.pending_fx.push(GameplayFxEvent::CreepDenied { pos: cpos });
-                    let total_denied_xp =
-                        ((xb as f32) * config.creeps.deny_enemy_xp_multiplier).round() as u32;
-                    let eligible_indices: Vec<usize> = world
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            !p.is_dead
-                                && p.hero_team != creep_team
-                                && p.soldier_pos.distance(cpos) <= p.hero_xp_gain_radius
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    if !eligible_indices.is_empty() && total_denied_xp > 0 {
-                        let share = total_denied_xp / (eligible_indices.len() as u32);
-                        let w_inner = &mut *world;
-                        for idx in eligible_indices {
-                            grant_xp_to_player_slot(
-                                &mut w_inner.players[idx],
-                                share,
-                                &config,
-                                &items_cfg,
-                                &mut w_inner.pending_private_fx,
-                            );
-                        }
-                    }
-                } else {
-                    let w_inner = &mut *world;
-                    if let Some(killer) = w_inner.players.iter_mut().find(|p| p.slot_index == owner_slot) {
-                        killer.last_hits += 1;
-                        killer.hero_gold += gb;
-                        w_inner.pending_private_fx.push((owner_slot, GameplayFxEvent::LastHitGold { pos: cpos, gold: gb }));
-                    }
-                    let eligible: Vec<usize> = world
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            !p.is_dead
-                                && p.hero_team == owner_team
-                                && p.soldier_pos.distance(cpos) <= p.hero_xp_gain_radius
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    if !eligible.is_empty() {
-                        let share = xb / (eligible.len() as u32);
-                        let w_inner = &mut *world;
-                        for idx in eligible {
-                            grant_xp_to_player_slot(
-                                &mut w_inner.players[idx],
-                                share,
-                                &config,
-                                &items_cfg,
-                                &mut w_inner.pending_private_fx,
-                            );
-                        }
-                    }
-                }
+                resolve_creep_death(&mut world, c_idx, Some(owner_slot), owner_team, &config, &items_cfg);
             }
         } else if let Some(hit_ent) = hit_world_ent {
             if let Some(&t_idx) = target_idx_by_entity.get(&hit_ent) {
@@ -28910,46 +28876,7 @@ fn shared_authoritative_react_system(
                 world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
                 aggro_creep_and_camp_on_hit(&mut world, c_idx, pool.owner_slot, &config);
                 if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                    world.creeps[c_idx].is_dead = true;
-                    world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                    world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                    on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                    let gold_bounty = lane_creep_gold_bounty(&config, world.match_elapsed_secs, world.creeps[c_idx].camp_index.is_none(), c_stats.gold_bounty);
-                    let xp_bounty = c_stats.xp_bounty;
-                    if let Some(o_slot) = pool.owner_slot {
-                        if let Some(killer) = world.players.iter_mut().find(|p| p.slot_index == o_slot) {
-                            killer.last_hits += 1;
-                            killer.hero_gold += gold_bounty;
-                            world.pending_private_fx.push((
-                                o_slot,
-                                GameplayFxEvent::LastHitGold {
-                                    pos: c_pos,
-                                    gold: gold_bounty,
-                                },
-                            ));
-                        }
-                    }
-                    let eligible_indices: Vec<usize> = world
-                        .players
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| {
-                            !p.is_dead
-                                && p.hero_team == pool.owner_team
-                                && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
-                                    || (config.gameplay_rules.last_hitter_always_gets_xp
-                                        && pool.owner_slot == Some(p.slot_index)))
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    if !eligible_indices.is_empty() {
-                        let share = xp_bounty / (eligible_indices.len() as u32);
-                        let w_inner = &mut *world;
-                        for idx in eligible_indices {
-                            let p = &mut w_inner.players[idx];
-                            grant_xp_to_player_slot(p, share, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                        }
-                    }
+                    resolve_creep_death(&mut world, c_idx, pool.owner_slot, pool.owner_team, &config, &items_cfg);
                 }
             }
         }
@@ -29000,6 +28927,7 @@ fn shared_authoritative_react_system(
                 let h_pos = world.players[p_idx].soldier_pos;
                 let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
                 if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    record_hero_assist_contribution(&mut world, p_idx, zone.owner_slot, &config);
                     world.players[p_idx].bio_nano_anti_heal_active = true;
                     world.players[p_idx].bio_nano_anti_heal_ratio =
                         world.players[p_idx].bio_nano_anti_heal_ratio.max(anti_r);
@@ -29087,6 +29015,7 @@ fn shared_authoritative_react_system(
                 let h_pos = world.players[p_idx].soldier_pos;
                 let flat_d = Vec2::new(h_pos.x - zone.pos.x, h_pos.z - zone.pos.z).length();
                 if flat_d <= zone.radius && (h_pos.y - zone.pos.y).abs() <= zone.height {
+                    record_hero_assist_contribution(&mut world, p_idx, zone.owner_slot, &config);
                     world.players[p_idx].vortex_pull_active = true;
                     if world.players[p_idx].slot_index == world.active_slot {
                         world.vortex_pull_active = true;
@@ -29204,52 +29133,7 @@ fn shared_authoritative_react_system(
                     world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
                     aggro_creep_and_camp_on_hit(&mut world, c_idx, zone.owner_slot, &config);
                     if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                        let c_team = world.creeps[c_idx].team;
-                        let gold_b = lane_creep_gold_bounty(
-                            &config,
-                            world.match_elapsed_secs,
-                            world.creeps[c_idx].camp_index.is_none(),
-                            c_stats.gold_bounty,
-                        );
-                        let xp_b = c_stats.xp_bounty;
-                        world.creeps[c_idx].is_dead = true;
-                        world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                        world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                        on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                        if let Some(o_slot) = zone.owner_slot {
-                            if c_team != zone.owner_team {
-                                let w_inner = &mut *world;
-                                if let Some(attacker) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
-                                    attacker.last_hits += 1;
-                                    attacker.hero_gold += gold_b;
-                                    w_inner.pending_private_fx.push((
-                                        o_slot,
-                                        GameplayFxEvent::LastHitGold {
-                                            pos: c_pos + Vec3::Y * 1.4,
-                                            gold: gold_b,
-                                        },
-                                    ));
-                                }
-                            }
-                        }
-                        let eligible: Vec<usize> = world
-                            .players
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| {
-                                !p.is_dead
-                                    && p.hero_team == zone.owner_team
-                                    && p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
-                            })
-                            .map(|(i, _)| i)
-                            .collect();
-                        if !eligible.is_empty() && xp_b > 0 {
-                            let share = xp_b / (eligible.len() as u32);
-                            let w_inner = &mut *world;
-                            for e_idx in eligible {
-                                grant_xp_to_player_slot(&mut w_inner.players[e_idx], share, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                            }
-                        }
+                        resolve_creep_death(&mut world, c_idx, zone.owner_slot, zone.owner_team, &config, &items_cfg);
                     }
                 }
             }
@@ -29586,64 +29470,7 @@ fn shared_authoritative_react_system(
             mode: 2,
         });
         if world.creeps[ci].hp <= 0.0 && !world.creeps[ci].is_dead {
-            let c_stats = resolve_creep_stats(&config, world.creeps[ci].creep_type_id.as_deref());
-            world.creeps[ci].is_dead = true;
-            world.creeps[ci].anim_state = CreepAnimState::Die;
-            world.creeps[ci].despawn_timer = c_stats.die_despawn_delay_secs;
-            on_creep_killed_check_roshan(&mut world, ci, &config, &items_cfg);
-            let gold_bounty = lane_creep_gold_bounty(
-                &config,
-                world.match_elapsed_secs,
-                world.creeps[ci].camp_index.is_none(),
-                c_stats.gold_bounty,
-            );
-            let xp_bounty = c_stats.xp_bounty;
-            if let Some(os) = src_slot {
-                let active_slot = world.active_slot;
-                let synced = if let Some(p) = world.players.iter_mut().find(|p| p.slot_index == os) {
-                    p.last_hits += 1;
-                    p.hero_gold += gold_bounty;
-                    if p.slot_index == active_slot {
-                        Some((p.last_hits, p.hero_gold))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                if let Some((lh, gold)) = synced {
-                    world.last_hits = lh;
-                    world.hero_gold = gold;
-                }
-                world.pending_private_fx.push((
-                    os,
-                    GameplayFxEvent::LastHitGold {
-                        pos: c_pos,
-                        gold: gold_bounty,
-                    },
-                ));
-            }
-            let eligible_indices: Vec<usize> = world
-                .players
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| {
-                    !p.is_dead
-                        && p.hero_team == src_team
-                        && (p.soldier_pos.distance(c_pos) <= p.hero_xp_gain_radius
-                            || (config.gameplay_rules.last_hitter_always_gets_xp
-                                && src_slot == Some(p.slot_index)))
-                })
-                .map(|(i, _)| i)
-                .collect();
-            if !eligible_indices.is_empty() {
-                let share = xp_bounty / (eligible_indices.len() as u32);
-                let w_inner = &mut *world;
-                for idx in eligible_indices {
-                    let p = &mut w_inner.players[idx];
-                    grant_xp_to_player_slot(p, share, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                }
-            }
+            resolve_creep_death(&mut world, ci, src_slot, src_team, &config, &items_cfg);
         }
     }
     if let Some(ap) = world.players.iter().find(|p| p.slot_index == world.active_slot) {
@@ -29800,7 +29627,7 @@ fn shared_authoritative_react_system(
             weapon_source: None,
         });
     }
-    for (c_idx, owner_slot, _owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_creep_triggers {
+    for (c_idx, owner_slot, owner_team, hit_pt, dmg, root_secs, reveal_secs) in tripwire_creep_triggers {
         if c_idx >= world.creeps.len() || world.creeps[c_idx].is_dead {
             continue;
         }
@@ -29835,27 +29662,7 @@ fn shared_authoritative_react_system(
             world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
             aggro_creep_and_camp_on_hit(&mut world, c_idx, owner_slot, &config);
             if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                world.creeps[c_idx].is_dead = true;
-                world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                let gold_bounty = lane_creep_gold_bounty(
-                    &config,
-                    world.match_elapsed_secs,
-                    world.creeps[c_idx].camp_index.is_none(),
-                    c_stats.gold_bounty,
-                );
-                let xp_bounty = c_stats.xp_bounty;
-                if let Some(o_slot) = owner_slot {
-                    let w_inner = &mut *world;
-                    if let Some(killer) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
-                        killer.last_hits += 1;
-                        killer.hero_gold += gold_bounty;
-                        if killer.soldier_pos.distance(c_pos) <= killer.hero_xp_gain_radius {
-                            grant_xp_to_player_slot(killer, xp_bounty, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                        }
-                    }
-                }
+                resolve_creep_death(&mut world, c_idx, owner_slot, owner_team, &config, &items_cfg);
             }
         }
         world.pending_fx.push(GameplayFxEvent::GrenadeExploded {
@@ -30238,28 +30045,9 @@ fn shared_authoritative_react_system(
                                 &items_cfg,
                             );
                             world.creeps[c_idx].hp = (world.creeps[c_idx].hp - eff_dmg).max(0.0);
+                            aggro_creep_and_camp_on_hit(&mut world, c_idx, col.owner_slot, &config);
                             if world.creeps[c_idx].hp <= 0.0 && !world.creeps[c_idx].is_dead {
-                                world.creeps[c_idx].is_dead = true;
-                                world.creeps[c_idx].anim_state = CreepAnimState::Die;
-                                world.creeps[c_idx].despawn_timer = c_stats.die_despawn_delay_secs;
-                                on_creep_killed_check_roshan(&mut world, c_idx, &config, &items_cfg);
-                                let gold_bounty = lane_creep_gold_bounty(
-                                    &config,
-                                    world.match_elapsed_secs,
-                                    world.creeps[c_idx].camp_index.is_none(),
-                                    c_stats.gold_bounty,
-                                );
-                                let xp_bounty = c_stats.xp_bounty;
-                                if let Some(o_slot) = col.owner_slot {
-                                    let w_inner = &mut *world;
-                                    if let Some(killer) = w_inner.players.iter_mut().find(|p| p.slot_index == o_slot) {
-                                        killer.last_hits += 1;
-                                        killer.hero_gold += gold_bounty;
-                                        if killer.soldier_pos.distance(c_pos) <= killer.hero_xp_gain_radius {
-                                            grant_xp_to_player_slot(killer, xp_bounty, &config, &items_cfg, &mut w_inner.pending_private_fx);
-                                        }
-                                    }
-                                }
+                                resolve_creep_death(&mut world, c_idx, col.owner_slot, col.owner_team, &config, &items_cfg);
                                 host_dead = true;
                             }
                         }
@@ -30698,7 +30486,8 @@ fn shared_authoritative_react_system(
                         continue;
                     }
                     let is_enemy = c.team != world.hero_team;
-                    let is_deniable = c.team == world.hero_team
+                    let is_deniable = !c.is_converted_camp_creep
+                        && c.team == world.hero_team
                         && (c.hp / c.max_hp) <= config.creeps.deny_hp_threshold_ratio;
                     if !is_enemy && !is_deniable {
                         continue;
@@ -31659,6 +31448,139 @@ fn is_creep_blocked_by_obstacle(
     false
 }
 
+/// بررسی سبک (بدون تخصیص حافظه + غربالگری سریع AABB) برای جلوگیری از عبور سربازان از دیواره یا سقوط از لبه زمین‌های مرتفع/گود بدون استفاده از پله
+#[inline]
+fn is_creep_blocked_by_elevation_zone(
+    config: &GameConfig,
+    cur_x: f32,
+    cur_z: f32,
+    next_x: f32,
+    next_z: f32,
+    radius: f32,
+) -> bool {
+    if config.map.elevation_zones.is_empty() {
+        return false;
+    }
+    let stair_margin = radius * 0.65;
+    if is_on_custom_stair_xz(&config.map.custom_stairs, cur_x, cur_z, stair_margin).is_some()
+        || is_on_custom_stair_xz(&config.map.custom_stairs, next_x, next_z, stair_margin).is_some()
+    {
+        return false;
+    }
+    let pad = radius + 0.30;
+    for zone in &config.map.elevation_zones {
+        if zone.vertices.len() < 3 || zone.elevation.abs() <= 0.48 {
+            continue;
+        }
+        // غربالگری سریع AABB (چند مقایسه ساده برای رد کردن ۹۵٪ سربازان دور از این منطقه با هزینه CPU نزدیک به صفر)
+        let mut min_x = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut min_z = f32::MAX;
+        let mut max_z = f32::MIN;
+        for &(vx, vz) in &zone.vertices {
+            if vx < min_x { min_x = vx; }
+            if vx > max_x { max_x = vx; }
+            if vz < min_z { min_z = vz; }
+            if vz > max_z { max_z = vz; }
+        }
+        let cur_near = cur_x >= min_x - pad
+            && cur_x <= max_x + pad
+            && cur_z >= min_z - pad
+            && cur_z <= max_z + pad;
+        let next_near = next_x >= min_x - pad
+            && next_x <= max_x + pad
+            && next_z >= min_z - pad
+            && next_z <= max_z + pad;
+        if !cur_near && !next_near {
+            continue;
+        }
+        let start_inside = point_in_polygon_xz(cur_x, cur_z, &zone.vertices);
+        let (sd_next, _) = polygon_signed_distance_xz(next_x, next_z, &zone.vertices);
+        if start_inside {
+            if sd_next < radius {
+                return true;
+            }
+        } else if sd_next > -radius {
+            return true;
+        }
+    }
+    false
+}
+
+/// قفل نهایی موقعیت سرباز روی همان سمت لبه زمین مرتفع/گود در صورت هل‌دادن یا جابه‌جایی ناگهانی (مشابه منطق هیروها)
+#[inline]
+fn resolve_creep_elevation_zone_penetration(
+    config: &GameConfig,
+    prev_x: f32,
+    prev_z: f32,
+    cur_x: f32,
+    cur_z: f32,
+    radius: f32,
+) -> (f32, f32) {
+    if config.map.elevation_zones.is_empty() {
+        return (cur_x, cur_z);
+    }
+    let stair_margin = radius * 0.65;
+    if is_on_custom_stair_xz(&config.map.custom_stairs, prev_x, prev_z, stair_margin).is_some()
+        || is_on_custom_stair_xz(&config.map.custom_stairs, cur_x, cur_z, stair_margin).is_some()
+    {
+        return (cur_x, cur_z);
+    }
+    let mut px = cur_x;
+    let mut pz = cur_z;
+    let pad = radius + 0.35;
+    for zone in &config.map.elevation_zones {
+        if zone.vertices.len() < 3 || zone.elevation.abs() <= 0.48 {
+            continue;
+        }
+        let mut min_x = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut min_z = f32::MAX;
+        let mut max_z = f32::MIN;
+        for &(vx, vz) in &zone.vertices {
+            if vx < min_x { min_x = vx; }
+            if vx > max_x { max_x = vx; }
+            if vz < min_z { min_z = vz; }
+            if vz > max_z { max_z = vz; }
+        }
+        let prev_near = prev_x >= min_x - pad
+            && prev_x <= max_x + pad
+            && prev_z >= min_z - pad
+            && prev_z <= max_z + pad;
+        let cur_near = px >= min_x - pad
+            && px <= max_x + pad
+            && pz >= min_z - pad
+            && pz <= max_z + pad;
+        if !prev_near && !cur_near {
+            continue;
+        }
+        let start_inside = point_in_polygon_xz(prev_x, prev_z, &zone.vertices);
+        let (sd, outward) = polygon_signed_distance_xz(px, pz, &zone.vertices);
+        if start_inside {
+            if sd < radius {
+                let push = (radius - sd + 0.02).clamp(0.02, 3.0);
+                px -= outward.x * push;
+                pz -= outward.y * push;
+                let (after_sd, _) = polygon_signed_distance_xz(px, pz, &zone.vertices);
+                if after_sd < radius * 0.5 {
+                    px = prev_x;
+                    pz = prev_z;
+                }
+            }
+        } else if sd > -radius {
+            let push = (sd + radius + 0.02).clamp(0.02, 3.0);
+            px += outward.x * push;
+            pz += outward.y * push;
+            let (after_sd, _) = polygon_signed_distance_xz(px, pz, &zone.vertices);
+            if after_sd > -radius * 0.5 {
+                px = prev_x;
+                pz = prev_z;
+            }
+        }
+    }
+    (px, pz)
+}
+
 /// بررسی ایمن‌بودن نقطه برای حرکت سرباز (هم بیرون از پرتگاه رودخانه و هم بیرون از تمام موانع مسیر)
 #[inline]
 fn is_creep_walkable_xz(
@@ -31930,16 +31852,19 @@ fn steer_creep_step_avoiding_river(
     let direct_x = cur_x + dir2.x * step_dist;
     let direct_z = cur_z + dir2.y * step_dist;
     let direct_step_ok =
-        is_creep_walkable_xz(config, dynamic_walls, direct_x, cur_y, direct_z, hitbox_height, margin, obs_radius);
+        is_creep_walkable_xz(config, dynamic_walls, direct_x, cur_y, direct_z, hitbox_height, margin, obs_radius)
+            && !is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, direct_x, direct_z, obs_radius);
+    let direct_look_x = cur_x + dir2.x * lookahead;
+    let direct_look_z = cur_z + dir2.y * lookahead;
     let direct_look_ok = is_creep_walkable_xz(
         config, dynamic_walls,
-        cur_x + dir2.x * lookahead,
+        direct_look_x,
         cur_y,
-        cur_z + dir2.y * lookahead,
+        direct_look_z,
         hitbox_height,
         margin,
         obs_radius,
-    );
+    ) && !is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, direct_look_x, direct_look_z, obs_radius);
 
     // مسیر سریع: در تیک‌هایی که مانع یا پرتگاهی جلو نیست تنها با ۲ چک ساده برمی‌گردد
     if direct_step_ok && direct_look_ok {
@@ -31962,27 +31887,33 @@ fn steer_creep_step_avoiding_river(
         let cand = Vec2::new(dir2.x * c - dir2.y * s, dir2.x * s + dir2.y * c);
         let nx = cur_x + cand.x * step_dist;
         let nz = cur_z + cand.y * step_dist;
-        if !is_creep_walkable_xz(config, dynamic_walls, nx, cur_y, nz, hitbox_height, margin, obs_radius) {
+        if !is_creep_walkable_xz(config, dynamic_walls, nx, cur_y, nz, hitbox_height, margin, obs_radius)
+            || is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, nx, nz, obs_radius)
+        {
             continue;
         }
+        let lx = cur_x + cand.x * lookahead;
+        let lz = cur_z + cand.y * lookahead;
         let look_ok = is_creep_walkable_xz(
             config, dynamic_walls,
-            cur_x + cand.x * lookahead,
+            lx,
             cur_y,
-            cur_z + cand.y * lookahead,
+            lz,
             hitbox_height,
             margin,
             obs_radius,
-        );
+        ) && !is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, lx, lz, obs_radius);
+        let hlx = cur_x + cand.x * (lookahead * 0.5);
+        let hlz = cur_z + cand.y * (lookahead * 0.5);
         let half_look_ok = is_creep_walkable_xz(
             config, dynamic_walls,
-            cur_x + cand.x * (lookahead * 0.5),
+            hlx,
             cur_y,
-            cur_z + cand.y * (lookahead * 0.5),
+            hlz,
             hitbox_height,
             margin,
             obs_radius,
-        );
+        ) && !is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, hlx, hlz, obs_radius);
         let align = cand.dot(dir2);
         let score = align + if look_ok { 0.65 } else if half_look_ok { 0.25 } else { -0.25 };
         if score > best_score {
@@ -32015,7 +31946,9 @@ fn move_creep_xz_with_river_barrier(
     margin: f32,
     obs_radius: f32,
 ) -> (f32, f32, bool) {
-    if is_creep_walkable_xz(config, dynamic_walls, next_x, cur_y, next_z, hitbox_height, margin, obs_radius) {
+    if is_creep_walkable_xz(config, dynamic_walls, next_x, cur_y, next_z, hitbox_height, margin, obs_radius)
+        && !is_creep_blocked_by_elevation_zone(config, cur_x, cur_z, next_x, next_z, obs_radius)
+    {
         return (next_x, next_z, true);
     }
     let delta = Vec2::new(next_x - cur_x, next_z - cur_z);
@@ -32141,6 +32074,7 @@ fn step_lane_creeps_system(
                         polarity_slam_damage: 0.0,
                         polarity_slam_stun_secs: 0.0,
                         polarity_slam_cooldown: 0.0,
+                        is_converted_camp_creep: false,
                     });
                 }
             }
@@ -32270,6 +32204,7 @@ fn step_lane_creeps_system(
                         polarity_slam_damage: 0.0,
                         polarity_slam_stun_secs: 0.0,
                         polarity_slam_cooldown: 0.0,
+                        is_converted_camp_creep: false,
                 });
             }
         }
@@ -33572,7 +33507,17 @@ fn step_lane_creeps_system(
             }
         }
 
-        // ج) هم‌ترازی ارتفاع سرباز با سطح واقعی زمین/رمپ/پل و بستر دره عمیق
+        // ج) هم‌ترازی ارتفاع سرباز با سطح واقعی زمین/رمپ/پل و بستر دره عمیق + قفل لبه‌های زمین مرتفع بدون پله
+        let (ez_x, ez_z) = resolve_creep_elevation_zone_penetration(
+            config,
+            prev_safe_pos.x,
+            prev_safe_pos.z,
+            world.creeps[idx].pos.x,
+            world.creeps[idx].pos.z,
+            c_stats.collider_radius,
+        );
+        world.creeps[idx].pos.x = ez_x;
+        world.creeps[idx].pos.z = ez_z;
         let cx = world.creeps[idx].pos.x;
         let cz = world.creeps[idx].pos.z;
         let canyon_h = canyon_sample_height(&config.map.canyon, cx, cz);
@@ -33611,7 +33556,16 @@ fn step_lane_creeps_system(
             f32::NEG_INFINITY
         };
         if let Some((_ent, hit)) = hit_opt {
-            if hit.normal.y > 0.5 && hit.point.y >= min_safe_ground_y {
+            let on_custom_stair = !config.map.custom_stairs.is_empty()
+                && (is_on_custom_stair_xz(&config.map.custom_stairs, cx, cz, c_stats.collider_radius * 0.75).is_some()
+                    || is_on_custom_stair_xz(&config.map.custom_stairs, prev_safe_pos.x, prev_safe_pos.z, c_stats.collider_radius * 0.75).is_some());
+            let illegal_cliff_jump = !config.map.elevation_zones.is_empty()
+                && !on_custom_stair
+                && (hit.point.y - prev_safe_pos.y).abs() > 0.85;
+            if illegal_cliff_jump {
+                world.creeps[idx].pos = prev_safe_pos;
+                moved = false;
+            } else if hit.normal.y > 0.5 && hit.point.y >= min_safe_ground_y {
                 world.creeps[idx].pos.y = hit.point.y;
             } else if inside_canyon {
                 // جلوگیری قطعی از سقوط به بستر رودخانه؛ ریست وضعیت حرکت تا انیمیشن درجا تکرار نشود

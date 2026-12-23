@@ -454,6 +454,7 @@ enum EditorButtonAction {
     ToggleLanes,
     ToggleRanges,
     ToggleColliders,
+    #[allow(dead_code)]
     ToggleCanyonOverlay,
     CameraPreset(u8),
     Undo,

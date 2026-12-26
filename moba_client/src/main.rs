@@ -353,7 +353,10 @@ fn main() {
         )
         .add_systems(
             PostUpdate,
-            compensate_upper_body_hips_twist_system
+            (
+                compensate_upper_body_hips_twist_system,
+                compensate_remote_upper_body_hips_twist_system,
+            )
                 .after(bevy::app::AnimationSystems)
                 .before(bevy::transform::TransformSystems::Propagate)
                 .run_if(in_state(AppScreenState::InGame)),
@@ -475,6 +478,7 @@ fn main() {
             )
                 .chain()
                 .after(compensate_upper_body_hips_twist_system)
+                .after(compensate_remote_upper_body_hips_twist_system)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(AppScreenState::InGame)),
         )
@@ -2812,10 +2816,7 @@ fn setup_scene(
     // ۵-ب. نقاط Swing روی دره (قرقره معلق در هوا + طناب + حلقه چشمک‌زن دایره‌ای روی دو لبه پرتگاه)
     if !config.map.swing_points.is_empty() {
         let rope_rgb = config.map.swing_points[0].rope_color_rgb;
-        let rope_mesh_handle = meshes.add(Mesh::new(
-            bevy::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::MAIN_WORLD | bevy::asset::RenderAssetUsages::RENDER_WORLD,
-        ));
+        let rope_mesh_handle = meshes.add(build_placeholder_dynamic_mesh());
         let rope_mat = materials.add(StandardMaterial {
             base_color: Color::srgb(rope_rgb.0, rope_rgb.1, rope_rgb.2),
             perceptual_roughness: 0.92,
@@ -4973,10 +4974,9 @@ fn sync_electric_beams_visual_system(
 
     for snap in &render_state.electric_beams {
         if !existing.contains(&snap.id) {
-            let mesh_handle = meshes.add(Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::MAIN_WORLD | bevy::asset::RenderAssetUsages::RENDER_WORLD,
-            ));
+            let mut init_mesh = build_placeholder_dynamic_mesh();
+            let init_visible = populate_electric_beam_mesh(&mut init_mesh, snap, t_sec);
+            let mesh_handle = meshes.add(init_mesh);
             if snap.is_flame {
                 let flame_mat = flame_materials.add(FlameBeamMaterial {
                     uniforms: FlameBeamUniforms {
@@ -5023,7 +5023,7 @@ fn sync_electric_beams_visual_system(
                     Mesh3d(mesh_handle),
                     MeshMaterial3d(flame_mat),
                     Transform::IDENTITY,
-                    Visibility::Hidden,
+                    if init_visible { Visibility::Visible } else { Visibility::Hidden },
                     NotShadowCaster,
                 ));
             } else {
@@ -5047,12 +5047,125 @@ fn sync_electric_beams_visual_system(
                     Mesh3d(mesh_handle),
                     MeshMaterial3d(mat),
                     Transform::IDENTITY,
-                    Visibility::Hidden,
+                    if init_visible { Visibility::Visible } else { Visibility::Hidden },
                     NotShadowCaster,
                 ));
             }
         }
     }
+}
+
+/// مش پویا با یک مثلث دژنره معتبر تا `bevy_render::mesh::allocator` هرگز اخطار مش بدون راس (0 vertices) ندهد
+fn build_placeholder_dynamic_mesh() -> Mesh {
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::MAIN_WORLD | bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+    );
+    mesh.insert_indices(bevy::mesh::Indices::U32(vec![0, 1, 2]));
+    mesh
+}
+
+fn populate_electric_beam_mesh(
+    mesh: &mut Mesh,
+    snap: &moba_shared::ElectricBeamSnapshot,
+    t_sec: f32,
+) -> bool {
+    let chord = snap.end_pos - snap.start_pos;
+    let len = chord.length();
+    if len < 0.05 {
+        return false;
+    }
+    let dir = chord / len;
+    let mut side = dir.cross(Vec3::Y).normalize_or_zero();
+    if side == Vec3::ZERO {
+        side = Vec3::X;
+    }
+    let up_p = side.cross(dir).normalize_or_zero();
+
+    let segs: usize = if snap.is_flame { 18 } else { 14 };
+    let sides: usize = if snap.is_flame { 12 } else { 5 };
+    let mut spine = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let u = i as f32 / segs as f32;
+        let base = snap.start_pos.lerp(snap.end_pos, u);
+        let env = (u * std::f32::consts::PI).sin();
+        let jitter = if snap.is_flame {
+            let w1 = (u * 8.5 - t_sec * 18.0 + snap.id as f32 * 2.1).sin();
+            let w2 = (u * 11.0 - t_sec * 14.0).cos();
+            (side * w1 + up_p * (w2 + 0.25)) * (0.28 * u.sqrt())
+        } else {
+            let j1 = (u * 23.0 + t_sec * 65.0 + snap.id as f32 * 3.1).sin();
+            let j2 = (u * 31.0 - t_sec * 52.0 + snap.id as f32 * 1.7).cos();
+            (side * j1 + up_p * j2) * (0.28 * env)
+        };
+        spine.push(base + jitter);
+    }
+
+    let mut positions = Vec::with_capacity((segs + 1) * sides);
+    let mut normals = Vec::with_capacity((segs + 1) * sides);
+    let mut uvs = Vec::with_capacity((segs + 1) * sides);
+    let mut indices = Vec::with_capacity(segs * sides * 6);
+    for (i, &p) in spine.iter().enumerate() {
+        let v_coord = i as f32 / segs as f32;
+        let tang = if i == 0 {
+            (spine[1] - spine[0]).normalize_or_zero()
+        } else if i == segs {
+            (spine[segs] - spine[segs - 1]).normalize_or_zero()
+        } else {
+            (spine[i + 1] - spine[i - 1]).normalize_or_zero()
+        };
+        let td = if tang == Vec3::ZERO { dir } else { tang };
+        let mut n1 = td.cross(Vec3::Y).normalize_or_zero();
+        if n1 == Vec3::ZERO {
+            n1 = Vec3::X;
+        }
+        let n2 = n1.cross(td).normalize_or_zero();
+        for s in 0..sides {
+            let u_coord = s as f32 / sides as f32;
+            let ang = u_coord * std::f32::consts::TAU;
+            let norm = (n1 * ang.cos() + n2 * ang.sin()).normalize_or_zero();
+            let r_here = if snap.is_flame {
+                0.06 + v_coord.powf(0.82) * 0.52
+            } else {
+                0.055
+            };
+            let v = p + norm * r_here;
+            positions.push([v.x, v.y, v.z]);
+            normals.push([norm.x, norm.y, norm.z]);
+            uvs.push([u_coord, v_coord]);
+        }
+    }
+    for i in 0..segs {
+        let ra = (i * sides) as u32;
+        let rb = ((i + 1) * sides) as u32;
+        for s in 0..sides {
+            let sn = ((s + 1) % sides) as u32;
+            let su = s as u32;
+            indices.push(ra + su);
+            indices.push(rb + su);
+            indices.push(rb + sn);
+            indices.push(ra + su);
+            indices.push(rb + sn);
+            indices.push(ra + sn);
+        }
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -12979,6 +13092,22 @@ struct RemotePlayerVisual {
     prev_pos: Vec3,
     smoothed_ground_speed_xz: f32,
     two_handed_active: bool,
+    traversal_active: bool,
+}
+
+#[derive(Component)]
+struct RemoteHipsBone {
+    root_entity: Entity,
+}
+
+#[derive(Component)]
+struct RemoteUpperHipsRef {
+    root_entity: Entity,
+}
+
+#[derive(Component)]
+struct RemoteSpineRootBone {
+    root_entity: Entity,
 }
 
 #[derive(Component)]
@@ -16049,7 +16178,8 @@ struct RemoteHierarchyParams<'w, 's> {
     children_query: Query<'w, 's, &'static Children>,
     names_query: Query<'w, 's, &'static Name>,
     parents_query: Query<'w, 's, &'static ChildOf>,
-    target_query: Query<'w, 's, (Entity, &'static mut AnimatedBy)>,
+    upper_hips_ref_query: Query<'w, 's, (&'static RemoteUpperHipsRef, &'static AnimationTargetId, &'static AnimatedBy)>,
+    target_query: Query<'w, 's, (Entity, &'static mut AnimatedBy, Option<&'static AnimationTargetId>), Without<RemoteUpperHipsRef>>,
     anim_player_check_query: Query<'w, 's, (Option<&'static AnimationGraphHandle>, Option<&'static RemoteLowerAnimPlayer>), With<AnimationPlayer>>,
     hand_query: Query<'w, 's, (Entity, &'static Name), Without<RemoteWeaponAttached>>,
 }
@@ -16281,11 +16411,56 @@ fn sync_remote_players_system(
                         };
                         let _ = existing_upper_ent;
 
-                        for (bone_ent, mut animated_by) in &mut hier.target_query {
-                            if animated_by.0 == lower_desc
-                                && is_upper_body_in_hierarchy(bone_ent, &hier.names_query, &hier.parents_query)
-                            {
-                                animated_by.0 = upper_ent;
+                        for (bone_ent, mut animated_by, target_id_opt) in &mut hier.target_query {
+                            if animated_by.0 == lower_desc {
+                                if let Ok(bname) = hier.names_query.get(bone_ent) {
+                                    let ln = bname.as_str().to_lowercase();
+                                    if ln.contains("hips") || ln.contains("pelvis") {
+                                        commands.entity(bone_ent).insert(RemoteHipsBone {
+                                            root_entity: root_ent,
+                                        });
+                                        if let Some(&hips_target_id) = target_id_opt {
+                                            let has_ref = hier.upper_hips_ref_query.iter().any(|(r, tid, ab)| {
+                                                r.root_entity == root_ent
+                                                    && *tid == hips_target_id
+                                                    && ab.0 == upper_ent
+                                            });
+                                            if !has_ref {
+                                                let ref_ent = commands
+                                                    .spawn((
+                                                        RemoteUpperHipsRef {
+                                                            root_entity: root_ent,
+                                                        },
+                                                        hips_target_id,
+                                                        AnimatedBy(upper_ent),
+                                                        Transform::IDENTITY,
+                                                    ))
+                                                    .id();
+                                                commands.entity(root_ent).add_child(ref_ent);
+                                            }
+                                        }
+                                    }
+                                }
+                                if is_upper_body_in_hierarchy(bone_ent, &hier.names_query, &hier.parents_query) {
+                                    animated_by.0 = upper_ent;
+                                    let parent_is_upper = hier
+                                        .parents_query
+                                        .get(bone_ent)
+                                        .ok()
+                                        .map(|pr| {
+                                            is_upper_body_in_hierarchy(
+                                                pr.parent(),
+                                                &hier.names_query,
+                                                &hier.parents_query,
+                                            )
+                                        })
+                                        .unwrap_or(false);
+                                    if !parent_is_upper {
+                                        commands.entity(bone_ent).insert(RemoteSpineRootBone {
+                                            root_entity: root_ent,
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
@@ -16317,11 +16492,20 @@ fn sync_remote_players_system(
                         }
                     }
 
-                    // پخش تمام انیمیشن‌های بالاتنه و پایین‌تنه با AnimationTransitions و خوداصلاحی در صورت توقف
+                    // پخش تمام انیمیشن‌های بالاتنه و پایین‌تنه دقیقاً هم‌رفتار با هیروی محلی (با هم‌فازی بالاتنه و پایین‌تنه)
+                    vis_comp.traversal_active = rp.traversal_anim.is_some();
+                    let standing_aim_full_body = !rp.is_dead
+                        && rp.traversal_anim.is_none()
+                        && rp.current_locomotion == "idle"
+                        && rp.upper_anim.as_deref() == Some("rifle_aiming_idle")
+                        && rp.active_weapon != ActiveWeaponSlot::Pistol;
+
                     let desired_lower = if rp.is_dead {
                         rp.death_anim.clone()
                     } else if let Some(ref trav) = rp.traversal_anim {
                         trav.clone()
+                    } else if standing_aim_full_body {
+                        "rifle_aiming_idle".to_string()
                     } else {
                         rp.current_locomotion.clone()
                     };
@@ -16336,20 +16520,40 @@ fn sync_remote_players_system(
                         rp.current_locomotion.clone()
                     };
 
-                    let is_looping_lower = !rp.is_dead && rp.traversal_anim.is_none();
+                    let is_looping_trav = rp.traversal_anim.as_deref() == Some("fall");
+                    let is_looping_lower = !rp.is_dead && (rp.traversal_anim.is_none() || is_looping_trav);
                     let lower_is_paused = desired_lower.ends_with("_paused");
                     let lower_clip_name = desired_lower.strip_suffix("_paused").unwrap_or(&desired_lower);
-                    let lower_node = assets.get_or_fallback(lower_clip_name, "idle");
-                    let remote_lower_blend = Duration::from_millis(res.config.animations.remote_lower_blend_ms);
-                    let remote_upper_blend = Duration::from_millis(res.config.animations.remote_upper_blend_ms);
+                    let lower_fallback = if lower_clip_name == "swimming" {
+                        "walk_forward"
+                    } else if lower_clip_name.starts_with("climbing_") {
+                        "freehang_climb"
+                    } else {
+                        "idle"
+                    };
+                    let lower_node = assets.get_or_fallback(lower_clip_name, lower_fallback);
+                    let mut synced_lower_seek_opt: Option<f32> = None;
+
                     for (lp, mut player, mut trans) in &mut lower_query {
                         if lp.slot_index == rp.slot_index {
+                            let prev_fam = locomotion_family_key(&vis_comp.last_lower);
+                            let next_fam = locomotion_family_key(lower_clip_name);
+                            let lower_blend = if rp.is_dead {
+                                Duration::from_millis(res.config.animations.death_blend_ms)
+                            } else if rp.traversal_anim.is_some() {
+                                Duration::from_millis(res.config.animations.traversal_blend_ms)
+                            } else if standing_aim_full_body {
+                                Duration::from_millis(res.config.animations.firing_blend_ms)
+                            } else if prev_fam != 0 && prev_fam == next_fam {
+                                Duration::from_millis(res.config.animations.locomotion_dir_blend_ms)
+                            } else {
+                                Duration::from_millis(res.config.animations.locomotion_stance_blend_ms)
+                            };
+
                             if vis_comp.last_lower != desired_lower
                                 || (is_looping_lower && !player.is_playing_animation(lower_node))
                             {
-                                let prev_fam = locomotion_family_key(&vis_comp.last_lower);
-                                let next_fam = locomotion_family_key(lower_clip_name);
-                                let synced_phase = if prev_fam != 0 && next_fam != 0 {
+                                let synced_phase = if !rp.is_dead && rp.traversal_anim.is_none() && prev_fam != 0 && next_fam != 0 {
                                     assets.nodes.get(&vis_comp.last_lower).and_then(|&prev_node| {
                                         let prev_seek = player.animation(prev_node)?.seek_time();
                                         let prev_dur = assets.durations.get(&vis_comp.last_lower).copied()?;
@@ -16362,12 +16566,12 @@ fn sync_remote_players_system(
                                 } else {
                                     None
                                 };
-                                let active = trans.play(&mut player, lower_node, remote_lower_blend);
+                                let active = trans.play(&mut player, lower_node, lower_blend);
                                 if lower_is_paused {
                                     active.set_speed(0.0);
                                 } else if lower_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
-                                } else {
+                                } else if !rp.is_dead && rp.traversal_anim.is_none() {
                                     let spd = res.config.compute_locomotion_anim_speed(
                                         lower_clip_name,
                                         vis_comp.smoothed_ground_speed_xz,
@@ -16378,6 +16582,9 @@ fn sync_remote_players_system(
                                 }
                                 if is_looping_lower {
                                     active.repeat();
+                                } else {
+                                    active.set_repeat(bevy::animation::RepeatAnimation::Never);
+                                    active.replay();
                                 }
                                 if let Some(phase) = synced_phase {
                                     if let Some(&next_dur) = assets.durations.get(lower_clip_name) {
@@ -16390,6 +16597,7 @@ fn sync_remote_players_system(
                             } else if !lower_is_paused
                                 && !lower_clip_name.starts_with("climbing_")
                                 && is_looping_lower
+                                && rp.traversal_anim.is_none()
                             {
                                 if let Some(active) = player.animation_mut(lower_node) {
                                     let spd = res.config.compute_locomotion_anim_speed(
@@ -16401,23 +16609,55 @@ fn sync_remote_players_system(
                                     active.set_speed(spd);
                                 }
                             }
+                            synced_lower_seek_opt = player.animation(lower_node).map(|a| a.seek_time());
                         }
                     }
 
+                    let is_same_full_body = desired_upper == desired_lower;
                     let is_looping_upper = !rp.is_dead
-                        && rp.traversal_anim.is_none()
-                        && (rp.upper_anim.is_none()
-                            || rp.upper_anim.as_deref() == Some("pistol_run")
-                            || rp.upper_anim.as_deref() == Some("rifle_aiming_idle"));
+                        && (is_looping_trav
+                            || (rp.traversal_anim.is_none()
+                                && (rp.upper_anim.is_none()
+                                    || rp.upper_anim.as_deref() == Some("pistol_run")
+                                    || rp.upper_anim.as_deref() == Some("rifle_aiming_idle"))));
                     let upper_is_paused = desired_upper.ends_with("_paused");
                     let upper_clip_name = desired_upper.strip_suffix("_paused").unwrap_or(&desired_upper);
-                    let upper_node = assets.get_or_fallback(upper_clip_name, "idle");
+                    let upper_fallback = if upper_clip_name == "swimming" {
+                        "walk_forward"
+                    } else if upper_clip_name.starts_with("climbing_") {
+                        "freehang_climb"
+                    } else if upper_clip_name == "pistol_run" {
+                        "rifle_aiming_idle"
+                    } else {
+                        "idle"
+                    };
+                    let upper_node = assets.get_or_fallback(upper_clip_name, upper_fallback);
                     for (up, mut player, mut trans) in &mut upper_query {
                         if up.slot_index == rp.slot_index {
+                            let prev_fam = locomotion_family_key(&vis_comp.last_upper);
+                            let next_fam = locomotion_family_key(upper_clip_name);
+                            let upper_blend = if rp.is_dead {
+                                Duration::from_millis(res.config.animations.death_blend_ms)
+                            } else if rp.traversal_anim.is_some() {
+                                Duration::from_millis(res.config.animations.traversal_blend_ms)
+                            } else if desired_upper == "toss_grenade" {
+                                Duration::from_millis(res.config.animations.grenade_blend_ms)
+                            } else if desired_upper == "reloading" {
+                                Duration::from_millis(res.config.animations.reload_blend_ms)
+                            } else if desired_upper == "rifle_aiming_idle" {
+                                Duration::from_millis(res.config.animations.firing_blend_ms)
+                            } else if prev_fam != 0 && prev_fam == next_fam {
+                                Duration::from_millis(res.config.animations.locomotion_dir_blend_ms)
+                            } else if is_same_full_body {
+                                Duration::from_millis(res.config.animations.locomotion_stance_blend_ms)
+                            } else {
+                                Duration::from_millis(res.config.animations.remote_upper_blend_ms)
+                            };
+
                             if vis_comp.last_upper != desired_upper
                                 || (is_looping_upper && !player.is_playing_animation(upper_node))
                             {
-                                let active = trans.play(&mut player, upper_node, remote_upper_blend);
+                                let active = trans.play(&mut player, upper_node, upper_blend);
                                 if desired_upper == "toss_grenade" {
                                     let throw_dur = rp.grenade_throw_duration_secs.max(0.05);
                                     let clip_dur = assets.durations.get("toss_grenade").copied().unwrap_or(throw_dur);
@@ -16427,7 +16667,7 @@ fn sync_remote_players_system(
                                     active.set_speed(0.0);
                                 } else if upper_clip_name.starts_with("climbing_") {
                                     active.set_speed(res.config.hero_by_id(&rp.hero_id).wall_climb.anim_speed_scale);
-                                } else if is_looping_upper {
+                                } else if is_looping_upper && rp.traversal_anim.is_none() {
                                     let spd = res.config.compute_locomotion_anim_speed(
                                         upper_clip_name,
                                         vis_comp.smoothed_ground_speed_xz,
@@ -16438,11 +16678,20 @@ fn sync_remote_players_system(
                                 }
                                 if is_looping_upper {
                                     active.repeat();
+                                } else {
+                                    active.set_repeat(bevy::animation::RepeatAnimation::Never);
+                                    active.replay();
+                                }
+                                if is_same_full_body {
+                                    if let Some(lower_seek) = synced_lower_seek_opt {
+                                        active.seek_to(lower_seek);
+                                    }
                                 }
                                 vis_comp.last_upper = desired_upper.clone();
                             } else if !upper_is_paused
                                 && !upper_clip_name.starts_with("climbing_")
                                 && is_looping_upper
+                                && rp.traversal_anim.is_none()
                             {
                                 if let Some(active) = player.animation_mut(upper_node) {
                                     let spd = res.config.compute_locomotion_anim_speed(
@@ -16452,6 +16701,13 @@ fn sync_remote_players_system(
                                         rp.hero_scale,
                                     );
                                     active.set_speed(spd);
+                                    if is_same_full_body {
+                                        if let Some(lower_seek) = synced_lower_seek_opt {
+                                            if (active.seek_time() - lower_seek).abs() > 0.025 {
+                                                active.seek_to(lower_seek);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -16471,6 +16727,7 @@ fn sync_remote_players_system(
                     prev_pos: rp.pos,
                     smoothed_ground_speed_xz: 0.0,
                     two_handed_active: rp.weapon_kind != WeaponKind::Pistol,
+                    traversal_active: rp.traversal_anim.is_some(),
                 },
                 WorldAssetRoot(gltf_scene),
                 Transform::from_translation(rp.pos).with_scale(Vec3::splat(rp.hero_scale)),
@@ -21304,6 +21561,89 @@ fn compensate_upper_body_hips_twist_system(
         let model_pitch = Quat::from_rotation_x(-render_state.smoothed_aim_pitch);
         let local_pitch = q_spine_parent_model.inverse() * model_pitch * q_spine_parent_model;
         spine_tf.rotation = local_pitch * spine_tf.rotation;
+    }
+}
+
+fn model_space_rot_to_root(
+    start_entity: Entity,
+    stop_root: Entity,
+    parents_q: &Query<&ChildOf>,
+    tf_q: &Query<&Transform, Without<RemoteSpineRootBone>>,
+) -> Quat {
+    let mut acc = Quat::IDENTITY;
+    let mut cur = start_entity;
+    for _ in 0..32 {
+        if cur == stop_root {
+            break;
+        }
+        if let Ok(tf) = tf_q.get(cur) {
+            acc = tf.rotation * acc;
+        }
+        if let Ok(parent) = parents_q.get(cur) {
+            cur = parent.parent();
+        } else {
+            break;
+        }
+    }
+    acc
+}
+
+/// جبران دقیق چرخش لگن برای تمام هم‌تیمی‌ها و دشمن‌ها هنگام پخش هم‌زمان انیمیشن بالاتنه و پایین‌تنه (یکسان با هیروی محلی)
+fn compensate_remote_upper_body_hips_twist_system(
+    match_flow: Res<ClientMatchFlow>,
+    vis_q: Query<&RemotePlayerVisual>,
+    parents_q: Query<&ChildOf>,
+    hips_q: Query<(Entity, &RemoteHipsBone), Without<RemoteSpineRootBone>>,
+    upper_hips_ref_q: Query<(&RemoteUpperHipsRef, &Transform), Without<RemoteSpineRootBone>>,
+    tf_q: Query<&Transform, Without<RemoteSpineRootBone>>,
+    mut spine_q: Query<
+        (Entity, &RemoteSpineRootBone, &mut Transform),
+        (Without<RemoteHipsBone>, Without<RemoteUpperHipsRef>),
+    >,
+) {
+    if !match_flow.is_in_game() {
+        return;
+    }
+    for (spine_ent, spine_marker, mut spine_tf) in &mut spine_q {
+        let root_ent = spine_marker.root_entity;
+        let Ok(vis) = vis_q.get(root_ent) else {
+            continue;
+        };
+        if vis.traversal_active
+            || vis.last_upper.is_empty()
+            || vis.last_upper == vis.last_lower
+        {
+            continue;
+        }
+        let Some((hips_ent, _)) = hips_q.iter().find(|(_, h)| h.root_entity == root_ent) else {
+            continue;
+        };
+        let Some((_, upper_hips_ref_tf)) = upper_hips_ref_q
+            .iter()
+            .find(|(r, _)| r.root_entity == root_ent)
+        else {
+            continue;
+        };
+
+        let q_hips_model = model_space_rot_to_root(hips_ent, root_ent, &parents_q, &tf_q);
+        let q_spine_parent_model = if let Ok(parent) = parents_q.get(spine_ent) {
+            model_space_rot_to_root(parent.parent(), root_ent, &parents_q, &tf_q)
+        } else {
+            q_hips_model
+        };
+        let q_hips_parent_model = if let Ok(parent) = parents_q.get(hips_ent) {
+            model_space_rot_to_root(parent.parent(), root_ent, &parents_q, &tf_q)
+        } else {
+            Quat::IDENTITY
+        };
+        let q_hips_upper_model = (q_hips_parent_model * upper_hips_ref_tf.rotation).normalize();
+        let mut delta_rot = q_hips_upper_model * q_hips_model.inverse();
+        if delta_rot.w < 0.0 {
+            delta_rot = -delta_rot;
+        }
+        let local_full_comp =
+            q_spine_parent_model.inverse() * delta_rot * q_spine_parent_model;
+        spine_tf.rotation = (local_full_comp * spine_tf.rotation).normalize();
     }
 }
 

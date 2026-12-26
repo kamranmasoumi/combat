@@ -15999,20 +15999,7 @@ impl AuthoritativeWorldState {
                 } else {
                     None
                 };
-                let in_deep_water_loco = p.current_locomotion == "swimming"
-                    || p.current_locomotion == "treading_water";
-                let is_climb_loco = p.current_locomotion.starts_with("climbing_");
-                let upper_anim = if p.grenade_elapsed_and_duration.is_some() {
-                    Some("toss_grenade".to_string())
-                } else if p.reload_remaining.is_some() {
-                    Some("reloading".to_string())
-                } else if in_deep_water_loco || is_climb_loco {
-                    None
-                } else if p.active_weapon == ActiveWeaponSlot::Pistol {
-                    Some("pistol_run".to_string())
-                } else {
-                    Some("rifle_aiming_idle".to_string())
-                };
+                let upper_anim = compute_remote_upper_anim(p, config);
                 snap.other_players.push(RemotePlayerSnapshot {
                     slot_index: p.slot_index,
                     team: p.hero_team,
@@ -16597,20 +16584,7 @@ impl AuthoritativeWorldState {
             } else {
                 None
             };
-            let in_deep_water_loco = p.current_locomotion == "swimming"
-                || p.current_locomotion == "treading_water";
-            let is_climb_loco = p.current_locomotion.starts_with("climbing_");
-            let upper_anim = if p.grenade_elapsed_and_duration.is_some() {
-                Some("toss_grenade".to_string())
-            } else if p.reload_remaining.is_some() {
-                Some("reloading".to_string())
-            } else if in_deep_water_loco || is_climb_loco {
-                None
-            } else if p.active_weapon == ActiveWeaponSlot::Pistol {
-                Some("pistol_run".to_string())
-            } else {
-                Some("rifle_aiming_idle".to_string())
-            };
+            let upper_anim = compute_remote_upper_anim(p, config);
             others.push(RemotePlayerSnapshot {
                 slot_index: p.slot_index,
                 team: p.hero_team,
@@ -18494,6 +18468,40 @@ pub fn record_hero_assist_contribution(
         now,
         window,
     );
+}
+
+/// محاسبه دقیق انیمیشن بالاتنه برای هم‌تیمی‌ها و دشمن‌ها (کاملاً یکسان با هیروی محلی در کلاینت)
+pub fn compute_remote_upper_anim(p: &PlayerSlotState, config: &GameConfig) -> Option<String> {
+    let in_deep_water_loco = p.current_locomotion == "swimming"
+        || p.current_locomotion == "treading_water";
+    let is_climb_loco = p.current_locomotion.starts_with("climbing_");
+    if p.grenade_elapsed_and_duration.is_some() {
+        Some("toss_grenade".to_string())
+    } else if p.reload_remaining.is_some() {
+        Some("reloading".to_string())
+    } else if in_deep_water_loco || is_climb_loco {
+        None
+    } else if p.firing_anim_remaining.is_some() {
+        if p.active_weapon == ActiveWeaponSlot::Pistol {
+            Some("pistol_run".to_string())
+        } else {
+            Some("rifle_aiming_idle".to_string())
+        }
+    } else if p.active_weapon == ActiveWeaponSlot::Pistol {
+        Some("pistol_run".to_string())
+    } else {
+        let is_running_loco = p.current_locomotion.starts_with("run_");
+        let run_upper_cfg = config
+            .hero_by_id(&p.hero_id)
+            .weapon_models
+            .run_upper_anim
+            .as_str();
+        if is_running_loco && run_upper_cfg != "same" {
+            Some(run_upper_cfg.to_string())
+        } else {
+            None
+        }
+    }
 }
 
 pub fn grant_xp_to_player_slot(

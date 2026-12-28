@@ -29,7 +29,7 @@ use bevy::window::{CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, 
 use moba_shared::{
     WeatherKind,
     ancient_physics_bundle, barracks_physics_bundle, center_bridge_physics_bundle, is_point_in_roshan_pit_circle, roshan_pit_collider_transform, roshan_pit_physics_bundles, create_shared_renet_client,
-    custom_stair_physics_bundle, entrance_stair_physics_bundle, grenade_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
+    custom_stair_physics_bundle, entrance_stair_physics_bundle, ground_physics_bundle, lane_segment_physics_bundle,
     mountain_physics_bundle, obstacle_physics_bundle,
     particle_physics_bundle, ramp_physics_bundle,
     target_physics_bundle,
@@ -683,6 +683,9 @@ struct NetworkGrenadeVisual {
     aura_mat: Handle<vfx_client::GrenadeAuraMaterial>,
     trail_accum: f32,
     pulse_accum: f32,
+    server_pos: Vec3,
+    server_rot: Quat,
+    visual_offset: Vec3,
 }
 
 #[derive(Component)]
@@ -844,9 +847,9 @@ struct CameraShake {
 
 const MINIMAP_MARGIN_PX: f32 = 16.0;
 const MINIMAP_WIDTH_PX: f32 = 340.0;
-const MINIMAP_HEIGHT_PX: f32 = 160.0;
+const MINIMAP_HEIGHT_PX: f32 = 205.0;
 const MINIMAP_TEX_W: u32 = 680;
-const MINIMAP_TEX_H: u32 = 320;
+const MINIMAP_TEX_H: u32 = 410;
 
 #[derive(Resource, Default)]
 struct CameraControlState {
@@ -861,8 +864,53 @@ struct CameraControlState {
     smoothed_focus: Option<Vec3>,
 }
 
+#[derive(Resource, Clone)]
+struct MinimapAssetHandles {
+    ally_arrow: Handle<Image>,
+    enemy_arrow: Handle<Image>,
+    camp_triangle: Handle<Image>,
+    roshan_icon: Handle<Image>,
+    raw_portraits: HashMap<String, Handle<Image>>,
+    circular_portraits: HashMap<String, Handle<Image>>,
+}
+
 #[derive(Component)]
 struct MinimapSoldierDot;
+
+#[derive(Component)]
+struct MinimapSoldierPortrait;
+
+#[derive(Component)]
+struct MinimapSoldierArrow;
+
+#[derive(Component)]
+struct MinimapRemoteHeroArrow {
+    slot_index: usize,
+}
+
+#[derive(Component)]
+struct MinimapRemoteHeroPortrait {
+    hero_id: String,
+    baked: bool,
+}
+
+#[derive(Component)]
+struct MinimapTurretIcon {
+    index: usize,
+    team: TeamId,
+}
+
+#[derive(Component)]
+struct MinimapBarracksIcon {
+    index: usize,
+    team: TeamId,
+}
+
+#[derive(Component)]
+struct MinimapAncientIcon {
+    index: usize,
+    team: TeamId,
+}
 
 #[derive(Component)]
 struct MinimapTargetDot {
@@ -3472,10 +3520,27 @@ fn setup_scene(
     });
     commands.insert_resource(fow_state);
 
-    // ۱۷. ساخت تکسچر دقیق مینی‌مپ از تمام مسیرها و آبجکت‌های نقشه و نمایش آن در پایین سمت راست
+    // ۱۷. ساخت تکسچر دقیق مینی‌مپ + آیکون‌های Dota 2 (فلش جهت‌دار هیروها، کمپ‌ها و روشان) و نمایش در پایین سمت راست
     let minimap_image = bake_minimap_image(&config);
     let minimap_handle = images.add(minimap_image);
-    spawn_minimap_ui(&mut commands, &config, minimap_handle, fog_handle);
+    let minimap_assets = MinimapAssetHandles {
+        ally_arrow: images.add(bake_minimap_hero_arrow_image(
+            [36, 242, 72],
+            [150, 255, 165],
+            [6, 28, 10],
+        )),
+        enemy_arrow: images.add(bake_minimap_hero_arrow_image(
+            [250, 42, 42],
+            [255, 145, 130],
+            [34, 6, 6],
+        )),
+        camp_triangle: images.add(bake_minimap_camp_triangle_image()),
+        roshan_icon: images.add(bake_minimap_roshan_icon_image()),
+        raw_portraits: HashMap::new(),
+        circular_portraits: HashMap::new(),
+    };
+    commands.insert_resource(minimap_assets.clone());
+    spawn_minimap_ui(&mut commands, &config, minimap_handle, fog_handle, &minimap_assets);
     spawn_hero_hud_ui(&mut commands);
     spawn_top_match_hud_ui(&mut commands);
     spawn_hero_kill_feed_ui(&mut commands);
@@ -7292,8 +7357,16 @@ fn client_receive_snapshot_and_sync_system(
 
         for (entity, mut vis, mut tf, mut vel) in &mut grenade_query {
             if let Some(g_snap) = grenade_map.get(&vis.server_id) {
-                tf.translation = g_snap.translation;
-                tf.rotation = g_snap.rotation;
+                let err = tf.translation - g_snap.translation;
+                vis.server_pos = g_snap.translation;
+                vis.server_rot = g_snap.rotation;
+                if err.length_squared() <= 9.0 {
+                    vis.visual_offset = err;
+                } else {
+                    vis.visual_offset = Vec3::ZERO;
+                    tf.translation = g_snap.translation;
+                    tf.rotation = g_snap.rotation;
+                }
                 tf.scale = Vec3::splat(g_snap.visual_scale);
                 vel.linear = g_snap.linear_velocity;
                 vel.angular = g_snap.angular_velocity;
@@ -7340,32 +7413,19 @@ fn client_receive_snapshot_and_sync_system(
                     unlit: true,
                     ..default()
                 });
-                let mut g_bundle = grenade_physics_bundle(
-                    &config,
-                    g_snap.id,
-                    g_snap.kind,
-                    0,
-                    g_snap.owner_team,
-                    1.5,
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    g_snap.max_hits,
-                    r * g_snap.visual_scale,
-                    g_snap.visual_scale,
-                    0.0,
-                    g_snap.translation,
-                    g_snap.rotation,
-                    g_snap.linear_velocity,
-                    g_snap.angular_velocity,
-                );
-                g_bundle.6.scale = Vec3::splat(g_snap.visual_scale);
                 commands
                     .spawn((
                         Mesh3d(fx_res.shared_fx.grenade_mesh.clone()),
                         MeshMaterial3d(body_mat.clone()),
+                        Transform {
+                            translation: g_snap.translation,
+                            rotation: g_snap.rotation,
+                            scale: Vec3::splat(g_snap.visual_scale),
+                        },
+                        Velocity {
+                            linear: g_snap.linear_velocity,
+                            angular: g_snap.angular_velocity,
+                        },
                         NetworkGrenadeVisual {
                             server_id: g_snap.id,
                             kind: g_snap.kind,
@@ -7378,8 +7438,10 @@ fn client_receive_snapshot_and_sync_system(
                             aura_mat: aura_mat.clone(),
                             trail_accum: 0.0,
                             pulse_accum: 0.14,
+                            server_pos: g_snap.translation,
+                            server_rot: g_snap.rotation,
+                            visual_offset: Vec3::ZERO,
                         },
-                        g_bundle,
                     ))
                     .with_children(|g| {
                         // Additive HDR pulsing energy halo shell around the grenade
@@ -7584,7 +7646,7 @@ fn client_receive_snapshot_and_sync_system(
         );
     }
 
-    if !received_snap_this_frame {
+    {
         let spec_paused = hud_sync
             .spectator
             .playback
@@ -7602,17 +7664,50 @@ fn client_receive_snapshot_and_sync_system(
         };
         if !spec_paused && hud_sync.pause_state.0.phase == PausePhase::Running {
             let dt = time.delta_secs().min(0.05) * speed_mult;
-            let decay = (-16.0 * dt).exp();
-            for (_, mut vis, mut tf, _) in &mut bullet_query {
-                let prev_blend = vis.visual_offset_blend;
-                if prev_blend > 0.0 {
-                    vis.visual_offset_blend *= decay;
-                    if vis.visual_offset_blend < 0.005 {
-                        vis.visual_offset_blend = 0.0;
+            if !received_snap_this_frame {
+                let decay = (-16.0 * dt).exp();
+                for (_, mut vis, mut tf, _) in &mut bullet_query {
+                    let prev_blend = vis.visual_offset_blend;
+                    if prev_blend > 0.0 {
+                        vis.visual_offset_blend *= decay;
+                        if vis.visual_offset_blend < 0.005 {
+                            vis.visual_offset_blend = 0.0;
+                        }
+                        tf.translation += vis.visual_offset * (vis.visual_offset_blend - prev_blend);
                     }
-                    tf.translation += vis.visual_offset * (vis.visual_offset_blend - prev_blend);
+                    tf.translation += vis.velocity * dt;
                 }
-                tf.translation += vis.velocity * dt;
+            }
+            // حرکت کاملاً نرم و پیوسته نارنجک‌ها با نرخ فریم نمایشگر (برون‌یابی بالستیک + میرایی خطای شبکه)
+            let g_y = config.physics.gravity_y * config.physics.grenade_gravity_scale;
+            let lin_damp = (1.0 - config.physics.grenade_linear_damping * dt).clamp(0.0, 1.0);
+            let ang_damp = (1.0 - config.physics.grenade_angular_damping * dt).clamp(0.0, 1.0);
+            let err_decay = (-20.0 * dt).exp();
+            let rot_alpha = (1.0 - (-22.0 * dt).exp()).clamp(0.0, 1.0);
+            for (_, mut vis, mut tf, mut vel) in &mut grenade_query {
+                if !received_snap_this_frame {
+                    if vel.linear.length_squared() > 0.0025 {
+                        vel.linear.y += g_y * dt;
+                        vel.linear *= lin_damp;
+                        vis.server_pos += vel.linear * dt;
+                    }
+                    let ang_speed = vel.angular.length();
+                    if ang_speed > 1e-4 {
+                        vel.angular *= ang_damp;
+                        let new_ang_speed = vel.angular.length();
+                        if new_ang_speed > 1e-5 {
+                            let axis = vel.angular / new_ang_speed;
+                            let dq = Quat::from_axis_angle(axis, new_ang_speed * dt);
+                            vis.server_rot = (dq * vis.server_rot).normalize();
+                        }
+                    }
+                }
+                vis.visual_offset *= err_decay;
+                if vis.visual_offset.length_squared() < 1e-6 {
+                    vis.visual_offset = Vec3::ZERO;
+                }
+                tf.translation = vis.server_pos + vis.visual_offset;
+                tf.rotation = tf.rotation.slerp(vis.server_rot, rot_alpha);
             }
         }
     }
@@ -10012,7 +10107,18 @@ fn world_to_minimap_uv(config: &GameConfig, world_x: f32, world_z: f32) -> Vec2 
     )
 }
 
-fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle: Handle<Image>, fog_handle: Handle<Image>) {
+const MINIMAP_LOCAL_HERO_BOX_PX: f32 = 42.0;
+const MINIMAP_LOCAL_HERO_PORTRAIT_PX: f32 = 28.0;
+const MINIMAP_REMOTE_HERO_BOX_PX: f32 = 40.0;
+const MINIMAP_REMOTE_HERO_PORTRAIT_PX: f32 = 26.0;
+
+fn spawn_minimap_ui(
+    commands: &mut Commands,
+    config: &GameConfig,
+    minimap_handle: Handle<Image>,
+    fog_handle: Handle<Image>,
+    assets: &MinimapAssetHandles,
+) {
     let mut target_dots = Vec::new();
     for index in 0..config.targets.len() {
         target_dots.push(index);
@@ -10036,9 +10142,10 @@ fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle
             BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.94)),
         ))
         .with_children(|parent| {
-            // تصویر پس‌زمینه رندر شده از تمام مسیرها، رودها، کوه‌ها، درخت‌ها و سازه‌های نقشه
+            // تصویر پس‌زمینه رندر شده از مسیرها، رودخانه، کوه‌ها، پل‌ها و چشمه‌های پایگاه
             parent.spawn((
                 ImageNode::new(minimap_handle),
+                ZIndex(1),
                 Node {
                     width: percent(100),
                     height: percent(100),
@@ -10052,6 +10159,7 @@ fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle
             // لایه زنده Fog of War روی مینی‌مپ
             parent.spawn((
                 ImageNode::new(fog_handle),
+                ZIndex(2),
                 Node {
                     width: percent(100),
                     height: percent(100),
@@ -10062,9 +10170,178 @@ fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle
                 },
             ));
 
+            // آیکون‌های واضح کمپ‌های جنگلی (مثلث طلایی با حاشیه تیره شبیه Dota 2 — بالای Fog of War)
+            for camp in &config.neutral_camps.camps {
+                let uv = world_to_minimap_uv(config, camp.center.0, camp.center.2);
+                let sz = 11.5;
+                parent.spawn((
+                    Pickable::IGNORE,
+                    ZIndex(3),
+                    ImageNode::new(assets.camp_triangle.clone()),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px((uv.x * MINIMAP_WIDTH_PX - sz * 0.5).round()),
+                        top: px((uv.y * MINIMAP_HEIGHT_PX - sz * 0.5).round()),
+                        width: px(sz),
+                        height: px(sz),
+                        ..default()
+                    },
+                ));
+            }
+
+            // آیکون مشخص غار اژدها (Roshan)
+            if config.map.roshan_pit.enabled {
+                let pit_loc = config.map.roshan_pit.model_transform.location;
+                let uv = world_to_minimap_uv(config, pit_loc.0, pit_loc.2);
+                let sz = 16.0;
+                parent.spawn((
+                    Pickable::IGNORE,
+                    ZIndex(3),
+                    ImageNode::new(assets.roshan_icon.clone()),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px((uv.x * MINIMAP_WIDTH_PX - sz * 0.5).round()),
+                        top: px((uv.y * MINIMAP_HEIGHT_PX - sz * 0.5).round()),
+                        width: px(sz),
+                        height: px(sz),
+                        ..default()
+                    },
+                ));
+            }
+
+            // باراکس‌های زنده روی مینی‌مپ (با نابودی حذف/مخفی می‌شوند و همیشه بالای Fog واضح هستند)
+            for (idx, bar) in config.map.barracks.iter().enumerate() {
+                let loc = bar.model_transform.location;
+                let uv = world_to_minimap_uv(config, loc.0, loc.2);
+                let sz = 8.5;
+                let init_col = if bar.team == TeamId::Dawn {
+                    Color::srgb(0.14, 0.90, 0.34)
+                } else {
+                    Color::srgb(0.96, 0.18, 0.18)
+                };
+                parent.spawn((
+                    MinimapBarracksIcon {
+                        index: idx,
+                        team: bar.team,
+                    },
+                    Pickable::IGNORE,
+                    ZIndex(4),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px((uv.x * MINIMAP_WIDTH_PX - sz * 0.5).round()),
+                        top: px((uv.y * MINIMAP_HEIGHT_PX - sz * 0.5).round()),
+                        width: px(sz),
+                        height: px(sz),
+                        border: UiRect::all(px(1.5)),
+                        border_radius: BorderRadius::all(px(1.5)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb(0.04, 0.05, 0.07)),
+                    BackgroundColor(init_col),
+                    Visibility::Visible,
+                ));
+            }
+
+            // برج‌های دفاعی (Turrets) زنده و بزرگ‌تر روی مینی‌مپ (با نابودی حذف/مخفی می‌شوند)
+            for (idx, tur) in config.map.turrets.iter().enumerate() {
+                let loc = tur.model_transform.location;
+                let uv = world_to_minimap_uv(config, loc.0, loc.2);
+                let sz = 11.5;
+                let init_col = if tur.team == TeamId::Dawn {
+                    Color::srgb(0.16, 0.95, 0.36)
+                } else {
+                    Color::srgb(0.98, 0.20, 0.20)
+                };
+                parent
+                    .spawn((
+                        MinimapTurretIcon {
+                            index: idx,
+                            team: tur.team,
+                        },
+                        Pickable::IGNORE,
+                        ZIndex(5),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px((uv.x * MINIMAP_WIDTH_PX - sz * 0.5).round()),
+                            top: px((uv.y * MINIMAP_HEIGHT_PX - sz * 0.5).round()),
+                            width: px(sz),
+                            height: px(sz),
+                            border: UiRect::all(px(1.5)),
+                            border_radius: BorderRadius::all(px(2.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgb(0.03, 0.04, 0.06)),
+                        BackgroundColor(init_col),
+                        Visibility::Visible,
+                    ))
+                    .with_children(|t| {
+                        t.spawn((
+                            Pickable::IGNORE,
+                            Node {
+                                width: px(3.0),
+                                height: px(3.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
+                        ));
+                    });
+            }
+
+            // ساختمان‌های باستانی (Ancients) زنده و بسیار واضح روی مینی‌مپ
+            for (idx, anc) in config.map.ancients.iter().enumerate() {
+                let loc = anc.model_transform.location;
+                let uv = world_to_minimap_uv(config, loc.0, loc.2);
+                let sz = 15.0;
+                let init_col = if anc.team == TeamId::Dawn {
+                    Color::srgb(0.14, 1.0, 0.44)
+                } else {
+                    Color::srgb(1.0, 0.20, 0.20)
+                };
+                parent
+                    .spawn((
+                        MinimapAncientIcon {
+                            index: idx,
+                            team: anc.team,
+                        },
+                        Pickable::IGNORE,
+                        ZIndex(6),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px((uv.x * MINIMAP_WIDTH_PX - sz * 0.5).round()),
+                            top: px((uv.y * MINIMAP_HEIGHT_PX - sz * 0.5).round()),
+                            width: px(sz),
+                            height: px(sz),
+                            border: UiRect::all(px(2.0)),
+                            border_radius: BorderRadius::all(px(3.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgb(0.03, 0.04, 0.06)),
+                        BackgroundColor(init_col),
+                        Visibility::Visible,
+                    ))
+                    .with_children(|a| {
+                        a.spawn((
+                            Pickable::IGNORE,
+                            Node {
+                                width: px(5.0),
+                                height: px(5.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.92)),
+                        ));
+                    });
+            }
+
             // کادر محدوده دید فعلی دوربین
             parent.spawn((
                 MinimapCameraBox,
+                ZIndex(11),
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(0.0),
@@ -10082,6 +10359,7 @@ fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle
             for idx in target_dots {
                 parent.spawn((
                     MinimapTargetDot { index: idx },
+                    ZIndex(7),
                     Node {
                         position_type: PositionType::Absolute,
                         left: px(0.0),
@@ -10098,25 +10376,74 @@ fn spawn_minimap_ui(commands: &mut Commands, config: &GameConfig, minimap_handle
                 ));
             }
 
-            // نشانگر زنده بازیکن (سرباز)
-            parent.spawn((
-                MinimapSoldierDot,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0.0),
-                    top: px(0.0),
-                    width: px(9.0),
-                    height: px(9.0),
-                    border: UiRect::all(px(1.5)),
-                    border_radius: BorderRadius::MAX,
-                    ..default()
-                },
-                BorderColor::all(Color::BLACK),
-                BackgroundColor(Color::srgb(1.0, 0.96, 0.35)),
-            ));
+            // نشانگر زنده هیروی خودی (پورتریت دایره‌ای + فلش جهت‌دار سبز شبیه Dota 2)
+            let inset = (MINIMAP_LOCAL_HERO_BOX_PX - MINIMAP_LOCAL_HERO_PORTRAIT_PX) * 0.5;
+            parent
+                .spawn((
+                    MinimapSoldierDot,
+                    Pickable::IGNORE,
+                    ZIndex(10),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(0.0),
+                        top: px(0.0),
+                        width: px(MINIMAP_LOCAL_HERO_BOX_PX),
+                        height: px(MINIMAP_LOCAL_HERO_BOX_PX),
+                        ..default()
+                    },
+                    Visibility::Visible,
+                ))
+                .with_children(|hero| {
+                    // فلش/هلال سبز چرخان بر اساس جهت دید هیرو
+                    hero.spawn((
+                        MinimapSoldierArrow,
+                        Pickable::IGNORE,
+                        UiTransform::default(),
+                        ImageNode::new(assets.ally_arrow.clone()),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(0.0),
+                            top: px(0.0),
+                            width: px(MINIMAP_LOCAL_HERO_BOX_PX),
+                            height: px(MINIMAP_LOCAL_HERO_BOX_PX),
+                            ..default()
+                        },
+                    ));
+                    // عکس دایره‌ای هیرو (ماسک آلفای دایره‌ای واقعی، همیشه صاف و بدون چرخش)
+                    hero.spawn((
+                        MinimapSoldierPortrait,
+                        Pickable::IGNORE,
+                        ImageNode::default(),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(inset),
+                            top: px(inset),
+                            width: px(MINIMAP_LOCAL_HERO_PORTRAIT_PX),
+                            height: px(MINIMAP_LOCAL_HERO_PORTRAIT_PX),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                    ));
+                    // حلقه باریک سبز دور قاب دایره‌ای هیروی خودی
+                    hero.spawn((
+                        Pickable::IGNORE,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(inset),
+                            top: px(inset),
+                            width: px(MINIMAP_LOCAL_HERO_PORTRAIT_PX),
+                            height: px(MINIMAP_LOCAL_HERO_PORTRAIT_PX),
+                            border: UiRect::all(px(1.5)),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgb(0.16, 0.96, 0.36)),
+                    ));
+                });
 
             // راهنمای بازگشت دوربین به بازیکن
             parent.spawn((
+                ZIndex(12),
                 Text::new("Y: Center Cam"),
                 TextFont {
                     font_size: FontSize::Px(10.0),
@@ -10234,6 +10561,36 @@ fn minimap_interaction_system(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[derive(SystemParam)]
+struct MinimapLiveStructuresParams<'w, 's> {
+    asset_server: Res<'w, AssetServer>,
+    images: ResMut<'w, Assets<Image>>,
+    minimap_assets: Option<ResMut<'w, MinimapAssetHandles>>,
+    latest_turrets: Res<'w, LatestTurrets>,
+    latest_barracks: Res<'w, LatestBarracks>,
+    latest_ancients: Res<'w, LatestAncients>,
+    soldier_portrait_q: Query<'w, 's, &'static mut ImageNode, With<MinimapSoldierPortrait>>,
+    soldier_arrow_q: Query<'w, 's, &'static mut UiTransform, With<MinimapSoldierArrow>>,
+    turret_icon_q: Query<
+        'w,
+        's,
+        (&'static MinimapTurretIcon, &'static mut Visibility, &'static mut BackgroundColor),
+        (Without<MinimapBarracksIcon>, Without<MinimapAncientIcon>, Without<MinimapSoldierDot>, Without<MinimapTargetDot>, Without<MinimapCreepDot>, Without<MinimapCourierDot>),
+    >,
+    barracks_icon_q: Query<
+        'w,
+        's,
+        (&'static MinimapBarracksIcon, &'static mut Visibility, &'static mut BackgroundColor),
+        (Without<MinimapTurretIcon>, Without<MinimapAncientIcon>, Without<MinimapSoldierDot>, Without<MinimapTargetDot>, Without<MinimapCreepDot>, Without<MinimapCourierDot>),
+    >,
+    ancient_icon_q: Query<
+        'w,
+        's,
+        (&'static MinimapAncientIcon, &'static mut Visibility, &'static mut BackgroundColor),
+        (Without<MinimapTurretIcon>, Without<MinimapBarracksIcon>, Without<MinimapSoldierDot>, Without<MinimapTargetDot>, Without<MinimapCreepDot>, Without<MinimapCourierDot>),
+    >,
+}
+
 fn minimap_overlay_update_system(
     mut commands: Commands,
     (time, config, render_state, hero_hud): (
@@ -10250,13 +10607,16 @@ fn minimap_overlay_update_system(
     target_query: Query<&VisualTarget>,
     minimap_root_q: Query<Entity, With<MinimapRoot>>,
     mut soldier_dot_query: Query<
-        &mut Node,
+        (&mut Node, &mut Visibility),
         (
             With<MinimapSoldierDot>,
             Without<MinimapTargetDot>,
             Without<MinimapCameraBox>,
             Without<MinimapCreepDot>,
             Without<MinimapCourierDot>,
+            Without<MinimapTurretIcon>,
+            Without<MinimapBarracksIcon>,
+            Without<MinimapAncientIcon>,
         ),
     >,
     mut target_dot_query: Query<
@@ -10266,6 +10626,9 @@ fn minimap_overlay_update_system(
             Without<MinimapCameraBox>,
             Without<MinimapCreepDot>,
             Without<MinimapCourierDot>,
+            Without<MinimapTurretIcon>,
+            Without<MinimapBarracksIcon>,
+            Without<MinimapAncientIcon>,
         ),
     >,
     mut cam_box_query: Query<
@@ -10285,6 +10648,9 @@ fn minimap_overlay_update_system(
             Without<MinimapTargetDot>,
             Without<MinimapCameraBox>,
             Without<MinimapCourierDot>,
+            Without<MinimapTurretIcon>,
+            Without<MinimapBarracksIcon>,
+            Without<MinimapAncientIcon>,
         ),
     >,
     mut courier_dot_query: Query<
@@ -10294,26 +10660,114 @@ fn minimap_overlay_update_system(
             Without<MinimapTargetDot>,
             Without<MinimapCameraBox>,
             Without<MinimapCreepDot>,
+            Without<MinimapTurretIcon>,
+            Without<MinimapBarracksIcon>,
+            Without<MinimapAncientIcon>,
         ),
     >,
-    mut minimap_cache: Local<(f32, HashMap<usize, (bool, bool, Vec3)>)>,
+    mut live_ext: MinimapLiveStructuresParams,
+    mut minimap_cache: Local<(f32, HashMap<usize, (bool, bool, Vec3)>, String)>,
 ) {
-    let (refresh_accum, target_lookup) = &mut *minimap_cache;
+    let (refresh_accum, target_lookup, last_local_hero_id) = &mut *minimap_cache;
+
+    // بروزرسانی سریع موقعیت و چرخش فلش هیروی خودی در هر فریم برای نرمی کامل
+    let soldier_pos = soldier_query
+        .single()
+        .map(|tf| tf.translation)
+        .unwrap_or(render_state.soldier_pos);
+
+    if let Ok((mut dot_node, mut dot_vis)) = soldier_dot_query.single_mut() {
+        let want_vis = if render_state.is_dead {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if *dot_vis != want_vis {
+            *dot_vis = want_vis;
+        }
+        let uv = world_to_minimap_uv(&config, soldier_pos.x, soldier_pos.z);
+        dot_node.left = px(uv.x * MINIMAP_WIDTH_PX - MINIMAP_LOCAL_HERO_BOX_PX * 0.5);
+        dot_node.top = px(uv.y * MINIMAP_HEIGHT_PX - MINIMAP_LOCAL_HERO_BOX_PX * 0.5);
+    }
+    if let Ok(mut arrow_tf) = live_ext.soldier_arrow_q.single_mut() {
+        let dir = render_state.soldier_facing_dir;
+        if dir.x * dir.x + dir.z * dir.z > 1e-6 {
+            arrow_tf.rotation = Rot2::radians(dir.z.atan2(dir.x));
+        }
+    }
+    if last_local_hero_id.as_str() != hero_hud.0.hero_id.as_str() && !hero_hud.0.hero_id.is_empty() {
+        if let Some(ref mut m_assets) = live_ext.minimap_assets {
+            if let Some(circ_handle) = get_or_bake_minimap_circular_portrait(
+                &hero_hud.0.hero_id,
+                &config,
+                &live_ext.asset_server,
+                &mut live_ext.images,
+                m_assets,
+            ) {
+                if let Ok(mut img_node) = live_ext.soldier_portrait_q.single_mut() {
+                    img_node.image = circ_handle;
+                    *last_local_hero_id = hero_hud.0.hero_id.clone();
+                }
+            }
+        }
+    }
+
     *refresh_accum += time.delta_secs();
     if *refresh_accum < config.performance.minimap_refresh_interval_secs {
         return;
     }
     *refresh_accum = 0.0;
 
-    let soldier_pos = soldier_query
-        .single()
-        .map(|tf| tf.translation)
-        .unwrap_or(render_state.soldier_pos);
-
-    if let Ok(mut dot_node) = soldier_dot_query.single_mut() {
-        let uv = world_to_minimap_uv(&config, soldier_pos.x, soldier_pos.z);
-        dot_node.left = px(uv.x * MINIMAP_WIDTH_PX - 4.5);
-        dot_node.top = px(uv.y * MINIMAP_HEIGHT_PX - 4.5);
+    // همگام‌سازی زنده وضعیت تاورها، باراکس‌ها و انشنت‌ها (حذف خودکار هنگام نابودی + رنگ سبز خودی / قرمز دشمن)
+    let my_team_struct = hero_hud.0.team;
+    let ally_struct_col = Color::srgb(0.16, 0.94, 0.36);
+    let enemy_struct_col = Color::srgb(0.98, 0.20, 0.20);
+    for (icon, mut vis, mut bg) in &mut live_ext.turret_icon_q {
+        let is_dead = live_ext
+            .latest_turrets
+            .0
+            .iter()
+            .find(|t| t.index == icon.index)
+            .is_some_and(|t| t.is_dead);
+        let want_vis = if is_dead { Visibility::Hidden } else { Visibility::Visible };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        bg.0 = if icon.team == my_team_struct { ally_struct_col } else { enemy_struct_col };
+    }
+    for (icon, mut vis, mut bg) in &mut live_ext.barracks_icon_q {
+        let is_dead = live_ext
+            .latest_barracks
+            .0
+            .iter()
+            .find(|b| b.index == icon.index)
+            .is_some_and(|b| b.is_dead);
+        let want_vis = if is_dead { Visibility::Hidden } else { Visibility::Visible };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        bg.0 = if icon.team == my_team_struct {
+            Color::srgb(0.14, 0.86, 0.34)
+        } else {
+            Color::srgb(0.92, 0.18, 0.18)
+        };
+    }
+    for (icon, mut vis, mut bg) in &mut live_ext.ancient_icon_q {
+        let is_dead = live_ext
+            .latest_ancients
+            .0
+            .iter()
+            .find(|a| a.index == icon.index)
+            .is_some_and(|a| a.is_dead);
+        let want_vis = if is_dead { Visibility::Hidden } else { Visibility::Visible };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
+        bg.0 = if icon.team == my_team_struct {
+            Color::srgb(0.16, 1.0, 0.44)
+        } else {
+            Color::srgb(1.0, 0.20, 0.20)
+        };
     }
 
     let focus = camera_control.free_look_target.unwrap_or(soldier_pos);
@@ -10397,6 +10851,7 @@ fn minimap_overlay_update_system(
                 parent.spawn((
                     MinimapCreepDot { creep_id: cs.id },
                     Pickable::IGNORE,
+                    ZIndex(7),
                     Node {
                         position_type: PositionType::Absolute,
                         left: px(uv.x * MINIMAP_WIDTH_PX - 2.2),
@@ -10454,6 +10909,8 @@ fn minimap_overlay_update_system(
             commands.entity(root_ent).with_children(|p| {
                 p.spawn((
                     MinimapCourierDot { owner_slot },
+                    Pickable::IGNORE,
+                    ZIndex(8),
                     Node {
                         position_type: PositionType::Absolute,
                         left: px(uv.x * MINIMAP_WIDTH_PX - 3.5),
@@ -10475,18 +10932,49 @@ fn minimap_overlay_update_system(
 
 fn minimap_remote_heroes_system(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     config: Res<GameConfig>,
     hero_hud: Res<LatestHeroSnapshot>,
     remote_players: Res<LatestRemotePlayers>,
     match_flow: Res<ClientMatchFlow>,
+    minimap_assets: Option<ResMut<MinimapAssetHandles>>,
     minimap_root_q: Query<Entity, With<MinimapRoot>>,
-    mut hero_dot_query: Query<(Entity, &MinimapRemoteHeroDot, &mut Node, &mut BackgroundColor)>,
+    mut hero_dot_query: Query<(Entity, &MinimapRemoteHeroDot, &mut Node)>,
+    mut arrow_query: Query<
+        (&MinimapRemoteHeroArrow, &mut UiTransform, &mut ImageNode),
+        Without<MinimapRemoteHeroPortrait>,
+    >,
+    mut portrait_query: Query<
+        (&mut MinimapRemoteHeroPortrait, &mut ImageNode),
+        Without<MinimapRemoteHeroArrow>,
+    >,
 ) {
     if !match_flow.is_in_game() {
-        for (ent, _, _, _) in &hero_dot_query {
+        for (ent, _, _) in &hero_dot_query {
             safe_despawn(&mut commands, ent);
         }
         return;
+    }
+
+    let Some(mut assets) = minimap_assets else {
+        return;
+    };
+
+    // تکمیل ماسک دایره‌ای پورتریت‌هایی که تصویرشان در فریم‌های بعد آماده می‌شود
+    for (mut p_comp, mut img_node) in &mut portrait_query {
+        if !p_comp.baked {
+            if let Some(circ) = get_or_bake_minimap_circular_portrait(
+                &p_comp.hero_id,
+                &config,
+                &asset_server,
+                &mut images,
+                &mut assets,
+            ) {
+                img_node.image = circ;
+                p_comp.baked = true;
+            }
+        }
     }
 
     let my_team = hero_hud.0.team;
@@ -10498,53 +10986,496 @@ fn minimap_remote_heroes_system(
         .collect();
 
     let mut existing = HashSet::new();
-    for (ent, dot, mut node, mut bg) in &mut hero_dot_query {
+    for (ent, dot, mut node) in &mut hero_dot_query {
         let Some(&rp) = visible_remotes.get(&dot.slot_index) else {
             safe_despawn(&mut commands, ent);
             continue;
         };
         existing.insert(rp.slot_index);
         let uv = world_to_minimap_uv(&config, rp.pos.x, rp.pos.z);
-        node.left = px(uv.x * MINIMAP_WIDTH_PX - 4.5);
-        node.top = px(uv.y * MINIMAP_HEIGHT_PX - 4.5);
-        bg.0 = if rp.team == my_team {
-            Color::srgb(0.18, 0.96, 0.42)
-        } else {
-            Color::srgb(0.98, 0.22, 0.22)
-        };
+        node.left = px(uv.x * MINIMAP_WIDTH_PX - MINIMAP_REMOTE_HERO_BOX_PX * 0.5);
+        node.top = px(uv.y * MINIMAP_HEIGHT_PX - MINIMAP_REMOTE_HERO_BOX_PX * 0.5);
+    }
+
+    for (arrow, mut ui_tf, mut img_node) in &mut arrow_query {
+        if let Some(&rp) = visible_remotes.get(&arrow.slot_index) {
+            let dir = rp.facing_dir;
+            if dir.x * dir.x + dir.z * dir.z > 1e-6 {
+                ui_tf.rotation = Rot2::radians(dir.z.atan2(dir.x));
+            }
+            let want_img = if rp.team == my_team {
+                &assets.ally_arrow
+            } else {
+                &assets.enemy_arrow
+            };
+            if img_node.image != *want_img {
+                img_node.image = want_img.clone();
+            }
+        }
     }
 
     if let Ok(root_ent) = minimap_root_q.single() {
+        let inset = (MINIMAP_REMOTE_HERO_BOX_PX - MINIMAP_REMOTE_HERO_PORTRAIT_PX) * 0.5;
         for (&slot_index, &rp) in &visible_remotes {
             if existing.contains(&slot_index) {
                 continue;
             }
             let uv = world_to_minimap_uv(&config, rp.pos.x, rp.pos.z);
-            let col = if rp.team == my_team {
-                Color::srgb(0.18, 0.96, 0.42)
+            let is_ally = rp.team == my_team;
+            let border_col = if is_ally {
+                Color::srgb(0.16, 0.96, 0.36)
             } else {
-                Color::srgb(0.98, 0.22, 0.22)
+                Color::srgb(0.98, 0.20, 0.20)
             };
+            let arrow_img = if is_ally {
+                assets.ally_arrow.clone()
+            } else {
+                assets.enemy_arrow.clone()
+            };
+            let init_angle = if rp.facing_dir.x * rp.facing_dir.x + rp.facing_dir.z * rp.facing_dir.z > 1e-6 {
+                rp.facing_dir.z.atan2(rp.facing_dir.x)
+            } else {
+                0.0
+            };
+            let circ_portrait = get_or_bake_minimap_circular_portrait(
+                &rp.hero_id,
+                &config,
+                &asset_server,
+                &mut images,
+                &mut assets,
+            );
+            let is_baked = circ_portrait.is_some();
+
             commands.entity(root_ent).with_children(|p| {
                 p.spawn((
                     MinimapRemoteHeroDot { slot_index },
                     Pickable::IGNORE,
+                    ZIndex(9),
                     Node {
                         position_type: PositionType::Absolute,
-                        left: px(uv.x * MINIMAP_WIDTH_PX - 4.5),
-                        top: px(uv.y * MINIMAP_HEIGHT_PX - 4.5),
-                        width: px(9.0),
-                        height: px(9.0),
-                        border: UiRect::all(px(1.5)),
-                        border_radius: BorderRadius::MAX,
+                        left: px(uv.x * MINIMAP_WIDTH_PX - MINIMAP_REMOTE_HERO_BOX_PX * 0.5),
+                        top: px(uv.y * MINIMAP_HEIGHT_PX - MINIMAP_REMOTE_HERO_BOX_PX * 0.5),
+                        width: px(MINIMAP_REMOTE_HERO_BOX_PX),
+                        height: px(MINIMAP_REMOTE_HERO_BOX_PX),
                         ..default()
                     },
-                    BorderColor::all(Color::BLACK),
-                    BackgroundColor(col),
-                ));
+                ))
+                .with_children(|hero| {
+                    // فلش/هلال چرخان سبز (هم‌تیمی) یا قرمز (دشمن)
+                    hero.spawn((
+                        MinimapRemoteHeroArrow { slot_index },
+                        Pickable::IGNORE,
+                        UiTransform {
+                            rotation: Rot2::radians(init_angle),
+                            ..default()
+                        },
+                        ImageNode::new(arrow_img),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(0.0),
+                            top: px(0.0),
+                            width: px(MINIMAP_REMOTE_HERO_BOX_PX),
+                            height: px(MINIMAP_REMOTE_HERO_BOX_PX),
+                            ..default()
+                        },
+                    ));
+                    // عکس دایره‌ای هیرو (ماسک آلفای دایره‌ای واقعی، بدون چرخش)
+                    let img_node = match circ_portrait {
+                        Some(h) => ImageNode::new(h),
+                        None => ImageNode::default(),
+                    };
+                    hero.spawn((
+                        MinimapRemoteHeroPortrait {
+                            hero_id: rp.hero_id.clone(),
+                            baked: is_baked,
+                        },
+                        Pickable::IGNORE,
+                        img_node,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(inset),
+                            top: px(inset),
+                            width: px(MINIMAP_REMOTE_HERO_PORTRAIT_PX),
+                            height: px(MINIMAP_REMOTE_HERO_PORTRAIT_PX),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                    ));
+                    // حلقه باریک رنگی دور قاب دایره‌ای هیرو
+                    hero.spawn((
+                        Pickable::IGNORE,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(inset),
+                            top: px(inset),
+                            width: px(MINIMAP_REMOTE_HERO_PORTRAIT_PX),
+                            height: px(MINIMAP_REMOTE_HERO_PORTRAIT_PX),
+                            border: UiRect::all(px(1.5)),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BorderColor::all(border_col),
+                    ));
+                });
             });
         }
     }
+}
+
+/// تولید و کش‌کردن تصویر کاملاً دایره‌ای (با ماسک آلفای آنتی‌آلیاس‌شده) از پورتریت هر هیرو برای مینی‌مپ
+fn get_or_bake_minimap_circular_portrait(
+    hero_id: &str,
+    config: &GameConfig,
+    asset_server: &AssetServer,
+    images: &mut Assets<Image>,
+    assets: &mut MinimapAssetHandles,
+) -> Option<Handle<Image>> {
+    if let Some(existing) = assets.circular_portraits.get(hero_id) {
+        return Some(existing.clone());
+    }
+    let raw_handle = if let Some(h) = assets.raw_portraits.get(hero_id) {
+        h.clone()
+    } else {
+        let h_def = config.heroes.iter().find(|h| h.id == hero_id)?;
+        let h = asset_server.load(h_def.portrait_path.clone());
+        assets.raw_portraits.insert(hero_id.to_string(), h.clone());
+        h
+    };
+    let src_img = images.get(&raw_handle)?;
+    let src_w = src_img.texture_descriptor.size.width as usize;
+    let src_h = src_img.texture_descriptor.size.height as usize;
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let src_data = src_img.data.as_ref()?;
+    let is_bgra = matches!(
+        src_img.texture_descriptor.format,
+        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb
+    );
+    let bpp = src_data.len() / (src_w * src_h);
+    if bpp < 3 {
+        return None;
+    }
+
+    let out_sz = 64usize;
+    let mut pixels = vec![0u8; out_sz * out_sz * 4];
+    let half = (out_sz as f32) * 0.5;
+    let crop = (src_w.min(src_h) as f32).max(1.0);
+    let src_cx = (src_w as f32) * 0.5;
+    let src_cy = (src_h as f32) * 0.46; // کمی بالاتر از مرکز تا چهره هیرو کامل در دایره بیفتد
+
+    let sample_rgb = |fx: f32, fy: f32| -> [f32; 4] {
+        let x0 = (fx.floor() as isize).clamp(0, (src_w - 1) as isize) as usize;
+        let y0 = (fy.floor() as isize).clamp(0, (src_h - 1) as isize) as usize;
+        let x1 = (x0 + 1).min(src_w - 1);
+        let y1 = (y0 + 1).min(src_h - 1);
+        let tx = (fx - fx.floor()).clamp(0.0, 1.0);
+        let ty = (fy - fy.floor()).clamp(0.0, 1.0);
+        let read_px = |px_i: usize, py_i: usize| -> [f32; 4] {
+            let o = (py_i * src_w + px_i) * bpp;
+            if is_bgra {
+                [
+                    src_data[o + 2] as f32,
+                    src_data[o + 1] as f32,
+                    src_data[o] as f32,
+                    if bpp >= 4 { src_data[o + 3] as f32 } else { 255.0 },
+                ]
+            } else {
+                [
+                    src_data[o] as f32,
+                    src_data[o + 1] as f32,
+                    src_data[o + 2] as f32,
+                    if bpp >= 4 { src_data[o + 3] as f32 } else { 255.0 },
+                ]
+            }
+        };
+        let c00 = read_px(x0, y0);
+        let c10 = read_px(x1, y0);
+        let c01 = read_px(x0, y1);
+        let c11 = read_px(x1, y1);
+        let mut out = [0.0f32; 4];
+        for k in 0..4 {
+            let top = c00[k] * (1.0 - tx) + c10[k] * tx;
+            let bot = c01[k] * (1.0 - tx) + c11[k] * tx;
+            out[k] = top * (1.0 - ty) + bot * ty;
+        }
+        out
+    };
+
+    for py in 0..out_sz {
+        for px_i in 0..out_sz {
+            let nx = ((px_i as f32 + 0.5) - half) / half;
+            let ny = ((py as f32 + 0.5) - half) / half;
+            let r = (nx * nx + ny * ny).sqrt();
+            if r >= 1.0 {
+                continue;
+            }
+            // لبه‌نرم آنتی‌آلیاس‌شده روی محیط دایره
+            let t = ((r - 0.92) / 0.08).clamp(0.0, 1.0);
+            let circle_alpha = 1.0 - t * t * (3.0 - 2.0 * t);
+
+            let sx = (src_cx + nx * 0.5 * crop).clamp(0.0, (src_w - 1) as f32);
+            let sy = (src_cy + ny * 0.5 * crop).clamp(0.0, (src_h - 1) as f32);
+            let c = sample_rgb(sx, sy);
+
+            let idx = (py * out_sz + px_i) * 4;
+            pixels[idx] = c[0].round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 3] = ((c[3] / 255.0) * circle_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    let mut out_img = Image::new(
+        Extent3d {
+            width: out_sz as u32,
+            height: out_sz as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    out_img.sampler = ImageSampler::linear();
+    let handle = images.add(out_img);
+    assets.circular_portraits.insert(hero_id.to_string(), handle.clone());
+    Some(handle)
+}
+
+/// ساخت تکسچر شفاف هلال و فلش جهت‌دار هیرو شبیه Dota 2 (نوک فلش به سمت +X)
+fn bake_minimap_hero_arrow_image(
+    fill_rgb: [u8; 3],
+    hi_rgb: [u8; 3],
+    outline_rgb: [u8; 3],
+) -> Image {
+    let sz = 64usize;
+    let mut pixels = vec![0u8; sz * sz * 4];
+    let half = (sz as f32) * 0.5;
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let sd_triangle = |p: Vec2, a: Vec2, b: Vec2, c: Vec2| -> f32 {
+        let e0 = b - a;
+        let e1 = c - b;
+        let e2 = a - c;
+        let v0 = p - a;
+        let v1 = p - b;
+        let v2 = p - c;
+        let pq0 = v0 - e0 * (v0.dot(e0) / e0.dot(e0)).clamp(0.0, 1.0);
+        let pq1 = v1 - e1 * (v1.dot(e1) / e1.dot(e1)).clamp(0.0, 1.0);
+        let pq2 = v2 - e2 * (v2.dot(e2) / e2.dot(e2)).clamp(0.0, 1.0);
+        let s = (e0.x * e2.y - e0.y * e2.x).signum();
+        let d0 = Vec2::new(pq0.dot(pq0), s * (v0.x * e0.y - v0.y * e0.x));
+        let d1 = Vec2::new(pq1.dot(pq1), s * (v1.x * e1.y - v1.y * e1.x));
+        let d2 = Vec2::new(pq2.dot(pq2), s * (v2.x * e2.y - v2.y * e2.x));
+        let d = d0.min(d1).min(d2);
+        -d.x.sqrt() * d.y.signum()
+    };
+
+    // مثلث تیز نوک فلش به سمت +X (راست)
+    let tip_a = Vec2::new(0.97, 0.0);
+    let tip_b = Vec2::new(0.48, -0.37);
+    let tip_c = Vec2::new(0.48, 0.37);
+
+    for py in 0..sz {
+        for px_i in 0..sz {
+            let nx = ((px_i as f32 + 0.5) - half) / half;
+            let ny = ((py as f32 + 0.5) - half) / half;
+            let p = Vec2::new(nx, ny);
+            let r = p.length();
+            let ang = ny.atan2(nx).abs(); // 0 در جهت +X، PI در پشت
+
+            // ۱. هلال منحنی دور قاب دایره‌ای پورتریت (بیشتر در نیم‌کره جلویی، باریک‌شونده تا ۱۲۵ درجه)
+            let ang_frac = (1.0 - ang / 2.25).clamp(0.0, 1.0);
+            let ring_outer = 0.60 + 0.16 * ang_frac.powf(0.7);
+            let ring_inner = 0.50;
+            let d_ring = (r - ring_outer).max(ring_inner - r);
+
+            // ۲. نوک فلش تیز Dota 2 متصل به جلوی هلال
+            let d_tri = sd_triangle(p, tip_a, tip_b, tip_c);
+            let d_arrow = d_tri.max(0.50 - r);
+
+            // اجتماع نرم هلال و فلش
+            let d = d_ring.min(d_arrow);
+
+            let outline_w = 0.068;
+            let aa = 0.032;
+            let outer_alpha = 1.0 - smoothstep(outline_w - aa, outline_w + aa, d);
+            if outer_alpha <= 0.002 {
+                continue;
+            }
+            let inner_alpha = 1.0 - smoothstep(-aa, aa, d);
+
+            // سایه‌روشن درخشنده نزدیک نوک و لبه بیرونی فلش
+            let hi_t = ((nx * 0.65 + 0.35).clamp(0.0, 1.0) * (1.0 - (d.abs() * 5.0).clamp(0.0, 1.0))).clamp(0.0, 1.0);
+            let fr = fill_rgb[0] as f32 * (1.0 - hi_t * 0.55) + hi_rgb[0] as f32 * (hi_t * 0.55);
+            let fg = fill_rgb[1] as f32 * (1.0 - hi_t * 0.55) + hi_rgb[1] as f32 * (hi_t * 0.55);
+            let fb = fill_rgb[2] as f32 * (1.0 - hi_t * 0.55) + hi_rgb[2] as f32 * (hi_t * 0.55);
+
+            let cr = outline_rgb[0] as f32 * (1.0 - inner_alpha) + fr * inner_alpha;
+            let cg = outline_rgb[1] as f32 * (1.0 - inner_alpha) + fg * inner_alpha;
+            let cb = outline_rgb[2] as f32 * (1.0 - inner_alpha) + fb * inner_alpha;
+
+            let idx = (py * sz + px_i) * 4;
+            pixels[idx] = cr.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 1] = cg.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 2] = cb.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 3] = (outer_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    let mut img = Image::new(
+        Extent3d {
+            width: sz as u32,
+            height: sz as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::linear();
+    img
+}
+
+/// ساخت آیکون مثلثی واضح کمپ جنگلی (طلایی/کهربایی با حاشیه تیره شبیه Dota 2)
+fn bake_minimap_camp_triangle_image() -> Image {
+    let sz = 32usize;
+    let mut pixels = vec![0u8; sz * sz * 4];
+    let half = (sz as f32) * 0.5;
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let sd_tri = |p: Vec2, a: Vec2, b: Vec2, c: Vec2| -> f32 {
+        let e0 = b - a;
+        let e1 = c - b;
+        let e2 = a - c;
+        let v0 = p - a;
+        let v1 = p - b;
+        let v2 = p - c;
+        let pq0 = v0 - e0 * (v0.dot(e0) / e0.dot(e0)).clamp(0.0, 1.0);
+        let pq1 = v1 - e1 * (v1.dot(e1) / e1.dot(e1)).clamp(0.0, 1.0);
+        let pq2 = v2 - e2 * (v2.dot(e2) / e2.dot(e2)).clamp(0.0, 1.0);
+        let s = (e0.x * e2.y - e0.y * e2.x).signum();
+        let d0 = Vec2::new(pq0.dot(pq0), s * (v0.x * e0.y - v0.y * e0.x));
+        let d1 = Vec2::new(pq1.dot(pq1), s * (v1.x * e1.y - v1.y * e1.x));
+        let d2 = Vec2::new(pq2.dot(pq2), s * (v2.x * e2.y - v2.y * e2.x));
+        let d = d0.min(d1).min(d2);
+        -d.x.sqrt() * d.y.signum()
+    };
+
+    let a = Vec2::new(0.0, -0.78);
+    let b = Vec2::new(0.76, 0.70);
+    let c = Vec2::new(-0.76, 0.70);
+
+    for py in 0..sz {
+        for px_i in 0..sz {
+            let nx = ((px_i as f32 + 0.5) - half) / half;
+            let ny = ((py as f32 + 0.5) - half) / half;
+            let d = sd_tri(Vec2::new(nx, ny), a, b, c);
+            let outline_w = 0.14;
+            let aa = 0.06;
+            let outer_a = 1.0 - smoothstep(outline_w - aa, outline_w + aa, d);
+            if outer_a <= 0.002 {
+                continue;
+            }
+            let inner_a = 1.0 - smoothstep(-aa, aa, d);
+            // گرادیان طلایی روشن در بالا تا کهربایی گرم در پایین + نوار تیره ظریف شبیه آیکون کمپ Dota 2
+            let grad = ((0.70 - ny) / 1.48).clamp(0.0, 1.0);
+            let stripe = if (ny - 0.24).abs() < 0.075 { 0.55 } else { 1.0 };
+            let fr = (218.0 + 37.0 * grad) * stripe;
+            let fg = (142.0 + 78.0 * grad) * stripe;
+            let fb = (22.0 + 38.0 * grad) * stripe;
+
+            let cr = 16.0 * (1.0 - inner_a) + fr * inner_a;
+            let cg = 12.0 * (1.0 - inner_a) + fg * inner_a;
+            let cb = 8.0 * (1.0 - inner_a) + fb * inner_a;
+
+            let idx = (py * sz + px_i) * 4;
+            pixels[idx] = cr.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 1] = cg.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 2] = cb.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 3] = (outer_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    let mut img = Image::new(
+        Extent3d {
+            width: sz as u32,
+            height: sz as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::linear();
+    img
+}
+
+/// ساخت آیکون مشخص غار اژدها (Roshan) روی مینی‌مپ (نشان قرمز-مشکی شبیه Dota 2)
+fn bake_minimap_roshan_icon_image() -> Image {
+    let sz = 32usize;
+    let mut pixels = vec![0u8; sz * sz * 4];
+    let half = (sz as f32) * 0.5;
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+
+    for py in 0..sz {
+        for px_i in 0..sz {
+            let nx = ((px_i as f32 + 0.5) - half) / half;
+            let ny = ((py as f32 + 0.5) - half) / half;
+            let ax = nx.abs();
+            // سپر/سر اژدهای شاخ‌دار
+            let d_head = Vec2::new(nx * 1.05, (ny - 0.08) * 1.15).length() - 0.62;
+            let d_horn = Vec2::new((ax - 0.44) * 1.35, (ny + 0.36) * 1.10).length() - 0.34;
+            let d = d_head.min(d_horn);
+            let outline_w = 0.13;
+            let aa = 0.06;
+            let outer_a = 1.0 - smoothstep(outline_w - aa, outline_w + aa, d);
+            if outer_a <= 0.002 {
+                continue;
+            }
+            let inner_a = 1.0 - smoothstep(-aa, aa, d);
+            // چشمان روشن طلایی-قرمز
+            let is_eye = (ax - 0.22).abs() < 0.11 && (ny - 0.02).abs() < 0.09;
+            let (fr, fg, fb) = if is_eye {
+                (255.0, 215.0, 90.0)
+            } else {
+                (225.0, 32.0, 28.0)
+            };
+            let cr = 18.0 * (1.0 - inner_a) + fr * inner_a;
+            let cg = 8.0 * (1.0 - inner_a) + fg * inner_a;
+            let cb = 10.0 * (1.0 - inner_a) + fb * inner_a;
+
+            let idx = (py * sz + px_i) * 4;
+            pixels[idx] = cr.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 1] = cg.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 2] = cb.round().clamp(0.0, 255.0) as u8;
+            pixels[idx + 3] = (outer_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    let mut img = Image::new(
+        Extent3d {
+            width: sz as u32,
+            height: sz as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::linear();
+    img
 }
 
 fn bake_minimap_image(config: &GameConfig) -> Image {
@@ -10880,93 +11811,49 @@ fn bake_minimap_image(config: &GameConfig) -> Image {
         );
     }
 
-    // ۸. موانع تاکتیکی و خرابه‌ها (Obstacles)
+    // ۸. موانع تاکتیکی و ساختمان‌های غیرقابل‌تخریب (با حاشیه تیره برای وضوح کامل روی مینی‌مپ)
     for obs in &config.obstacles {
         let loc = obs.model_transform.location;
         let scl = obs.model_transform.scale;
+        let ox = (obs.size.0 * scl.0).max(2.2);
+        let oz = (obs.size.2 * scl.2).max(2.2);
         draw_rotated_rect(
             &mut pixels,
             loc.0,
             loc.2,
-            (obs.size.0 * scl.0).max(2.0),
-            (obs.size.2 * scl.2).max(2.0),
+            ox + 1.6,
+            oz + 1.6,
             obs.model_transform.rotation.1,
-            rgb_to_u8(obs.color_rgb, 1.4, 255),
+            [14, 16, 20, 255],
         );
-    }
-
-    // ۹. درختان جنگل
-    for tree in &config.map.trees {
-        let loc = tree.model_transform.location;
-        let ts = tree.model_transform.scale.0.max(tree.model_transform.scale.2);
-        let tr = (tree.canopy_radius * ts * px_per_unit_x).max(2.2);
-        draw_circle(&mut pixels, loc.0, loc.2, tr + 0.9, [18, 32, 18, 240]);
-        draw_circle(
+        draw_rotated_rect(
             &mut pixels,
             loc.0,
             loc.2,
-            tr,
-            rgb_to_u8(tree.canopy_color_rgb, 1.35, 255),
+            ox,
+            oz,
+            obs.model_transform.rotation.1,
+            rgb_to_u8(obs.color_rgb, 1.48, 255),
         );
     }
+
+    // ۹. درختان روی مینی‌مپ رسم نمی‌شوند تا خوانایی نقشه و سازه‌ها کاملاً تمیز بماند
 
     // ۱۰. چشمه‌های پایگاه (Fountains)
     for ftn in &config.map.fountains {
         let loc = ftn.model_transform.location;
         let fs = ftn.model_transform.scale.0.max(ftn.model_transform.scale.2);
-        let fr = (ftn.outer_radius * fs * px_per_unit_x).max(4.0);
+        let fr = (ftn.outer_radius * fs * px_per_unit_x).max(4.5);
         let col = if ftn.team == TeamId::Dawn {
             [50, 235, 195, 255]
         } else {
             [245, 85, 70, 255]
         };
-        draw_circle(&mut pixels, loc.0, loc.2, fr + 1.2, [255, 255, 255, 210]);
+        draw_circle(&mut pixels, loc.0, loc.2, fr + 1.6, [14, 18, 22, 240]);
         draw_circle(&mut pixels, loc.0, loc.2, fr, col);
     }
 
-    // ۱۰-ب. باراکس‌ها (Barracks)
-    for bar in &config.map.barracks {
-        let loc = bar.model_transform.location;
-        let col = if bar.team == TeamId::Dawn {
-            [40, 210, 165, 255]
-        } else {
-            [235, 70, 60, 255]
-        };
-        draw_rotated_rect(&mut pixels, loc.0, loc.2, bar.size.0 + 1.4, bar.size.2 + 1.4, 0.0, [15, 18, 22, 255]);
-        draw_rotated_rect(&mut pixels, loc.0, loc.2, bar.size.0, bar.size.2, 0.0, col);
-    }
-
-    // ۱۱. برج‌های دفاعی (Turrets)
-    for tur in &config.map.turrets {
-        let loc = tur.model_transform.location;
-        let col = if tur.team == TeamId::Dawn {
-            [45, 235, 175, 255]
-        } else {
-            [245, 75, 65, 255]
-        };
-        draw_circle(&mut pixels, loc.0, loc.2, 4.5, [15, 18, 22, 255]);
-        draw_circle(&mut pixels, loc.0, loc.2, 3.3, col);
-        draw_circle(&mut pixels, loc.0, loc.2, 1.3, [255, 255, 255, 255]);
-    }
-
-    // ۱۱-ب. جایگاه ۳۰ کمپ جنگلی (Neutral Camps)
-    for camp in &config.neutral_camps.camps {
-        draw_circle(&mut pixels, camp.center.0, camp.center.2, 4.0, [18, 16, 12, 235]);
-        draw_circle(&mut pixels, camp.center.0, camp.center.2, 2.7, [245, 185, 48, 255]);
-    }
-
-    // ۱۲. ساختمان‌های باستانی (Ancients)
-    for anc in &config.map.ancients {
-        let loc = anc.model_transform.location;
-        let col = if anc.team == TeamId::Dawn {
-            [40, 255, 185, 255]
-        } else {
-            [255, 65, 55, 255]
-        };
-        draw_circle(&mut pixels, loc.0, loc.2, 8.2, [15, 18, 22, 255]);
-        draw_circle(&mut pixels, loc.0, loc.2, 6.6, col);
-        draw_circle(&mut pixels, loc.0, loc.2, 2.8, [255, 255, 255, 255]);
-    }
+    // ۱۱. باراکس‌ها، تاورها، انشنت‌ها و کمپ‌های جنگلی اکنون به‌صورت لایه‌های UI زنده بالای Fog of War رندر می‌شوند
 
     Image::new(
         Extent3d {
@@ -21009,6 +21896,7 @@ fn spawn_team_ping_visuals(
                     timer: Timer::from_seconds(dur, TimerMode::Once),
                 },
                 Pickable::IGNORE,
+                ZIndex(13),
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(uv.x * MINIMAP_WIDTH_PX - 10.0),
@@ -22633,9 +23521,7 @@ fn hover_ally_highlight_system(
     config: Res<GameConfig>,
     match_flow: Res<ClientMatchFlow>,
     hero_hud: Res<LatestHeroSnapshot>,
-    latest_couriers: Res<LatestCouriers>,
-    latest_remotes: Res<LatestRemotePlayers>,
-    latest_creeps: Res<LatestCreeps>,
+    q: ManualMoveQueries,
     window_q: Query<&Window, With<PrimaryWindow>>,
     cam_q: Query<(&Camera, &GlobalTransform), With<MobaCamera>>,
     mut ring_q: Query<(&mut Transform, &mut Visibility), With<AllyHoverRing>>,
@@ -22654,38 +23540,50 @@ fn hover_ally_highlight_system(
         let ray = camera.viewport_to_world(cam_gt, cursor_pos).ok()?;
         let rd = *ray.direction;
 
-        for c in &latest_couriers.0 {
+        for c in &q.latest_couriers.0 {
             if c.is_visible && !c.is_dead && c.team == my_team && ray_point_distance(ray.origin, rd, c.pos).0 <= 2.2 {
                 return Some((Vec3::new(c.pos.x, c.pos.y - 0.3, c.pos.z), 1.3));
             }
         }
-        for rp in &latest_remotes.0 {
+        for rp in &q.latest_remotes.0 {
             if rp.is_visible && !rp.is_dead && rp.team == my_team && ray_point_distance(ray.origin, rd, rp.pos + Vec3::Y * 1.0).0 <= 1.25 {
                 return Some((rp.pos + Vec3::Y * 0.12, 1.1));
             }
         }
-        for cr in &latest_creeps.0 {
+        for cr in &q.latest_creeps.0 {
             if cr.is_visible && !cr.is_dead && cr.team == my_team && ray_point_distance(ray.origin, rd, cr.pos + Vec3::Y * 0.8).0 <= 1.15 {
                 return Some((cr.pos + Vec3::Y * 0.10, 0.9));
             }
         }
-        for td in &config.map.turrets {
+        for (idx, td) in config.map.turrets.iter().enumerate() {
+            let is_dead = q.latest_turrets.0.iter().find(|t| t.index == idx).is_some_and(|t| t.is_dead);
+            if is_dead || td.team != my_team {
+                continue;
+            }
             let c = moba_shared::apply_collider_offset(td.model_transform.to_transform(), td.collider_offset).translation;
-            if td.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 3.4 {
+            if ray_point_distance(ray.origin, rd, c).0 <= 3.4 {
                 let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
                 return Some((Vec3::new(c.x, gy + 0.15, c.z), 2.8));
             }
         }
-        for bd in &config.map.barracks {
+        for (idx, bd) in config.map.barracks.iter().enumerate() {
+            let is_dead = q.latest_barracks.0.iter().find(|b| b.index == idx).is_some_and(|b| b.is_dead);
+            if is_dead || bd.team != my_team {
+                continue;
+            }
             let c = moba_shared::apply_collider_offset(bd.model_transform.to_transform(), bd.collider_offset).translation;
-            if bd.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 3.8 {
+            if ray_point_distance(ray.origin, rd, c).0 <= 3.8 {
                 let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
                 return Some((Vec3::new(c.x, gy + 0.15, c.z), 3.2));
             }
         }
-        for ad in &config.map.ancients {
+        for (idx, ad) in config.map.ancients.iter().enumerate() {
+            let is_dead = q.latest_ancients.0.iter().find(|a| a.index == idx).is_some_and(|a| a.is_dead);
+            if is_dead || ad.team != my_team {
+                continue;
+            }
             let c = moba_shared::apply_collider_offset(ad.model_transform.to_transform(), ad.collider_offset).translation;
-            if ad.team == my_team && ray_point_distance(ray.origin, rd, c).0 <= 5.5 {
+            if ray_point_distance(ray.origin, rd, c).0 <= 5.5 {
                 let gy = moba_shared::sample_terrain_top_y(&config, c.x, c.z);
                 return Some((Vec3::new(c.x, gy + 0.15, c.z), 4.6));
             }
@@ -26796,25 +27694,20 @@ struct GrenadePreviewState {
 #[derive(Component)]
 struct GrenadePreviewArcSegment {
     index: usize,
-    mat_handle: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
 struct GrenadePreviewAoERing {
-    mat_handle: Handle<StandardMaterial>,
     built_radius: f32,
 }
 
 #[derive(Component)]
 struct GrenadePreviewAoEDisc {
-    mat_handle: Handle<StandardMaterial>,
     built_radius: f32,
 }
 
 #[derive(Component)]
-struct GrenadePreviewCenterDot {
-    mat_handle: Handle<StandardMaterial>,
-}
+struct GrenadePreviewCenterDot;
 
 fn build_flat_annulus_mesh(inner_radius: f32, outer_radius: f32, segments: usize) -> Mesh {
     let segs = segments.max(12);
@@ -27005,10 +27898,21 @@ struct GrenadePreviewVisualParams<'w, 's> {
     >,
 }
 
+#[derive(Default)]
+struct GrenadePreviewRenderCache {
+    arc_mesh: Option<Handle<Mesh>>,
+    dot_mesh: Option<Handle<Mesh>>,
+    ring_mesh: Option<(f32, Handle<Mesh>)>,
+    disc_mesh: Option<(f32, Handle<Mesh>)>,
+    line_mat: Option<Handle<StandardMaterial>>,
+    disc_mat: Option<Handle<StandardMaterial>>,
+}
+
 fn grenade_preview_visual_system(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<GrenadePreviewRenderCache>,
     mut p: GrenadePreviewVisualParams,
 ) {
     if !p.grenade_preview.active {
@@ -27087,13 +27991,57 @@ fn grenade_preview_visual_system(
         rgb.2 * gt.preview_emissive_intensity,
     );
 
+    // استفاده مجدد از ۲ متریال و مش‌های کش‌شده برای جلوگیری از تخصیص ۳۰+ متریال GPU در هر پرتاب
+    let disc_emissive = LinearRgba::rgb(
+        rgb.0 * gt.preview_emissive_intensity * 0.35,
+        rgb.1 * gt.preview_emissive_intensity * 0.35,
+        rgb.2 * gt.preview_emissive_intensity * 0.35,
+    );
+    let shared_line_mat = cache
+        .line_mat
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: line_color,
+                emissive,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    if let Some(mut mat) = materials.get_mut(&shared_line_mat) {
+        mat.base_color = line_color;
+        mat.emissive = emissive;
+    }
+    let shared_disc_mat = cache
+        .disc_mat
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: disc_color,
+                emissive: disc_emissive,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    if let Some(mut mat) = materials.get_mut(&shared_disc_mat) {
+        mat.base_color = disc_color;
+        mat.emissive = disc_emissive;
+    }
+
     // ۱. رندر خط قوسی از هیرو تا نقطه فرود
     let seg_count = arc_points.len().saturating_sub(1);
     if p.arc_q.iter().count() != seg_count {
         for (ent, _, _) in &p.arc_q {
             safe_despawn(&mut commands, ent);
         }
-        let seg_mesh = meshes.add(Cylinder::new(gt.preview_arc_tube_radius, 1.0));
+        let seg_mesh = cache
+            .arc_mesh
+            .get_or_insert_with(|| meshes.add(Cylinder::new(gt.preview_arc_tube_radius, 1.0)))
+            .clone();
         for i in 0..seg_count {
             let a = arc_points[i];
             let b = arc_points[i + 1];
@@ -27101,20 +28049,10 @@ fn grenade_preview_visual_system(
             let len = delta.length().max(1e-4);
             let mid = (a + b) * 0.5;
             let rot = Quat::from_rotation_arc(Vec3::Y, delta / len);
-            let mat_handle = materials.add(StandardMaterial {
-                base_color: line_color,
-                emissive,
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                ..default()
-            });
             commands.spawn((
-                GrenadePreviewArcSegment {
-                    index: i,
-                    mat_handle: mat_handle.clone(),
-                },
+                GrenadePreviewArcSegment { index: i },
                 Mesh3d(seg_mesh.clone()),
-                MeshMaterial3d(mat_handle),
+                MeshMaterial3d(shared_line_mat.clone()),
                 Transform::from_translation(mid)
                     .with_rotation(rot)
                     .with_scale(Vec3::new(1.0, len, 1.0)),
@@ -27131,10 +28069,6 @@ fn grenade_preview_visual_system(
                 tf.translation = (a + b) * 0.5;
                 tf.rotation = Quat::from_rotation_arc(Vec3::Y, delta / len);
                 tf.scale = Vec3::new(1.0, len, 1.0);
-                if let Some(mut mat) = materials.get_mut(&seg.mat_handle) {
-                    mat.base_color = line_color;
-                    mat.emissive = emissive;
-                }
             }
         }
     }
@@ -27144,83 +28078,58 @@ fn grenade_preview_visual_system(
     let ring_pos = resolved.landing_pos + Vec3::Y * gt.preview_ring_surface_offset;
     let disc_pos = resolved.landing_pos + Vec3::Y * (gt.preview_ring_surface_offset * 0.5);
 
-    if let Some((_, mut ring, mut mesh3d, mut tf)) = p.ring_q.iter_mut().next() {
-        tf.translation = ring_pos;
-        if (ring.built_radius - aoe_radius).abs() > 0.02 {
+    let cached_ring_mesh = match &cache.ring_mesh {
+        Some((r, h)) if (*r - aoe_radius).abs() <= 0.02 => h.clone(),
+        _ => {
             let inner = (aoe_radius - gt.preview_ring_thickness).max(0.05);
-            mesh3d.0 = meshes.add(build_flat_annulus_mesh(
+            let h = meshes.add(build_flat_annulus_mesh(
                 inner,
                 aoe_radius,
                 gt.preview_ring_segments,
             ));
+            cache.ring_mesh = Some((aoe_radius, h.clone()));
+            h
+        }
+    };
+    if let Some((_, mut ring, mut mesh3d, mut tf)) = p.ring_q.iter_mut().next() {
+        tf.translation = ring_pos;
+        if (ring.built_radius - aoe_radius).abs() > 0.02 {
+            mesh3d.0 = cached_ring_mesh;
             ring.built_radius = aoe_radius;
         }
-        if let Some(mut mat) = materials.get_mut(&ring.mat_handle) {
-            mat.base_color = line_color;
-            mat.emissive = emissive;
-        }
     } else {
-        let inner = (aoe_radius - gt.preview_ring_thickness).max(0.05);
-        let ring_mesh = meshes.add(build_flat_annulus_mesh(
-            inner,
-            aoe_radius,
-            gt.preview_ring_segments,
-        ));
-        let mat_handle = materials.add(StandardMaterial {
-            base_color: line_color,
-            emissive,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            ..default()
-        });
         commands.spawn((
             GrenadePreviewAoERing {
-                mat_handle: mat_handle.clone(),
                 built_radius: aoe_radius,
             },
-            Mesh3d(ring_mesh),
-            MeshMaterial3d(mat_handle),
+            Mesh3d(cached_ring_mesh),
+            MeshMaterial3d(shared_line_mat.clone()),
             Transform::from_translation(ring_pos),
             NotShadowCaster,
         ));
     }
 
+    let cached_disc_mesh = match &cache.disc_mesh {
+        Some((r, h)) if (*r - aoe_radius).abs() <= 0.02 => h.clone(),
+        _ => {
+            let h = meshes.add(Circle::new(aoe_radius));
+            cache.disc_mesh = Some((aoe_radius, h.clone()));
+            h
+        }
+    };
     if let Some((_, mut disc, mut mesh3d, mut tf)) = p.disc_q.iter_mut().next() {
         tf.translation = disc_pos;
         if (disc.built_radius - aoe_radius).abs() > 0.02 {
-            mesh3d.0 = meshes.add(Circle::new(aoe_radius));
+            mesh3d.0 = cached_disc_mesh;
             disc.built_radius = aoe_radius;
         }
-        if let Some(mut mat) = materials.get_mut(&disc.mat_handle) {
-            mat.base_color = disc_color;
-            mat.emissive = LinearRgba::rgb(
-                rgb.0 * gt.preview_emissive_intensity * 0.35,
-                rgb.1 * gt.preview_emissive_intensity * 0.35,
-                rgb.2 * gt.preview_emissive_intensity * 0.35,
-            );
-        }
     } else {
-        let disc_mesh = meshes.add(Circle::new(aoe_radius));
-        let mat_handle = materials.add(StandardMaterial {
-            base_color: disc_color,
-            emissive: LinearRgba::rgb(
-                rgb.0 * gt.preview_emissive_intensity * 0.35,
-                rgb.1 * gt.preview_emissive_intensity * 0.35,
-                rgb.2 * gt.preview_emissive_intensity * 0.35,
-            ),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: None,
-            ..default()
-        });
         commands.spawn((
             GrenadePreviewAoEDisc {
-                mat_handle: mat_handle.clone(),
                 built_radius: aoe_radius,
             },
-            Mesh3d(disc_mesh),
-            MeshMaterial3d(mat_handle),
+            Mesh3d(cached_disc_mesh),
+            MeshMaterial3d(shared_disc_mat),
             Transform::from_translation(disc_pos)
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             NotShadowCaster,
@@ -27229,27 +28138,17 @@ fn grenade_preview_visual_system(
 
     // ۳. نقطه مرکز فرود دقیق
     let dot_pos = resolved.landing_pos + Vec3::Y * (gt.preview_ring_surface_offset * 1.15);
-    if let Some((_, dot, mut tf)) = p.dot_q.iter_mut().next() {
+    if let Some((_, _dot, mut tf)) = p.dot_q.iter_mut().next() {
         tf.translation = dot_pos;
-        if let Some(mut mat) = materials.get_mut(&dot.mat_handle) {
-            mat.base_color = line_color;
-            mat.emissive = emissive;
-        }
     } else {
-        let dot_mesh = meshes.add(Sphere::new((gt.preview_arc_tube_radius * 2.4).max(0.08)));
-        let mat_handle = materials.add(StandardMaterial {
-            base_color: line_color,
-            emissive,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        });
+        let dot_mesh = cache
+            .dot_mesh
+            .get_or_insert_with(|| meshes.add(Sphere::new((gt.preview_arc_tube_radius * 2.4).max(0.08))))
+            .clone();
         commands.spawn((
-            GrenadePreviewCenterDot {
-                mat_handle: mat_handle.clone(),
-            },
+            GrenadePreviewCenterDot,
             Mesh3d(dot_mesh),
-            MeshMaterial3d(mat_handle),
+            MeshMaterial3d(shared_line_mat),
             Transform::from_translation(dot_pos),
             NotShadowCaster,
         ));
@@ -28306,7 +29205,7 @@ fn sync_grenade_hit_bars_system(
     for (mut vis, tf) in &mut grenade_q {
         vis.trail_accum += dt;
         vis.pulse_accum += dt;
-        if vis.trail_accum >= 0.025 {
+        if vis.trail_accum >= 0.038 {
             vis.trail_accum = 0.0;
             let emit_pulse = if vis.pulse_accum >= 0.22 {
                 vis.pulse_accum = 0.0;

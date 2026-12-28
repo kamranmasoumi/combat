@@ -46,7 +46,7 @@ RestartApplications=no
 
 ; مسیر و نام فایل خروجی Setup.exe
 OutputDir=dist_installer
-OutputBaseFilename=JungleSkirmish_Setup_v{#MyAppVersion}
+OutputBaseFilename=SimorghSetup_v{#MyAppVersion}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 

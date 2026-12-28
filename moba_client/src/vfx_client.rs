@@ -10573,6 +10573,10 @@ struct PrewarmExtraVfxMaterials<'w> {
     snow_spray_mats: ResMut<'w, Assets<SnowSprayMaterial>>,
     terrain_track_mats: ResMut<'w, Assets<TerrainActionTrackMaterial>>,
     terrain_spray_mats: ResMut<'w, Assets<TerrainActionSprayMaterial>>,
+    grenade_body_mats: ResMut<'w, Assets<GrenadeBodyMaterial>>,
+    grenade_aura_mats: ResMut<'w, Assets<GrenadeAuraMaterial>>,
+    grenade_intercept_mats: ResMut<'w, Assets<GrenadeInterceptMaterial>>,
+    grenade_intercept_add_mats: ResMut<'w, Assets<GrenadeInterceptAddMaterial>>,
 }
 
 fn prewarm_bullet_vfx_shaders_system(
@@ -10703,7 +10707,40 @@ fn prewarm_bullet_vfx_shaders_system(
             fx_data: Vec4::ZERO,
         },
     });
-    commands.spawn((Mesh3d(tiny_mesh), MeshMaterial3d(ts_m), tf, NotShadowCaster, dummy_comp));
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(ts_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    // پیش‌کامپایل شیدرهای WESL نارنجک (بدنه، هاله، رد حرکت و انفجار هوایی) برای حذف کامل لگ اولین پرتاب
+    let gb_m = extra.grenade_body_mats.add(GrenadeBodyMaterial {
+        uniforms: GrenadeBodyUniforms {
+            effect_color: Vec4::ONE,
+            params: Vec4::new(0.0, 22.0, 0.0, 0.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(gb_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let ga_m = extra.grenade_aura_mats.add(GrenadeAuraMaterial {
+        uniforms: GrenadeBodyUniforms {
+            effect_color: Vec4::ONE,
+            params: Vec4::new(0.0, 22.0, 0.0, 1.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(ga_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let gi_m = extra.grenade_intercept_mats.add(GrenadeInterceptMaterial {
+        uniforms: GrenadeInterceptUniforms {
+            effect_color: Vec4::ONE,
+            params: Vec4::new(0.0, 1.0, 0.0, 0.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh.clone()), MeshMaterial3d(gi_m), tf, NotShadowCaster, dummy_comp.clone()));
+
+    let gia_m = extra.grenade_intercept_add_mats.add(GrenadeInterceptAddMaterial {
+        uniforms: GrenadeInterceptUniforms {
+            effect_color: Vec4::ONE,
+            params: Vec4::new(0.0, 4.0, 0.0, 0.0),
+        },
+    });
+    commands.spawn((Mesh3d(tiny_mesh), MeshMaterial3d(gia_m), tf, NotShadowCaster, dummy_comp));
 }
 // =============================================================================
 // AAA WESL Grenade Body + Additive HDR Aura + Flight Trails + Mid-Air Intercept VFX

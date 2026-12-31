@@ -278,6 +278,7 @@ fn main() {
         .insert_resource(RightClickDragBoxState::default())
         .init_resource::<PendingSimorghPickup>()
         .init_resource::<PendingBossRoarQueue>()
+        .init_resource::<FloatingPopupQueue>()
         .insert_resource(LatestTopBarState::default())
         .insert_resource(LatestHeroKillFeed::default())
         .insert_resource(KillAnnouncementBannerQueue::default())
@@ -392,7 +393,7 @@ fn main() {
                     level_up_vfx_system,
                     boss_roar_shockwave_vfx_system,
                     roshan_pit_fire_flicker_system,
-                    floating_world_popup_system,
+                    floating_world_popup_system.after(client_receive_snapshot_and_sync_system),
                     death_screen_overlay_system,
                     ingame_exit_button_system,
                     sync_hud_phase_visibility_system,
@@ -1950,7 +1951,17 @@ fn on_exit_ingame_reset_resources_system(
     mut core: ExitResetCoreResources,
     mut snap_a: ExitResetSnapshotsA,
     mut snap_b: ExitResetSnapshotsB,
+    mut popup_queue: ResMut<FloatingPopupQueue>,
+    mut popup_pool_q: Query<(&mut FloatingWorldPopup, &mut Node, &mut Visibility)>,
 ) {
+    popup_queue.0.clear();
+    for (mut popup, mut node, mut vis) in &mut popup_pool_q {
+        popup.active = false;
+        node.display = Display::None;
+        node.left = px(-9999.0);
+        node.top = px(-9999.0);
+        *vis = Visibility::Hidden;
+    }
     // ۱. قطع اتصال شبکه
     core.net.client.disconnect();
     core.net.transport.disconnect();
@@ -2058,7 +2069,6 @@ type MatchDynamicEntitiesGroupB = Or<(
     )>,
     Or<(
         With<WorldPingBeam>,
-        With<FloatingWorldPopup>,
         With<TeleportPreviewRingMarker>,
         With<AllyHoverRing>,
         With<HeroPreviewRoot>,
@@ -3547,6 +3557,7 @@ fn setup_scene(
     spawn_kill_announcement_banner_ui(&mut commands, &config);
     spawn_scoreboard_ui(&mut commands, &config);
     spawn_death_screen_overlay(&mut commands);
+    spawn_floating_world_popup_pool(&mut commands);
     spawn_end_of_match_overlay(&mut commands);
     spawn_chat_ui(&mut commands);
     spawn_pause_overlay_ui(&mut commands);
@@ -3743,9 +3754,9 @@ fn update_swing_rope_visual_system(
     weapon_status: Res<WeaponAttachmentStatus>,
     global_tfs: Query<&GlobalTransform>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut rope_q: Query<(&SwingRopeVisual, &mut Visibility)>,
+    mut rope_q: Query<(&SwingRopeVisual, &mut Transform, &mut Visibility)>,
 ) {
-    let Ok((rope, mut vis)) = rope_q.single_mut() else {
+    let Ok((rope, mut rope_tf, mut vis)) = rope_q.single_mut() else {
         return;
     };
     if !match_flow.is_in_game()
@@ -3764,6 +3775,7 @@ fn update_swing_rope_visual_system(
         .hand_entity
         .and_then(|e| global_tfs.get(e).ok())
         .map(|gt| gt.translation())
+        .filter(|p| p.distance_squared(render_state.soldier_pos) < 16.0)
         .unwrap_or_else(|| {
             let fwd = render_state.soldier_facing_dir.normalize_or_zero();
             let right = fwd.cross(Vec3::Y).normalize_or_zero();
@@ -3783,6 +3795,11 @@ fn update_swing_rope_visual_system(
         *vis = Visibility::Hidden;
         return;
     }
+    let midpoint = (hand_pos + tip_pos) * 0.5;
+    rope_tf.translation = midpoint;
+    rope_tf.rotation = Quat::IDENTITY;
+    rope_tf.scale = Vec3::ONE;
+
     let dir = chord / chord_len;
     let mut side = dir.cross(Vec3::Y).normalize_or_zero();
     if side == Vec3::ZERO {
@@ -3811,14 +3828,16 @@ fn update_swing_rope_visual_system(
             let sway = 0.09 * env * (t_sec * 5.2 + u * 3.0).sin();
             Vec3::new(0.0, -sag, 0.0) + side * sway
         };
-        spine.push(base + offset);
+        spine.push((base + offset) - midpoint);
     }
 
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity((SEGMENTS + 1) * SIDES);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity((SEGMENTS + 1) * SIDES);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity((SEGMENTS + 1) * SIDES);
     let mut indices: Vec<u32> = Vec::with_capacity(SEGMENTS * SIDES * 6);
 
     for (i, &p) in spine.iter().enumerate() {
+        let v_coord = i as f32 / SEGMENTS as f32;
         let tangent = if i == 0 {
             (spine[1] - spine[0]).normalize_or_zero()
         } else if i == SEGMENTS {
@@ -3833,11 +3852,13 @@ fn update_swing_rope_visual_system(
         }
         let n2 = n1.cross(t_dir).normalize_or_zero();
         for s in 0..SIDES {
-            let ang = (s as f32 / SIDES as f32) * std::f32::consts::TAU;
+            let u_coord = s as f32 / SIDES as f32;
+            let ang = u_coord * std::f32::consts::TAU;
             let norm = (n1 * ang.cos() + n2 * ang.sin()).normalize_or_zero();
             let vtx = p + norm * rope_radius;
             positions.push([vtx.x, vtx.y, vtx.z]);
             normals.push([norm.x, norm.y, norm.z]);
+            uvs.push([u_coord, v_coord]);
         }
     }
 
@@ -3860,6 +3881,7 @@ fn update_swing_rope_visual_system(
     if let Some(mut mesh) = meshes.get_mut(&rope.mesh_handle) {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
         mesh.insert_indices(bevy::mesh::Indices::U32(indices));
     }
     *vis = Visibility::Visible;
@@ -6987,7 +7009,7 @@ fn client_receive_snapshot_and_sync_system(
     mut net: ResMut<ClientNetwork>,
     mut render_state: ResMut<ClientRenderState>,
     mut prediction: ResMut<ClientPhysicsPredictionState>,
-    mut shake: ResMut<CameraShake>,
+    (mut shake, mut popup_queue): (ResMut<CameraShake>, ResMut<FloatingPopupQueue>),
     mut hud_sync: SnapshotHudSyncParams,
     mut fow: Option<ResMut<FogOfWarState>>,
     mut soldier_visual_query: Query<
@@ -7582,37 +7604,25 @@ fn client_receive_snapshot_and_sync_system(
                     .push(audio_client::ClientAudioEvent::SoulOrbClaimed { pos });
             }
             if denied {
-                let cam_view_opt = fx_res
-                    .camera_q
-                    .single()
-                    .ok()
-                    .zip(fx_res.windows.single().ok())
-                    .map(|((cam, cam_gt), win)| (cam, cam_gt, Vec2::new(win.width(), win.height())));
-                if let Some((cam, cam_gt, _)) = cam_view_opt {
-                    if let Ok(screen_pos) = cam.world_to_viewport(cam_gt, pos + Vec3::Y * 0.45) {
-                        let d_rgb = config.creeps.soul_orb.deny_burst_color_rgb;
-                        commands.spawn((
-                            FloatingWorldPopup {
-                                world_pos: pos + Vec3::Y * 0.45,
-                                timer: Timer::from_seconds(0.95, TimerMode::Once),
-                            },
-                            Pickable::IGNORE,
-                            GlobalZIndex(175),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(screen_pos.x - 36.0),
-                                top: px(screen_pos.y - 14.0),
-                                ..default()
-                            },
-                            Text::new("DENIED!"),
-                            TextFont {
-                                font_size: FontSize::Px(16.0),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(d_rgb.0, d_rgb.1, d_rgb.2)),
-                        ));
-                    }
-                }
+                let d_rgb = config.creeps.soul_orb.deny_burst_color_rgb;
+                popup_queue.push(FloatingPopupRequest {
+                    world_pos: pos + Vec3::Y * 0.45,
+                    duration_secs: 0.95,
+                    text: "DENIED!".to_string(),
+                    font_size: 16.0,
+                    text_color: Color::srgb(d_rgb.0, d_rgb.1, d_rgb.2),
+                    bg_color: Color::NONE,
+                    border_color: Color::NONE,
+                    border_width: 0.0,
+                    pad_x: 0.0,
+                    pad_y: 0.0,
+                    border_radius_max: false,
+                    border_radius_px: 0.0,
+                    fixed_square_px: None,
+                    z_index: 175,
+                    center_offset_x: 36.0,
+                    center_offset_y: 14.0,
+                });
             }
             continue;
         }
@@ -7643,6 +7653,7 @@ fn client_receive_snapshot_and_sync_system(
             fx,
             &mut fx_res.aura_sync,
             &mut fx_res.boss_roar_q,
+            &mut popup_queue,
         );
     }
 
@@ -7785,6 +7796,7 @@ fn spawn_fx_from_server_event(
     event: GameplayFxEvent,
     aura_sync: &mut vfx_client::TacticalAuraSyncState,
     boss_roar_q: &mut PendingBossRoarQueue,
+    popup_queue: &mut FloatingPopupQueue,
 ) {
     let is_in_camera_frame = |world_pos: Vec3| -> bool {
         if let Some((cam, cam_gt, win_sz)) = cam_view_opt {
@@ -8000,34 +8012,24 @@ fn spawn_fx_from_server_event(
                 ));
             }
 
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos + Vec3::Y * 1.75,
-                        timer: Timer::from_seconds(config.fx.floating_popup_duration_secs, TimerMode::Once),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(180),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        padding: UiRect::axes(px(7.0), px(3.0)),
-                        border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.12, 0.09, 0.02, 0.78)),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new(format!("+{}g", gold)),
-                        TextFont {
-                            font_size: FontSize::Px(17.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(1.0, 0.88, 0.22)),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos + Vec3::Y * 1.75,
+                duration_secs: config.fx.floating_popup_duration_secs,
+                text: format!("+{}g", gold),
+                font_size: 17.0,
+                text_color: Color::srgb(1.0, 0.88, 0.22),
+                bg_color: Color::srgba(0.12, 0.09, 0.02, 0.78),
+                border_color: Color::NONE,
+                border_width: 0.0,
+                pad_x: 7.0,
+                pad_y: 3.0,
+                border_radius_max: false,
+                border_radius_px: 5.0,
+                fixed_square_px: None,
+                z_index: 180,
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+            });
         }
         GameplayFxEvent::TurretShotFired {
             turret_index,
@@ -8066,39 +8068,24 @@ fn spawn_fx_from_server_event(
             if is_in_camera_frame(pos) {
                 audio_q.0.push(ClientAudioEvent::CreepDenied);
             }
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos + Vec3::Y * 1.85,
-                        timer: Timer::from_seconds(config.fx.floating_popup_duration_secs, TimerMode::Once),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(180),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        width: px(28.0),
-                        height: px(28.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(px(1.5)),
-                        border_radius: BorderRadius::MAX,
-                        ..default()
-                    },
-                    BorderColor::all(Color::srgb(0.35, 0.95, 1.0)),
-                    BackgroundColor(Color::srgba(0.04, 0.14, 0.20, 0.88)),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new("!"),
-                        TextFont {
-                            font_size: FontSize::Px(19.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.45, 0.98, 1.0)),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos + Vec3::Y * 1.85,
+                duration_secs: config.fx.floating_popup_duration_secs,
+                text: "!".to_string(),
+                font_size: 19.0,
+                text_color: Color::srgb(0.45, 0.98, 1.0),
+                bg_color: Color::srgba(0.04, 0.14, 0.20, 0.88),
+                border_color: Color::srgb(0.35, 0.95, 1.0),
+                border_width: 1.5,
+                pad_x: 0.0,
+                pad_y: 0.0,
+                border_radius_max: true,
+                border_radius_px: 0.0,
+                fixed_square_px: Some(28.0),
+                z_index: 180,
+                center_offset_x: 14.0,
+                center_offset_y: 14.0,
+            });
         }
         GameplayFxEvent::TeleportStarted {
             slot_index,
@@ -8315,37 +8302,24 @@ fn spawn_fx_from_server_event(
             text,
             color_rgb,
         } => {
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos,
-                        timer: Timer::from_seconds(
-                            config.fx.floating_popup_duration_secs,
-                            TimerMode::Once,
-                        ),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(185),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        padding: UiRect::axes(px(7.0), px(3.0)),
-                        border_radius: BorderRadius::all(px(5.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.82)),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new(text),
-                        TextFont {
-                            font_size: FontSize::Px(15.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(color_rgb.0, color_rgb.1, color_rgb.2)),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos,
+                duration_secs: config.fx.floating_popup_duration_secs,
+                text,
+                font_size: 15.0,
+                text_color: Color::srgb(color_rgb.0, color_rgb.1, color_rgb.2),
+                bg_color: Color::srgba(0.05, 0.07, 0.12, 0.82),
+                border_color: Color::NONE,
+                border_width: 0.0,
+                pad_x: 7.0,
+                pad_y: 3.0,
+                border_radius_max: false,
+                border_radius_px: 5.0,
+                fixed_square_px: None,
+                z_index: 185,
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+            });
         }
         GameplayFxEvent::TacticalPulse {
             pos,
@@ -8373,63 +8347,44 @@ fn spawn_fx_from_server_event(
             } else {
                 (11.5, Color::srgba(0.96, 0.97, 1.0, 0.92))
             };
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos + Vec3::new(jitter_x, 0.15, jitter_z),
-                        timer: Timer::from_seconds(
-                            if is_crit { 0.85 } else { 0.58 },
-                            TimerMode::Once,
-                        ),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(if is_crit { 190 } else { 175 }),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(font_sz),
-                            ..default()
-                        },
-                        TextColor(text_col),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos + Vec3::new(jitter_x, 0.15, jitter_z),
+                duration_secs: if is_crit { 0.85 } else { 0.58 },
+                text: label,
+                font_size: font_sz,
+                text_color: text_col,
+                bg_color: Color::NONE,
+                border_color: Color::NONE,
+                border_width: 0.0,
+                pad_x: 0.0,
+                pad_y: 0.0,
+                border_radius_max: false,
+                border_radius_px: 0.0,
+                fixed_square_px: None,
+                z_index: if is_crit { 190 } else { 175 },
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+            });
         }
         GameplayFxEvent::EvadeMiss { pos } => {
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos,
-                        timer: Timer::from_seconds(0.62, TimerMode::Once),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(180),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new("miss"),
-                        TextFont {
-                            font_size: FontSize::Px(11.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.95, 0.97, 1.0, 0.90)),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos,
+                duration_secs: 0.62,
+                text: "miss".to_string(),
+                font_size: 11.0,
+                text_color: Color::srgba(0.95, 0.97, 1.0, 0.90),
+                bg_color: Color::NONE,
+                border_color: Color::NONE,
+                border_width: 0.0,
+                pad_x: 0.0,
+                pad_y: 0.0,
+                border_radius_max: false,
+                border_radius_px: 0.0,
+                fixed_square_px: None,
+                z_index: 180,
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+            });
         }
         GameplayFxEvent::LifestealHeal {
             slot_index: _,
@@ -8455,35 +8410,24 @@ fn spawn_fx_from_server_event(
                 audio_q.0.push(ClientAudioEvent::DartAllyHeal { pos });
                 aura_sync.pending_lifesteal_heals.push(pos - Vec3::Y * 1.1);
             }
-            commands
-                .spawn((
-                    FloatingWorldPopup {
-                        world_pos: pos + Vec3::new(jitter_x, 0.18, jitter_z),
-                        timer: Timer::from_seconds(
-                            if is_zone_tick { 0.62 } else { 0.78 },
-                            TimerMode::Once,
-                        ),
-                    },
-                    Pickable::IGNORE,
-                    GlobalZIndex(182),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0.0),
-                        top: px(0.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(font_sz),
-                            ..default()
-                        },
-                        TextColor(Color::srgb(color_rgb.0, color_rgb.1, color_rgb.2)),
-                    ));
-                });
+            popup_queue.push(FloatingPopupRequest {
+                world_pos: pos + Vec3::new(jitter_x, 0.18, jitter_z),
+                duration_secs: if is_zone_tick { 0.62 } else { 0.78 },
+                text: label,
+                font_size: font_sz,
+                text_color: Color::srgb(color_rgb.0, color_rgb.1, color_rgb.2),
+                bg_color: Color::NONE,
+                border_color: Color::NONE,
+                border_width: 0.0,
+                pad_x: 0.0,
+                pad_y: 0.0,
+                border_radius_max: false,
+                border_radius_px: 0.0,
+                fixed_square_px: None,
+                z_index: 182,
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+            });
         }
     }
 }
@@ -20166,10 +20110,95 @@ fn update_hero_kill_feed_system(
     });
 }
 
+const FLOATING_POPUP_POOL_CAPACITY: usize = 40;
+
+#[derive(Clone)]
+struct FloatingPopupRequest {
+    world_pos: Vec3,
+    duration_secs: f32,
+    text: String,
+    font_size: f32,
+    text_color: Color,
+    bg_color: Color,
+    border_color: Color,
+    border_width: f32,
+    pad_x: f32,
+    pad_y: f32,
+    border_radius_max: bool,
+    border_radius_px: f32,
+    fixed_square_px: Option<f32>,
+    z_index: i32,
+    center_offset_x: f32,
+    center_offset_y: f32,
+}
+
+#[derive(Resource, Default)]
+struct FloatingPopupQueue(Vec<FloatingPopupRequest>);
+
+impl FloatingPopupQueue {
+    fn push(&mut self, req: FloatingPopupRequest) {
+        if self.0.len() >= FLOATING_POPUP_POOL_CAPACITY {
+            self.0.remove(0);
+        }
+        self.0.push(req);
+    }
+}
+
 #[derive(Component)]
 struct FloatingWorldPopup {
+    active: bool,
     world_pos: Vec3,
     timer: Timer,
+    center_offset_x: f32,
+    center_offset_y: f32,
+    text_entity: Entity,
+}
+
+fn spawn_floating_world_popup_pool(commands: &mut Commands) {
+    for _ in 0..FLOATING_POPUP_POOL_CAPACITY {
+        let mut text_ent: Option<Entity> = None;
+        let root_ent = commands
+            .spawn((
+                Pickable::IGNORE,
+                GlobalZIndex(175),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(-9999.0),
+                    top: px(-9999.0),
+                    display: Display::None,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Visibility::Hidden,
+                BackgroundColor(Color::NONE),
+                BorderColor::all(Color::NONE),
+            ))
+            .with_children(|p| {
+                text_ent = Some(
+                    p.spawn((
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(12.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ))
+                    .id(),
+                );
+            })
+            .id();
+        if let Some(text_entity) = text_ent {
+            commands.entity(root_ent).insert(FloatingWorldPopup {
+                active: false,
+                world_pos: Vec3::ZERO,
+                timer: Timer::from_seconds(0.5, TimerMode::Once),
+                center_offset_x: 16.0,
+                center_offset_y: 16.0,
+                text_entity,
+            });
+        }
+    }
 }
 
 #[derive(Component)]
@@ -20225,30 +20254,156 @@ fn spawn_death_screen_overlay(commands: &mut Commands) {
 }
 
 fn floating_world_popup_system(
-    mut commands: Commands,
     time: Res<Time>,
     config: Res<GameConfig>,
+    mut queue: ResMut<FloatingPopupQueue>,
     camera_query: Query<(&Camera, &GlobalTransform), With<MobaCamera>>,
-    mut popup_q: Query<(Entity, &mut FloatingWorldPopup, &mut Node, &mut Visibility)>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut popup_q: Query<(
+        Entity,
+        &mut FloatingWorldPopup,
+        &mut Node,
+        &mut Visibility,
+        &mut GlobalZIndex,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+    mut text_q: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
 ) {
     let Ok((camera, cam_gtf)) = camera_query.single() else {
+        queue.0.clear();
         return;
     };
+    let win_sz = windows
+        .single()
+        .ok()
+        .map(|w| Vec2::new(w.width(), w.height()))
+        .unwrap_or(Vec2::new(1920.0, 1080.0));
+    let is_on_screen = |sp: Vec2| -> bool {
+        sp.x.is_finite()
+            && sp.y.is_finite()
+            && sp.x >= -48.0
+            && sp.x <= win_sz.x + 48.0
+            && sp.y >= -48.0
+            && sp.y <= win_sz.y + 48.0
+    };
     let rise_px = config.fx.floating_popup_rise_px;
+    let dt = time.delta();
 
-    for (ent, mut popup, mut node, mut vis) in &mut popup_q {
-        popup.timer.tick(time.delta());
+    // ۱. پیش‌روی تایمر و به‌روزرسانی موقعیت اسلات‌های فعال در استخر (بدون spawn/despawn)
+    for (_, mut popup, mut node, mut vis, _, _, _) in &mut popup_q {
+        if !popup.active {
+            continue;
+        }
+        popup.timer.tick(dt);
         if popup.timer.is_finished() {
-            safe_despawn(&mut commands, ent);
+            popup.active = false;
+            node.display = Display::None;
+            node.left = px(-9999.0);
+            node.top = px(-9999.0);
+            *vis = Visibility::Hidden;
             continue;
         }
         let frac = popup.timer.fraction();
         if let Ok(sp) = camera.world_to_viewport(cam_gtf, popup.world_pos) {
-            *vis = Visibility::Visible;
-            node.left = px(sp.x - 16.0);
-            node.top = px(sp.y - 16.0 - frac * rise_px);
+            if is_on_screen(sp) {
+                node.left = px(sp.x - popup.center_offset_x);
+                node.top = px(sp.y - popup.center_offset_y - frac * rise_px);
+                if node.display != Display::Flex {
+                    node.display = Display::Flex;
+                }
+                if *vis != Visibility::Visible {
+                    *vis = Visibility::Visible;
+                }
+            } else {
+                node.display = Display::None;
+                *vis = Visibility::Hidden;
+            }
         } else {
+            node.display = Display::None;
             *vis = Visibility::Hidden;
+        }
+    }
+
+    // ۲. تخصیص اسلات از استخر برای درخواست‌های جدید؛ محاسبه مختصات صفحه قبل از نمایش (حذف کامل فلش گوشه بالا-چپ)
+    if queue.0.is_empty() {
+        return;
+    }
+    let pending: Vec<FloatingPopupRequest> = std::mem::take(&mut queue.0);
+    for req in pending {
+        let Ok(sp) = camera.world_to_viewport(cam_gtf, req.world_pos) else {
+            continue;
+        };
+        if !is_on_screen(sp) {
+            continue;
+        }
+
+        // انتخاب اولین اسلات آزاد، یا بازیافت قدیمی‌ترین اسلات فعال در صورت پر بودن استخر
+        let mut chosen_ent: Option<Entity> = None;
+        let mut oldest_ent: Option<Entity> = None;
+        let mut oldest_frac: f32 = -1.0;
+        for (ent, popup, _, _, _, _, _) in &popup_q {
+            if !popup.active {
+                chosen_ent = Some(ent);
+                break;
+            }
+            let f = popup.timer.fraction();
+            if f > oldest_frac {
+                oldest_frac = f;
+                oldest_ent = Some(ent);
+            }
+        }
+        let Some(target_ent) = chosen_ent.or(oldest_ent) else {
+            break;
+        };
+
+        if let Ok((_, mut popup, mut node, mut vis, mut z_idx, mut bg, mut border_col)) =
+            popup_q.get_mut(target_ent)
+        {
+            popup.active = true;
+            popup.world_pos = req.world_pos;
+            popup.timer = Timer::from_seconds(req.duration_secs.max(0.05), TimerMode::Once);
+            popup.center_offset_x = req.center_offset_x;
+            popup.center_offset_y = req.center_offset_y;
+
+            z_idx.0 = req.z_index;
+            bg.0 = req.bg_color;
+            *border_col = BorderColor::all(req.border_color);
+
+            node.left = px(sp.x - req.center_offset_x);
+            node.top = px(sp.y - req.center_offset_y);
+            if let Some(sq) = req.fixed_square_px {
+                node.width = px(sq);
+                node.height = px(sq);
+            } else {
+                node.width = Val::Auto;
+                node.height = Val::Auto;
+            }
+            node.padding = if req.pad_x > 0.0 || req.pad_y > 0.0 {
+                UiRect::axes(px(req.pad_x), px(req.pad_y))
+            } else {
+                UiRect::ZERO
+            };
+            node.border = if req.border_width > 0.0 {
+                UiRect::all(px(req.border_width))
+            } else {
+                UiRect::ZERO
+            };
+            node.border_radius = if req.border_radius_max {
+                BorderRadius::MAX
+            } else if req.border_radius_px > 0.0 {
+                BorderRadius::all(px(req.border_radius_px))
+            } else {
+                BorderRadius::ZERO
+            };
+            node.display = Display::Flex;
+            *vis = Visibility::Visible;
+
+            if let Ok((mut txt, mut font, mut col)) = text_q.get_mut(popup.text_entity) {
+                txt.0 = req.text;
+                font.font_size = FontSize::Px(req.font_size);
+                col.0 = req.text_color;
+            }
         }
     }
 }
@@ -28523,7 +28678,8 @@ fn on_enter_boot_loading_system(
     };
 
     // دوربین اختصاصی پس‌زمینه (برای رندر UI در فاز ۱ و Prewarm شیدرها در فاز ۲)
-    // هم‌ترازسازی دقیق Msaa / Hdr / Bloom با دوربین اصلی بازی تا Pipelineهای GPU دقیقاً برای رندر اصلی کامپایل شوند
+    // هم‌ترازسازی دقیق DepthPrepass / DistanceFog / Msaa / Hdr / Bloom با MobaCamera
+    // تا کلید Pipelineهای GPU دقیقاً با دوربین اصلی بازی منطبق باشد و وسط بازی Recompile نشود
     let boot_msaa = match config.lighting.msaa_samples {
         1 => Msaa::Off,
         2 => Msaa::Sample2,
@@ -28535,8 +28691,18 @@ fn on_enter_boot_loading_system(
         BootLoadingEntity,
         BootLoadingCamera,
         Camera3d::default(),
+        DepthPrepass,
         boot_msaa,
         Hdr,
+        DistanceFog {
+            color: Color::srgba(0.68, 0.76, 0.84, 1.0),
+            directional_light_color: Color::srgba(1.0, 0.92, 0.78, 0.45),
+            directional_light_exponent: 24.0,
+            falloff: FogFalloff::Linear {
+                start: 85.0,
+                end: 290.0,
+            },
+        },
         Camera {
             order: 20,
             clear_color: bevy::camera::ClearColorConfig::Custom(Color::BLACK),

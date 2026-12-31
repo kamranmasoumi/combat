@@ -10583,7 +10583,7 @@ fn prewarm_bullet_vfx_shaders_system(
     mut commands: Commands,
     mut prewarm_state: ResMut<BulletShaderPrewarmState>,
     registry: Res<BulletVfxRegistry>,
-    cam_q: Query<&GlobalTransform, (With<Camera3d>, With<HanabiMainCamera>)>,
+    cam_q: Query<(&Camera, &GlobalTransform), (With<Camera3d>, With<HanabiMainCamera>)>,
     mut dummy_q: Query<(Entity, &mut BulletShaderPrewarmDummy)>,
     mut extra: PrewarmExtraVfxMaterials,
 ) {
@@ -10597,22 +10597,27 @@ fn prewarm_bullet_vfx_shaders_system(
     if prewarm_state.did_spawn || registry.entries.is_empty() {
         return;
     }
-    // فیلتر دقیق با HanabiMainCamera تا Prewarm همیشه جلوی دوربین اصلی HDR/MSAA انجام شود
-    let Some(cam_gtf) = cam_q.iter().next() else {
+    // فیلتر دقیق با HanabiMainCamera و اطمینان از فعال بودن دوربین تا Prewarm حتماً روی GPU رندر و کامپایل شود
+    let Some((_, cam_gtf)) = cam_q.iter().find(|(cam, _)| cam.is_active) else {
         return;
     };
     prewarm_state.did_spawn = true;
     let pos = cam_gtf.translation() + cam_gtf.forward().as_vec3() * 4.0;
     let tf = Transform::from_translation(pos).with_scale(Vec3::splat(0.0001));
+    const PREWARM_HOLD_FRAMES: u8 = 8;
     registry.spawn_all_prewarm_dummies(
         &mut commands,
         tf,
-        BulletShaderPrewarmDummy { frames_left: 3 },
+        BulletShaderPrewarmDummy {
+            frames_left: PREWARM_HOLD_FRAMES,
+        },
     );
 
     // پیش‌کامپایل شیدرهای WESL پرکاربرد (Soul Orb، تیراندازی، برف و زمین) در ابتدای بازی برای حذف لگ اولین فریم
     let tiny_mesh = extra.meshes.add(Plane3d::default().mesh().size(0.1, 0.1));
-    let dummy_comp = BulletShaderPrewarmDummy { frames_left: 3 };
+    let dummy_comp = BulletShaderPrewarmDummy {
+        frames_left: PREWARM_HOLD_FRAMES,
+    };
 
     let trail_m = extra.trail_mats.add(BulletTrailMaterial {
         uniforms: BulletTrailUniforms {

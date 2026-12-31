@@ -413,8 +413,10 @@ impl Plugin for ShopPlugin {
                     settings_modal_interaction_system,
                     audio_mixer_slider_interaction_system,
                     camera_cursor_settings_interaction_system,
+                    graphics_settings_interaction_system,
                     rebuild_settings_modal_system,
                     rebuild_camera_cursor_settings_ui_system,
+                    rebuild_graphics_settings_ui_system,
                     inventory_shortcut_trigger_system,
                     hud_inventory_drag_and_drop_system,
                     courier_hud_and_hotkey_system,
@@ -1675,8 +1677,11 @@ fn spawn_shop_and_inventory_ui(
         .with_children(|backdrop| {
             backdrop
                 .spawn((
+                    ShopScrollablePanel,
+                    ScrollPosition::default(),
+                    RelativeCursorPosition::default(),
                     Node {
-                        width: px(640.0),
+                        width: px(680.0),
                         max_height: percent(90.0),
                         padding: UiRect::all(px(18.0)),
                         flex_direction: FlexDirection::Column,
@@ -1765,6 +1770,30 @@ fn spawn_shop_and_inventory_ui(
                         },
                         BorderColor::all(Color::srgba(0.28, 0.40, 0.54, 0.75)),
                         BackgroundColor(Color::srgba(0.06, 0.09, 0.14, 0.90)),
+                    ));
+
+                    card.spawn((
+                        Text::new("GRAPHICS & PERFORMANCE"),
+                        TextFont {
+                            font_size: FontSize::Px(15.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.98, 0.80, 0.34)),
+                    ));
+
+                    card.spawn((
+                        SettingsGraphicsContainer,
+                        Node {
+                            width: percent(100),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(7.0),
+                            padding: UiRect::all(px(10.0)),
+                            border: UiRect::all(px(1.0)),
+                            border_radius: BorderRadius::all(px(8.0)),
+                            ..default()
+                        },
+                        BorderColor::all(Color::srgba(0.56, 0.45, 0.24, 0.80)),
+                        BackgroundColor(Color::srgba(0.06, 0.08, 0.13, 0.94)),
                     ));
 
                     card.spawn((
@@ -2432,12 +2461,13 @@ fn shop_search_input_system(
 fn shop_scroll_system(
     mut wheel_events: MessageReader<MouseWheel>,
     ui_state: Res<ShopUiState>,
+    settings_ui: Res<SettingsUiState>,
     mut scroll_q: Query<
         (&mut ScrollPosition, &ComputedNode, &RelativeCursorPosition),
         With<ShopScrollablePanel>,
     >,
 ) {
-    if !ui_state.is_open {
+    if !ui_state.is_open && !settings_ui.is_open {
         wheel_events.clear();
         return;
     }
@@ -4586,6 +4616,7 @@ fn settings_modal_interaction_system(
     mouse: Res<ButtonInput<MouseButton>>,
     mut settings_ui: ResMut<SettingsUiState>,
     mut cam_cursor_settings: ResMut<UserCameraCursorSettings>,
+    mut graphics_settings: ResMut<UserGraphicsSettings>,
     mut shortcuts: ResMut<InventoryShortcutsState>,
     mut vertical_aim_key: ResMut<VerticalAimKeyState>,
     mut p: SettingsInteractionParams,
@@ -4616,6 +4647,7 @@ fn settings_modal_interaction_system(
         settings_ui.status_message = None;
         settings_ui.dirty = true;
         cam_cursor_settings.dirty = true;
+        graphics_settings.ui_dirty = true;
     }
     for _ in &p.close_btn_q {
         settings_ui.is_open = false;
@@ -7610,4 +7642,814 @@ fn cleanup_shop_and_hud_on_exit_system(
     for mut node in &mut ui_roots_q {
         node.display = Display::None;
     }
+}
+
+// ============================================================================
+//  GRAPHICS & PERFORMANCE PRESETS + PERSISTENCE (LOW / MEDIUM / HIGH / CUSTOM)
+// ============================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphicsPreset {
+    Low,
+    Medium,
+    High,
+    Custom,
+}
+
+impl GraphicsPreset {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Low => "LOW",
+            Self::Medium => "MEDIUM",
+            Self::High => "HIGH",
+            Self::Custom => "CUSTOM",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowQuality {
+    Off,
+    Low,
+    Medium,
+    High,
+    Ultra,
+}
+
+impl ShadowQuality {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Ultra => "ultra",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "ultra" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualityTier {
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl QualityTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectsTier {
+    Low,
+    Medium,
+    High,
+}
+
+impl EffectsTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsaaSetting {
+    Off,
+    Sample2,
+    Sample4,
+}
+
+impl MsaaSetting {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "1",
+            Self::Sample2 => "2",
+            Self::Sample4 => "4",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "1" | "off" => Some(Self::Off),
+            "2" | "2x" => Some(Self::Sample2),
+            "4" | "4x" => Some(Self::Sample4),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayModeSetting {
+    BorderlessFullscreen,
+    Fullscreen,
+    Windowed,
+}
+
+impl DisplayModeSetting {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::BorderlessFullscreen => "borderless",
+            Self::Fullscreen => "fullscreen",
+            Self::Windowed => "windowed",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "borderless" => Some(Self::BorderlessFullscreen),
+            "fullscreen" => Some(Self::Fullscreen),
+            "windowed" => Some(Self::Windowed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct UserGraphicsSettings {
+    pub preset: GraphicsPreset,
+    pub shadows: ShadowQuality,
+    pub tree_shadows: bool,
+    pub hdr: bool,
+    pub bloom: bool,
+    pub msaa: MsaaSetting,
+    pub dynamic_lights: QualityTier,
+    pub particles_vfx: EffectsTier,
+    pub view_distance: EffectsTier,
+    pub damage_numbers: bool,
+    pub vsync: bool,
+    pub display_mode: DisplayModeSetting,
+    pub auto_detected_low_end: bool,
+    pub ui_dirty: bool,
+    pub apply_dirty: bool,
+}
+
+fn graphics_settings_file_path() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let dir = std::path::PathBuf::from(local_app_data).join("moba_client");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir.join("graphics_settings.txt");
+    }
+    std::env::temp_dir().join("moba_client_graphics_settings.txt")
+}
+
+impl UserGraphicsSettings {
+    pub fn from_preset(preset: GraphicsPreset, auto_detected_low_end: bool) -> Self {
+        let mut s = Self {
+            preset,
+            shadows: ShadowQuality::High,
+            tree_shadows: true,
+            hdr: true,
+            bloom: false,
+            msaa: MsaaSetting::Off,
+            dynamic_lights: QualityTier::High,
+            particles_vfx: EffectsTier::High,
+            view_distance: EffectsTier::High,
+            damage_numbers: true,
+            vsync: true,
+            display_mode: DisplayModeSetting::BorderlessFullscreen,
+            auto_detected_low_end,
+            ui_dirty: true,
+            apply_dirty: true,
+        };
+        s.apply_preset(preset);
+        s
+    }
+
+    pub fn apply_preset(&mut self, preset: GraphicsPreset) {
+        match preset {
+            GraphicsPreset::Low => {
+                self.preset = GraphicsPreset::Low;
+                self.shadows = ShadowQuality::Off;
+                self.tree_shadows = false;
+                self.hdr = false;
+                self.bloom = false;
+                self.msaa = MsaaSetting::Off;
+                self.dynamic_lights = QualityTier::Low;
+                self.particles_vfx = EffectsTier::Low;
+                self.view_distance = EffectsTier::Low;
+            }
+            GraphicsPreset::Medium => {
+                self.preset = GraphicsPreset::Medium;
+                self.shadows = ShadowQuality::Medium;
+                self.tree_shadows = false;
+                self.hdr = true;
+                self.bloom = false;
+                self.msaa = MsaaSetting::Off;
+                self.dynamic_lights = QualityTier::Medium;
+                self.particles_vfx = EffectsTier::Medium;
+                self.view_distance = EffectsTier::Medium;
+            }
+            GraphicsPreset::High => {
+                self.preset = GraphicsPreset::High;
+                self.shadows = ShadowQuality::High;
+                self.tree_shadows = true;
+                self.hdr = true;
+                self.bloom = false;
+                self.msaa = MsaaSetting::Off;
+                self.dynamic_lights = QualityTier::High;
+                self.particles_vfx = EffectsTier::High;
+                self.view_distance = EffectsTier::High;
+            }
+            GraphicsPreset::Custom => {
+                self.preset = GraphicsPreset::Custom;
+            }
+        }
+        self.ui_dirty = true;
+        self.apply_dirty = true;
+    }
+
+    pub fn recompute_preset_label(&mut self) {
+        if !self.hdr {
+            self.bloom = false;
+        }
+        let is_low = self.shadows == ShadowQuality::Off
+            && !self.tree_shadows
+            && !self.hdr
+            && !self.bloom
+            && self.msaa == MsaaSetting::Off
+            && self.dynamic_lights == QualityTier::Low
+            && self.particles_vfx == EffectsTier::Low
+            && self.view_distance == EffectsTier::Low;
+        let is_med = self.shadows == ShadowQuality::Medium
+            && !self.tree_shadows
+            && self.hdr
+            && !self.bloom
+            && self.msaa == MsaaSetting::Off
+            && self.dynamic_lights == QualityTier::Medium
+            && self.particles_vfx == EffectsTier::Medium
+            && self.view_distance == EffectsTier::Medium;
+        let is_high = self.shadows == ShadowQuality::High
+            && self.tree_shadows
+            && self.hdr
+            && !self.bloom
+            && self.msaa == MsaaSetting::Off
+            && self.dynamic_lights == QualityTier::High
+            && self.particles_vfx == EffectsTier::High
+            && self.view_distance == EffectsTier::High;
+
+        self.preset = if is_low {
+            GraphicsPreset::Low
+        } else if is_med {
+            GraphicsPreset::Medium
+        } else if is_high {
+            GraphicsPreset::High
+        } else {
+            GraphicsPreset::Custom
+        };
+    }
+
+    pub fn shadow_map_size(&self) -> usize {
+        match self.shadows {
+            ShadowQuality::Off | ShadowQuality::Low => 512,
+            ShadowQuality::Medium | ShadowQuality::High => 1024,
+            ShadowQuality::Ultra => 2048,
+        }
+    }
+
+    pub fn load_or_default(is_low_end_gpu: bool) -> Self {
+        let default_preset = if is_low_end_gpu {
+            GraphicsPreset::Low
+        } else {
+            GraphicsPreset::High
+        };
+        let mut st = Self::from_preset(default_preset, is_low_end_gpu);
+        let path = graphics_settings_file_path();
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            st.save_to_disk();
+            return st;
+        };
+        for line in content.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "preset" => {
+                    if let Some(p) = GraphicsPreset::from_str(val) {
+                        if p != GraphicsPreset::Custom {
+                            st.apply_preset(p);
+                        } else {
+                            st.preset = GraphicsPreset::Custom;
+                        }
+                    }
+                }
+                "shadows" => {
+                    if let Some(x) = ShadowQuality::from_str(val) {
+                        st.shadows = x;
+                    }
+                }
+                "tree_shadows" => st.tree_shadows = val == "1" || val.eq_ignore_ascii_case("true"),
+                "hdr" => st.hdr = val == "1" || val.eq_ignore_ascii_case("true"),
+                "bloom" => st.bloom = val == "1" || val.eq_ignore_ascii_case("true"),
+                "msaa" => {
+                    if let Some(x) = MsaaSetting::from_str(val) {
+                        st.msaa = x;
+                    }
+                }
+                "dynamic_lights" => {
+                    if let Some(x) = QualityTier::from_str(val) {
+                        st.dynamic_lights = x;
+                    }
+                }
+                "particles_vfx" => {
+                    if let Some(x) = EffectsTier::from_str(val) {
+                        st.particles_vfx = x;
+                    }
+                }
+                "view_distance" => {
+                    if let Some(x) = EffectsTier::from_str(val) {
+                        st.view_distance = x;
+                    }
+                }
+                "damage_numbers" => {
+                    st.damage_numbers = val == "1" || val.eq_ignore_ascii_case("true")
+                }
+                "vsync" => st.vsync = val == "1" || val.eq_ignore_ascii_case("true"),
+                "display_mode" => {
+                    if let Some(x) = DisplayModeSetting::from_str(val) {
+                        st.display_mode = x;
+                    }
+                }
+                _ => {}
+            }
+        }
+        st.recompute_preset_label();
+        st.ui_dirty = true;
+        st.apply_dirty = true;
+        st
+    }
+
+    pub fn save_to_disk(&self) {
+        let path = graphics_settings_file_path();
+        let b = |v: bool| if v { "1" } else { "0" };
+        let payload = format!(
+            "preset={}\nshadows={}\ntree_shadows={}\nhdr={}\nbloom={}\nmsaa={}\ndynamic_lights={}\nparticles_vfx={}\nview_distance={}\ndamage_numbers={}\nvsync={}\ndisplay_mode={}\n",
+            self.preset.as_str(),
+            self.shadows.as_str(),
+            b(self.tree_shadows),
+            b(self.hdr),
+            b(self.bloom),
+            self.msaa.as_str(),
+            self.dynamic_lights.as_str(),
+            self.particles_vfx.as_str(),
+            self.view_distance.as_str(),
+            b(self.damage_numbers),
+            b(self.vsync),
+            self.display_mode.as_str(),
+        );
+        let _ = std::fs::write(path, payload);
+    }
+}
+
+#[derive(Component)]
+struct SettingsGraphicsContainer;
+
+#[derive(Component, Clone, Copy, Debug)]
+enum GraphicsOptionBtn {
+    Preset(GraphicsPreset),
+    AutoDetect,
+    Shadows(ShadowQuality),
+    TreeShadows(bool),
+    Hdr(bool),
+    Bloom(bool),
+    Msaa(MsaaSetting),
+    DynamicLights(QualityTier),
+    ParticlesVfx(EffectsTier),
+    ViewDistance(EffectsTier),
+    DamageNumbers(bool),
+    Vsync(bool),
+    DisplayMode(DisplayModeSetting),
+}
+
+fn spawn_gfx_choice_row(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    options: &[(&str, GraphicsOptionBtn, bool)],
+    accent: Color,
+) {
+    parent
+        .spawn(Node {
+            width: percent(100),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(8.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Node {
+                    width: px(185.0),
+                    ..default()
+                },
+                Text::new(label),
+                TextFont {
+                    font_size: FontSize::Px(11.5),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.84, 0.90, 0.96)),
+            ));
+
+            row.spawn(Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::FlexEnd,
+                column_gap: px(5.0),
+                ..default()
+            })
+            .with_children(|btns| {
+                for &(opt_label, action, active) in options {
+                    let bg = if active {
+                        accent.with_alpha(0.28)
+                    } else {
+                        Color::srgba(0.08, 0.11, 0.17, 0.95)
+                    };
+                    let border = if active {
+                        accent
+                    } else {
+                        Color::srgba(0.28, 0.36, 0.48, 0.72)
+                    };
+                    let txt_col = if active {
+                        Color::WHITE
+                    } else {
+                        Color::srgb(0.70, 0.78, 0.88)
+                    };
+                    btns.spawn((
+                        UiButton,
+                        Hovered::default(),
+                        action,
+                        Node {
+                            padding: UiRect::axes(px(9.0), px(4.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(if active { 1.4 } else { 1.0 })),
+                            border_radius: BorderRadius::all(px(5.0)),
+                            ..default()
+                        },
+                        BorderColor::all(border),
+                        BackgroundColor(bg),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(opt_label),
+                            TextFont {
+                                font_size: FontSize::Px(10.5),
+                                ..default()
+                            },
+                            TextColor(txt_col),
+                        ));
+                    });
+                }
+            });
+        });
+}
+
+fn graphics_settings_interaction_system(
+    mut settings_ui: ResMut<SettingsUiState>,
+    mut gfx: ResMut<UserGraphicsSettings>,
+    btn_q: Query<&GraphicsOptionBtn, Added<Pressed>>,
+) {
+    if !settings_ui.is_open {
+        return;
+    }
+    let mut changed_msg: Option<String> = None;
+    for &action in &btn_q {
+        match action {
+            GraphicsOptionBtn::Preset(p) => {
+                if p != GraphicsPreset::Custom {
+                    gfx.apply_preset(p);
+                    changed_msg = Some(format!("Graphics preset set to {} (saved).", p.label()));
+                }
+            }
+            GraphicsOptionBtn::AutoDetect => {
+                let target = if gfx.auto_detected_low_end {
+                    GraphicsPreset::Low
+                } else {
+                    GraphicsPreset::High
+                };
+                gfx.apply_preset(target);
+                changed_msg = Some(format!(
+                    "Auto-detected hardware preset: {} (saved).",
+                    target.label()
+                ));
+            }
+            GraphicsOptionBtn::Shadows(q) => {
+                gfx.shadows = q;
+                if q == ShadowQuality::Off {
+                    gfx.tree_shadows = false;
+                }
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("Shadow quality set to {} (saved).", q.as_str().to_uppercase()));
+            }
+            GraphicsOptionBtn::TreeShadows(v) => {
+                gfx.tree_shadows = v;
+                if v && gfx.shadows == ShadowQuality::Off {
+                    gfx.shadows = ShadowQuality::Medium;
+                }
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("Tree shadows {} (saved).", if v { "ON" } else { "OFF" }));
+            }
+            GraphicsOptionBtn::Hdr(v) => {
+                gfx.hdr = v;
+                if !v {
+                    gfx.bloom = false;
+                }
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("HDR rendering {} (saved).", if v { "ON" } else { "OFF" }));
+            }
+            GraphicsOptionBtn::Bloom(v) => {
+                gfx.bloom = v;
+                if v {
+                    gfx.hdr = true;
+                }
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("Bloom glow {} (saved).", if v { "ON" } else { "OFF" }));
+            }
+            GraphicsOptionBtn::Msaa(m) => {
+                gfx.msaa = m;
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("MSAA set to {}x (saved).", m.as_str()));
+            }
+            GraphicsOptionBtn::DynamicLights(t) => {
+                gfx.dynamic_lights = t;
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("Dynamic lights set to {} (saved).", t.as_str().to_uppercase()));
+            }
+            GraphicsOptionBtn::ParticlesVfx(t) => {
+                gfx.particles_vfx = t;
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("Particles & VFX set to {} (saved).", t.as_str().to_uppercase()));
+            }
+            GraphicsOptionBtn::ViewDistance(t) => {
+                gfx.view_distance = t;
+                gfx.recompute_preset_label();
+                changed_msg = Some(format!("View & detail distance set to {} (saved).", t.as_str().to_uppercase()));
+            }
+            GraphicsOptionBtn::DamageNumbers(v) => {
+                gfx.damage_numbers = v;
+                changed_msg = Some(format!("Floating damage numbers {} (saved).", if v { "ON" } else { "OFF" }));
+            }
+            GraphicsOptionBtn::Vsync(v) => {
+                gfx.vsync = v;
+                changed_msg = Some(format!("VSync {} (saved).", if v { "ON" } else { "OFF" }));
+            }
+            GraphicsOptionBtn::DisplayMode(m) => {
+                gfx.display_mode = m;
+                changed_msg = Some(format!("Display mode set to {} (saved).", m.as_str().to_uppercase()));
+            }
+        }
+    }
+
+    if let Some(msg) = changed_msg {
+        gfx.ui_dirty = true;
+        gfx.apply_dirty = true;
+        gfx.save_to_disk();
+        settings_ui.status_message = Some((msg, false));
+        settings_ui.dirty = true;
+    }
+}
+
+fn rebuild_graphics_settings_ui_system(
+    mut commands: Commands,
+    settings_ui: Res<SettingsUiState>,
+    mut gfx: ResMut<UserGraphicsSettings>,
+    cont_q: Query<(Entity, Option<&Children>), With<SettingsGraphicsContainer>>,
+) {
+    if !settings_ui.is_open || !gfx.ui_dirty {
+        return;
+    }
+    gfx.ui_dirty = false;
+
+    let Ok((cont_ent, children_opt)) = cont_q.single() else {
+        return;
+    };
+    clear_children(&mut commands, children_opt);
+
+    let gold = Color::srgb(0.98, 0.80, 0.34);
+    let cyan = Color::srgb(0.36, 0.88, 0.98);
+    let mint = Color::srgb(0.38, 0.92, 0.68);
+    let violet = Color::srgb(0.76, 0.58, 0.98);
+
+    commands.entity(cont_ent).with_children(|gc| {
+        let hw_hint = if gfx.auto_detected_low_end {
+            "Hardware profile: Integrated / Low-End GPU detected (LOW preset recommended)"
+        } else {
+            "Hardware profile: Dedicated GPU detected (changes apply immediately & auto-save)"
+        };
+        gc.spawn((
+            Text::new(hw_hint),
+            TextFont {
+                font_size: FontSize::Px(10.5),
+                ..default()
+            },
+            TextColor(Color::srgb(0.72, 0.82, 0.92)),
+        ));
+
+        spawn_gfx_choice_row(
+            gc,
+            "GRAPHICS PRESET",
+            &[
+                ("LOW", GraphicsOptionBtn::Preset(GraphicsPreset::Low), gfx.preset == GraphicsPreset::Low),
+                ("MEDIUM", GraphicsOptionBtn::Preset(GraphicsPreset::Medium), gfx.preset == GraphicsPreset::Medium),
+                ("HIGH", GraphicsOptionBtn::Preset(GraphicsPreset::High), gfx.preset == GraphicsPreset::High),
+                ("CUSTOM", GraphicsOptionBtn::Preset(GraphicsPreset::Custom), gfx.preset == GraphicsPreset::Custom),
+                ("AUTO", GraphicsOptionBtn::AutoDetect, false),
+            ],
+            gold,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "SHADOW QUALITY",
+            &[
+                ("OFF", GraphicsOptionBtn::Shadows(ShadowQuality::Off), gfx.shadows == ShadowQuality::Off),
+                ("LOW", GraphicsOptionBtn::Shadows(ShadowQuality::Low), gfx.shadows == ShadowQuality::Low),
+                ("MED", GraphicsOptionBtn::Shadows(ShadowQuality::Medium), gfx.shadows == ShadowQuality::Medium),
+                ("HIGH", GraphicsOptionBtn::Shadows(ShadowQuality::High), gfx.shadows == ShadowQuality::High),
+                ("ULTRA", GraphicsOptionBtn::Shadows(ShadowQuality::Ultra), gfx.shadows == ShadowQuality::Ultra),
+            ],
+            cyan,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "TREE SHADOWS (357)",
+            &[
+                ("OFF", GraphicsOptionBtn::TreeShadows(false), !gfx.tree_shadows),
+                ("ON", GraphicsOptionBtn::TreeShadows(true), gfx.tree_shadows),
+            ],
+            cyan,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "HDR RENDERING",
+            &[
+                ("OFF (FAST)", GraphicsOptionBtn::Hdr(false), !gfx.hdr),
+                ("ON", GraphicsOptionBtn::Hdr(true), gfx.hdr),
+            ],
+            mint,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "BLOOM GLOW",
+            &[
+                ("OFF", GraphicsOptionBtn::Bloom(false), !gfx.bloom),
+                ("ON", GraphicsOptionBtn::Bloom(true), gfx.bloom),
+            ],
+            mint,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "ANTI-ALIASING (MSAA)",
+            &[
+                ("OFF", GraphicsOptionBtn::Msaa(MsaaSetting::Off), gfx.msaa == MsaaSetting::Off),
+                ("2X", GraphicsOptionBtn::Msaa(MsaaSetting::Sample2), gfx.msaa == MsaaSetting::Sample2),
+                ("4X", GraphicsOptionBtn::Msaa(MsaaSetting::Sample4), gfx.msaa == MsaaSetting::Sample4),
+            ],
+            mint,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "DYNAMIC LIGHTS",
+            &[
+                ("OFF", GraphicsOptionBtn::DynamicLights(QualityTier::Off), gfx.dynamic_lights == QualityTier::Off),
+                ("LOW", GraphicsOptionBtn::DynamicLights(QualityTier::Low), gfx.dynamic_lights == QualityTier::Low),
+                ("MED", GraphicsOptionBtn::DynamicLights(QualityTier::Medium), gfx.dynamic_lights == QualityTier::Medium),
+                ("HIGH", GraphicsOptionBtn::DynamicLights(QualityTier::High), gfx.dynamic_lights == QualityTier::High),
+            ],
+            violet,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "PARTICLES & VFX",
+            &[
+                ("LOW", GraphicsOptionBtn::ParticlesVfx(EffectsTier::Low), gfx.particles_vfx == EffectsTier::Low),
+                ("MED", GraphicsOptionBtn::ParticlesVfx(EffectsTier::Medium), gfx.particles_vfx == EffectsTier::Medium),
+                ("HIGH", GraphicsOptionBtn::ParticlesVfx(EffectsTier::High), gfx.particles_vfx == EffectsTier::High),
+            ],
+            violet,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "VIEW & DETAIL DISTANCE",
+            &[
+                ("LOW", GraphicsOptionBtn::ViewDistance(EffectsTier::Low), gfx.view_distance == EffectsTier::Low),
+                ("MED", GraphicsOptionBtn::ViewDistance(EffectsTier::Medium), gfx.view_distance == EffectsTier::Medium),
+                ("HIGH", GraphicsOptionBtn::ViewDistance(EffectsTier::High), gfx.view_distance == EffectsTier::High),
+            ],
+            violet,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "DAMAGE NUMBERS",
+            &[
+                ("OFF", GraphicsOptionBtn::DamageNumbers(false), !gfx.damage_numbers),
+                ("ON", GraphicsOptionBtn::DamageNumbers(true), gfx.damage_numbers),
+            ],
+            gold,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "VSYNC",
+            &[
+                ("OFF", GraphicsOptionBtn::Vsync(false), !gfx.vsync),
+                ("ON", GraphicsOptionBtn::Vsync(true), gfx.vsync),
+            ],
+            cyan,
+        );
+
+        spawn_gfx_choice_row(
+            gc,
+            "DISPLAY MODE",
+            &[
+                (
+                    "BORDERLESS",
+                    GraphicsOptionBtn::DisplayMode(DisplayModeSetting::BorderlessFullscreen),
+                    gfx.display_mode == DisplayModeSetting::BorderlessFullscreen,
+                ),
+                (
+                    "FULLSCREEN",
+                    GraphicsOptionBtn::DisplayMode(DisplayModeSetting::Fullscreen),
+                    gfx.display_mode == DisplayModeSetting::Fullscreen,
+                ),
+                (
+                    "WINDOWED",
+                    GraphicsOptionBtn::DisplayMode(DisplayModeSetting::Windowed),
+                    gfx.display_mode == DisplayModeSetting::Windowed,
+                ),
+            ],
+            cyan,
+        );
+    });
 }

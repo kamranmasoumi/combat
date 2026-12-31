@@ -14,7 +14,7 @@ use bevy_hanabi::prelude::HanabiMainCamera;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureUsages};
 use bevy::shader::ShaderRef;
 use bevy::gltf::Gltf;
-use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemParam;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
@@ -67,7 +67,7 @@ use bevy::core_pipeline::prepass::DepthPrepass;
 use vfx_client::{build_canyon_terrain_and_river_meshes, FogOfWarVolumeMaterial, FogOfWarVolumeUniforms, build_curved_waterfall_mesh, build_custom_stair_mesh, build_elevation_zone_mesh, build_pond_disc_mesh, PondWaterMaterial, PondWaterUniforms, BulletVfxRegistry, ClientVfxEvent, FlameBeamMaterial, FlameBeamUniforms, MobaVfxPlugin, TeleportPortalMaterial, TeleportPortalUniforms, FireZoneMaterial, FireZoneUniforms, SmokeCloudMaterial, SmokeCloudUniforms, ToxicPoolMaterial, ToxicPoolUniforms, VisionZoneMaterial, VisionZoneUniforms, VortexZoneMaterial, VortexZoneUniforms, TectonicWallMaterial, TectonicWallUniforms, BioNanoZoneMaterial, BioNanoZoneUniforms, StasisDomeMaterial, StasisDomeUniforms, ChronoEchoMaterial, ChronoEchoUniforms, HarpoonTetherMaterial, HarpoonTetherUniforms, LaserTripwireMaterial, LaserTripwireUniforms, SwarmColonyMaterial, SwarmColonyUniforms, HoloDecoyMaterial, HoloDecoyUniforms, EclipseOrbMaterial, EclipseOrbUniforms, SeedlingTreeMaterial, SeedlingTreeUniforms, PolarityAnchorMaterial, PolarityAnchorUniforms, VfxEventQueue, WaterSurfaceMaterial, WaterUniforms, WeatherVfxState};
 mod shop_client;
 use audio_client::{ActiveBeamAudio, AudioEventQueue, AudioFrameContext, ClientAudioEvent, MobaAudioPlugin};
-use shop_client::{spawn_item_icon_badge, CourierControlState, InventoryDragDropBridge, ItemIconCache, SettingsUiState, UserCameraCursorSettings, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, VerticalAimKeyState, WorldDropTarget};
+use shop_client::{spawn_item_icon_badge, CourierControlState, DisplayModeSetting, EffectsTier, InventoryDragDropBridge, ItemIconCache, MsaaSetting, QualityTier, SettingsUiState, ShadowQuality, ShopContextSnapshot, ShopOutgoingQueue, ShopPlugin, ShopUiState, TeleportPreviewState, UserCameraCursorSettings, UserGraphicsSettings, VerticalAimKeyState, WorldDropTarget};
 
 
 #[cfg(not(debug_assertions))]
@@ -189,7 +189,21 @@ fn main() {
     };
 
     let (wgpu_settings, gpu_guard) = build_wgpu_settings_with_guard();
-    let configured_present_mode = present_mode_from_config(config.performance.present_mode);
+    let is_low_end_gpu = detect_is_low_end_gpu(&gpu_guard);
+    let mut graphics_settings = UserGraphicsSettings::load_or_default(is_low_end_gpu);
+    apply_graphics_to_performance_config(
+        &graphics_settings,
+        &mut config,
+        &base_client_configs.game_config,
+    );
+    let configured_present_mode = if graphics_settings.vsync {
+        PresentMode::AutoVsync
+    } else {
+        PresentMode::AutoNoVsync
+    };
+    let configured_window_mode = window_mode_from_graphics(graphics_settings.display_mode);
+    let initial_shadow_map_size = graphics_settings.shadow_map_size().max(256);
+    graphics_settings.apply_dirty = false;
     let enable_render_diagnostics = config.telemetry.show_detailed_render_stats;
     let in_game_unfocused_fps = config.performance.in_game_unfocused_fps_cap;
 
@@ -207,7 +221,7 @@ fn main() {
                         title: config.window.title.clone(),
                         resolution: WindowResolution::new(config.window.width, config.window.height),
                         present_mode: configured_present_mode,
-                        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+                        mode: configured_window_mode,
                         ..default()
                     }),
                     ..default()
@@ -218,10 +232,11 @@ fn main() {
                 }),
         )
         .insert_resource(gpu_guard)
+        .insert_resource(graphics_settings)
         .add_systems(Startup, set_window_icon_system)
-        .add_systems(Update, gpu_startup_guard_system)
+        .add_systems(Update, (gpu_startup_guard_system, apply_graphics_settings_system))
         .insert_resource(DirectionalLightShadowMap {
-            size: config.lighting.shadow_map_size,
+            size: initial_shadow_map_size,
         })
         .insert_resource(UserCameraCursorSettings::from_config(&config))
         .insert_resource(base_client_configs)
@@ -1953,6 +1968,7 @@ fn on_exit_ingame_reset_resources_system(
     mut snap_b: ExitResetSnapshotsB,
     mut popup_queue: ResMut<FloatingPopupQueue>,
     mut popup_pool_q: Query<(&mut FloatingWorldPopup, &mut Node, &mut Visibility)>,
+    mut graphics_settings: ResMut<UserGraphicsSettings>,
 ) {
     popup_queue.0.clear();
     for (mut popup, mut node, mut vis) in &mut popup_pool_q {
@@ -1969,6 +1985,12 @@ fn on_exit_ingame_reset_resources_system(
     // ۲. بازگردانی کامل کانفیگ‌ها به نسخه اصلی بارگذاری‌شده از config.ron (جلوگیری از نشت تغییرات دمو/بات/سرور قبلی)
     *core.config = core.base_configs.game_config.clone();
     *core.items_config = core.base_configs.items_config.clone();
+    apply_graphics_to_performance_config(
+        &graphics_settings,
+        &mut core.config,
+        &core.base_configs.game_config,
+    );
+    graphics_settings.apply_dirty = true;
 
     // ۳. ریست کامل وضعیت‌های اصلی کلاینت از روی کانفیگ
     *core.render_state = ClientRenderState::new_from_config(&core.config);
@@ -2352,6 +2374,7 @@ fn setup_scene(
     mut commands: Commands,
     initialized: Option<Res<GameSceneInitialized>>,
     config: Res<GameConfig>,
+    graphics: Res<UserGraphicsSettings>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -2375,18 +2398,11 @@ fn setup_scene(
         config.camera.offset.1,
         config.camera.offset.2,
     );
-    let msaa = match config.lighting.msaa_samples {
-        1 => Msaa::Off,
-        2 => Msaa::Sample2,
-        4 => Msaa::Sample4,
-        8 => Msaa::Sample8,
-        other => panic!("lighting.msaa_samples نامعتبر است: {}", other),
-    };
+    let msaa = msaa_from_graphics(graphics.msaa);
     let mut cam_cmds = commands.spawn((
         Camera3d::default(),
         DepthPrepass,
         msaa,
-        Hdr,
         HanabiMainCamera,
         MobaCamera,
         DistanceFog {
@@ -2400,12 +2416,15 @@ fn setup_scene(
         },
         Transform::from_translation(spawn_pos + cam_offset).looking_at(spawn_pos, Vec3::Y),
     ));
-    if config.lighting.bloom_enabled {
-        cam_cmds.insert(Bloom::NATURAL);
+    if graphics.hdr {
+        cam_cmds.insert(Hdr);
+        if graphics.bloom {
+            cam_cmds.insert(Bloom::NATURAL);
+        }
     }
     let main_cam_entity = cam_cmds.id();
 
-    // خورشید طلایی-کوهستانی همراه با سایه‌های واقعی ۴ آبشاری (Cascaded Shadow Maps) و Contact Shadows
+    // خورشید طلایی-کوهستانی با تنظیمات سایه داینامیک بر اساس پروفایل گرافیکی بازیکن
     let light_pos = Vec3::new(
         config.lighting.directional_pos.0,
         config.lighting.directional_pos.1,
@@ -2415,7 +2434,7 @@ fn setup_scene(
         DirectionalLight {
             color: Color::srgb(1.0, 0.96, 0.88),
             illuminance: config.lighting.directional_illuminance,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: graphics.shadows != ShadowQuality::Off,
             contact_shadows_enabled: false,
             affects_lightmapped_mesh_diffuse: true,
             shadow_depth_bias: config.lighting.directional_shadow_depth_bias,
@@ -2423,14 +2442,7 @@ fn setup_scene(
             ..default()
         },
         Transform::from_translation(light_pos).looking_at(Vec3::ZERO, Vec3::Y),
-        CascadeShadowConfigBuilder {
-            num_cascades: config.performance.shadow_num_cascades,
-            minimum_distance: config.performance.shadow_min_distance,
-            maximum_distance: config.performance.shadow_max_distance,
-            first_cascade_far_bound: config.performance.shadow_first_cascade_far_bound,
-            overlap_proportion: config.performance.shadow_overlap_proportion,
-        }
-        .build(),
+        cascade_shadow_config_from_graphics(graphics.shadows, &config),
     ));
 
     let amb_c = config.lighting.ambient_color_rgb;
@@ -7009,7 +7021,7 @@ fn client_receive_snapshot_and_sync_system(
     mut net: ResMut<ClientNetwork>,
     mut render_state: ResMut<ClientRenderState>,
     mut prediction: ResMut<ClientPhysicsPredictionState>,
-    (mut shake, mut popup_queue): (ResMut<CameraShake>, ResMut<FloatingPopupQueue>),
+    (mut shake, mut popup_queue, graphics): (ResMut<CameraShake>, ResMut<FloatingPopupQueue>, Res<UserGraphicsSettings>),
     mut hud_sync: SnapshotHudSyncParams,
     mut fow: Option<ResMut<FogOfWarState>>,
     mut soldier_visual_query: Query<
@@ -7654,6 +7666,7 @@ fn client_receive_snapshot_and_sync_system(
             &mut fx_res.aura_sync,
             &mut fx_res.boss_roar_q,
             &mut popup_queue,
+            graphics.damage_numbers,
         );
     }
 
@@ -7797,6 +7810,7 @@ fn spawn_fx_from_server_event(
     aura_sync: &mut vfx_client::TacticalAuraSyncState,
     boss_roar_q: &mut PendingBossRoarQueue,
     popup_queue: &mut FloatingPopupQueue,
+    show_damage_numbers: bool,
 ) {
     let is_in_camera_frame = |world_pos: Vec3| -> bool {
         if let Some((cam, cam_gt, win_sz)) = cam_view_opt {
@@ -8335,6 +8349,9 @@ fn spawn_fx_from_server_event(
             amount,
             is_crit,
         } => {
+            if !show_damage_numbers {
+                return;
+            }
             let jitter_x = (render_state.next_fx_rand() - 0.5) * 0.45;
             let jitter_z = (render_state.next_fx_rand() - 0.5) * 0.45;
             let label = if is_crit {
@@ -12017,6 +12034,7 @@ fn segment_intersects_aabb(seg_a: Vec3, seg_b: Vec3, center: Vec3, half: Vec3, r
 
 fn optimize_tree_shadows_system(
     mut commands: Commands,
+    graphics: Res<UserGraphicsSettings>,
     mut tree_query: Query<(Entity, &mut TreeVisualMarker), Without<MountainVisualMarker>>,
     mut mountain_query: Query<(Entity, &mut MountainVisualMarker), Without<TreeVisualMarker>>,
     children_query: Query<&Children>,
@@ -12024,7 +12042,8 @@ fn optimize_tree_shadows_system(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut tuned_tree_mats: Local<std::collections::HashSet<AssetId<StandardMaterial>>>,
 ) {
-    // درخت‌ها سایه واقعی می‌اندازند و متریال‌های glTF آن‌ها برای نورپردازی طبیعی شاخ‌وبرگ بهینه‌سازی می‌شوند
+    let cast_tree_shadows = graphics.tree_shadows && graphics.shadows != ShadowQuality::Off;
+    // درخت‌ها بر اساس تنظیم گرافیکی سایه می‌اندازند و متریال‌های glTF آن‌ها برای نورپردازی طبیعی شاخ‌وبرگ بهینه‌سازی می‌شوند
     for (tree_ent, mut marker) in &mut tree_query {
         if marker.shadows_optimized {
             continue;
@@ -12058,13 +12077,21 @@ fn optimize_tree_shadows_system(
         };
 
         if let Ok(mat_opt) = mesh_query.get(tree_ent) {
-            commands.entity(tree_ent).remove::<NotShadowCaster>();
+            if cast_tree_shadows {
+                commands.entity(tree_ent).remove::<NotShadowCaster>();
+            } else {
+                commands.entity(tree_ent).insert(NotShadowCaster);
+            }
             tune_mat(mat_opt);
             found_mesh = true;
         }
         for desc in children_query.iter_descendants(tree_ent) {
             if let Ok(mat_opt) = mesh_query.get(desc) {
-                commands.entity(desc).remove::<NotShadowCaster>();
+                if cast_tree_shadows {
+                    commands.entity(desc).remove::<NotShadowCaster>();
+                } else {
+                    commands.entity(desc).insert(NotShadowCaster);
+                }
                 tune_mat(mat_opt);
                 found_mesh = true;
             }
@@ -16947,6 +16974,7 @@ fn match_overlay_ui_system(
 
 fn adaptive_ui_performance_mode_system(
     config: Res<GameConfig>,
+    graphics: Res<UserGraphicsSettings>,
     match_flow: Res<ClientMatchFlow>,
     shop_ui: Res<ShopUiState>,
     settings_ui: Res<SettingsUiState>,
@@ -16961,7 +16989,11 @@ fn adaptive_ui_performance_mode_system(
     *last_ui_mode = Some(ui_page_active);
 
     let perf = &config.performance;
-    let target_present_mode = present_mode_from_config(perf.present_mode);
+    let target_present_mode = if graphics.vsync {
+        PresentMode::AutoVsync
+    } else {
+        PresentMode::AutoNoVsync
+    };
 
     if ui_page_active {
         *winit_settings = bevy::winit::WinitSettings {
@@ -28599,6 +28631,7 @@ fn collect_files_with_ext_recursive(
 fn on_enter_boot_loading_system(
     mut commands: Commands,
     config: Res<GameConfig>,
+    graphics: Res<UserGraphicsSettings>,
     asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut preloaded: ResMut<GlobalPreloadedAssets>,
@@ -28680,20 +28713,13 @@ fn on_enter_boot_loading_system(
     // دوربین اختصاصی پس‌زمینه (برای رندر UI در فاز ۱ و Prewarm شیدرها در فاز ۲)
     // هم‌ترازسازی دقیق DepthPrepass / DistanceFog / Msaa / Hdr / Bloom با MobaCamera
     // تا کلید Pipelineهای GPU دقیقاً با دوربین اصلی بازی منطبق باشد و وسط بازی Recompile نشود
-    let boot_msaa = match config.lighting.msaa_samples {
-        1 => Msaa::Off,
-        2 => Msaa::Sample2,
-        4 => Msaa::Sample4,
-        8 => Msaa::Sample8,
-        other => panic!("lighting.msaa_samples نامعتبر است: {}", other),
-    };
+    let boot_msaa = msaa_from_graphics(graphics.msaa);
     let mut boot_cam_cmds = commands.spawn((
         BootLoadingEntity,
         BootLoadingCamera,
         Camera3d::default(),
         DepthPrepass,
         boot_msaa,
-        Hdr,
         DistanceFog {
             color: Color::srgba(0.68, 0.76, 0.84, 1.0),
             directional_light_color: Color::srgba(1.0, 0.92, 0.78, 0.45),
@@ -28710,8 +28736,11 @@ fn on_enter_boot_loading_system(
         },
         Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    if config.lighting.bloom_enabled {
-        boot_cam_cmds.insert(Bloom::NATURAL);
+    if graphics.hdr {
+        boot_cam_cmds.insert(Hdr);
+        if graphics.bloom {
+            boot_cam_cmds.insert(Bloom::NATURAL);
+        }
     }
 
     // صفحه تمام‌صفحه سیاه: در فاز ۱ ویدیو پخش می‌شود، در فاز ۲ فقط صفحه سیاه خالی با لودینگ ظریف پایین-راست
@@ -29484,5 +29513,265 @@ fn sync_grenade_hit_bars_system(
                     ));
                 }
             });
+    }
+}
+// =============================================================================
+// سیستم اعمال زنده تنظیمات گرافیکی و تشخیص خودکار سخت‌افزار ضعیف (Low / Medium / High)
+// =============================================================================
+
+fn detect_is_low_end_gpu(gpu_guard: &GpuStartupGuard) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let adapters = detect_windows_gpu_adapters();
+        if !adapters.is_empty() {
+            let has_discrete = adapters.iter().any(|name| is_discrete_gpu_name(name));
+            return !has_discrete;
+        }
+    }
+    let sig = gpu_guard.gpu_signature.to_ascii_lowercase();
+    if sig.is_empty() {
+        return false;
+    }
+    sig.contains("intel")
+        && !sig.contains("arc")
+        && !sig.contains("nvidia")
+        && !sig.contains("geforce")
+        && !sig.contains("radeon rx")
+        || sig.contains("microsoft basic")
+        || sig.contains("llvmpipe")
+        || sig.contains("swiftshader")
+}
+
+fn msaa_from_graphics(msaa: MsaaSetting) -> Msaa {
+    match msaa {
+        MsaaSetting::Off => Msaa::Off,
+        MsaaSetting::Sample2 => Msaa::Sample2,
+        MsaaSetting::Sample4 => Msaa::Sample4,
+    }
+}
+
+fn window_mode_from_graphics(mode: DisplayModeSetting) -> WindowMode {
+    match mode {
+        DisplayModeSetting::BorderlessFullscreen => {
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        }
+        DisplayModeSetting::Fullscreen => WindowMode::Fullscreen(
+            MonitorSelection::Current,
+            bevy::window::VideoModeSelection::Current,
+        ),
+        DisplayModeSetting::Windowed => WindowMode::Windowed,
+    }
+}
+
+fn cascade_shadow_config_from_graphics(
+    shadows: ShadowQuality,
+    config: &GameConfig,
+) -> CascadeShadowConfig {
+    let perf = &config.performance;
+    match shadows {
+        ShadowQuality::Off => CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: 0.1,
+            maximum_distance: 1.0,
+            first_cascade_far_bound: 1.0,
+            overlap_proportion: 0.0,
+        }
+        .build(),
+        ShadowQuality::Low => CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: perf.shadow_min_distance,
+            maximum_distance: perf.shadow_max_distance.min(55.0),
+            first_cascade_far_bound: perf.shadow_max_distance.min(55.0),
+            overlap_proportion: 0.0,
+        }
+        .build(),
+        ShadowQuality::Medium => CascadeShadowConfigBuilder {
+            num_cascades: perf.shadow_num_cascades.min(2).max(1),
+            minimum_distance: perf.shadow_min_distance,
+            maximum_distance: perf.shadow_max_distance.min(85.0),
+            first_cascade_far_bound: perf.shadow_first_cascade_far_bound.min(28.0),
+            overlap_proportion: perf.shadow_overlap_proportion,
+        }
+        .build(),
+        ShadowQuality::High => CascadeShadowConfigBuilder {
+            num_cascades: perf.shadow_num_cascades.min(3).max(1),
+            minimum_distance: perf.shadow_min_distance,
+            maximum_distance: perf.shadow_max_distance.min(115.0),
+            first_cascade_far_bound: perf.shadow_first_cascade_far_bound.min(24.0),
+            overlap_proportion: perf.shadow_overlap_proportion,
+        }
+        .build(),
+        ShadowQuality::Ultra => CascadeShadowConfigBuilder {
+            num_cascades: perf.shadow_num_cascades,
+            minimum_distance: perf.shadow_min_distance,
+            maximum_distance: perf.shadow_max_distance,
+            first_cascade_far_bound: perf.shadow_first_cascade_far_bound,
+            overlap_proportion: perf.shadow_overlap_proportion,
+        }
+        .build(),
+    }
+}
+
+fn apply_graphics_to_performance_config(
+    graphics: &UserGraphicsSettings,
+    config: &mut GameConfig,
+    base: &GameConfig,
+) {
+    let bp = &base.performance;
+    let p = &mut config.performance;
+
+    // ۱. نورهای داینامیک (Point Lights برای VFX و کمپ‌های جنگل)
+    match graphics.dynamic_lights {
+        QualityTier::Off => {
+            p.vfx_max_active_lights = 0;
+            p.camp_light_cull_distance = 0.0;
+        }
+        QualityTier::Low => {
+            p.vfx_max_active_lights = bp.vfx_max_active_lights.min(3);
+            p.camp_light_cull_distance = bp.camp_light_cull_distance * 0.45;
+        }
+        QualityTier::Medium => {
+            p.vfx_max_active_lights = bp.vfx_max_active_lights.min(6);
+            p.camp_light_cull_distance = bp.camp_light_cull_distance * 0.72;
+        }
+        QualityTier::High => {
+            p.vfx_max_active_lights = bp.vfx_max_active_lights;
+            p.camp_light_cull_distance = bp.camp_light_cull_distance;
+        }
+    }
+
+    // ۲. ذرات و افکت‌های بصری (Hanabi, Trails, Rings, Decals, Waterfall Mist)
+    match graphics.particles_vfx {
+        EffectsTier::Low => {
+            p.vfx_max_active_hanabi = (bp.vfx_max_active_hanabi / 3).max(4);
+            p.waterfall_mist_max_active = (bp.waterfall_mist_max_active / 3).max(2);
+            p.vfx_max_active_trails = (bp.vfx_max_active_trails / 2).max(8);
+            p.vfx_max_active_rings = (bp.vfx_max_active_rings / 2).max(6);
+            p.vfx_max_active_blood_decals = (bp.vfx_max_active_blood_decals / 3).max(6);
+        }
+        EffectsTier::Medium => {
+            p.vfx_max_active_hanabi = ((bp.vfx_max_active_hanabi * 2) / 3).max(8);
+            p.waterfall_mist_max_active = ((bp.waterfall_mist_max_active * 2) / 3).max(4);
+            p.vfx_max_active_trails = ((bp.vfx_max_active_trails * 2) / 3).max(16);
+            p.vfx_max_active_rings = ((bp.vfx_max_active_rings * 2) / 3).max(10);
+            p.vfx_max_active_blood_decals = ((bp.vfx_max_active_blood_decals * 2) / 3).max(12);
+        }
+        EffectsTier::High => {
+            p.vfx_max_active_hanabi = bp.vfx_max_active_hanabi;
+            p.waterfall_mist_max_active = bp.waterfall_mist_max_active;
+            p.vfx_max_active_trails = bp.vfx_max_active_trails;
+            p.vfx_max_active_rings = bp.vfx_max_active_rings;
+            p.vfx_max_active_blood_decals = bp.vfx_max_active_blood_decals;
+        }
+    }
+
+    // ۳. فاصله دید و Culling جزئیات (انیمیشن‌ها، افکت‌های محیطی، نوارهای بالای سر)
+    let dist_scale = match graphics.view_distance {
+        EffectsTier::Low => 0.62,
+        EffectsTier::Medium => 0.80,
+        EffectsTier::High => 1.0,
+    };
+    p.creep_anim_cull_distance = (bp.creep_anim_cull_distance * dist_scale).max(18.0);
+    p.creep_visual_spawn_distance = (bp.creep_visual_spawn_distance * dist_scale).max(26.0);
+    p.creep_visual_despawn_distance =
+        (bp.creep_visual_despawn_distance * dist_scale).max(p.creep_visual_spawn_distance + 6.0);
+    p.remote_hero_anim_cull_distance = (bp.remote_hero_anim_cull_distance * dist_scale).max(26.0);
+    p.turret_anim_cull_distance = (bp.turret_anim_cull_distance * dist_scale).max(24.0);
+    p.env_vfx_cull_distance = (bp.env_vfx_cull_distance * dist_scale).max(22.0);
+    p.vfx_max_camera_distance = (bp.vfx_max_camera_distance * dist_scale).max(24.0);
+    p.waterfall_mist_cull_distance = (bp.waterfall_mist_cull_distance * dist_scale).max(22.0);
+    p.glb_water_anim_cull_distance = (bp.glb_water_anim_cull_distance * dist_scale).max(24.0);
+    p.overhead_bars_max_camera_distance =
+        (bp.overhead_bars_max_camera_distance * dist_scale).max(24.0);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_graphics_settings_system(
+    mut commands: Commands,
+    mut graphics: ResMut<UserGraphicsSettings>,
+    base_configs: Res<BaseClientConfigs>,
+    mut config: ResMut<GameConfig>,
+    mut shadow_map: ResMut<DirectionalLightShadowMap>,
+    mut dir_light_q: Query<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
+    mut cam_q: Query<Entity, With<MobaCamera>>,
+    mut window_q: Query<&mut Window, With<PrimaryWindow>>,
+    tree_q: Query<Entity, With<TreeVisualMarker>>,
+    children_q: Query<&Children>,
+    mesh_q: Query<(), With<Mesh3d>>,
+) {
+    if !graphics.apply_dirty {
+        return;
+    }
+    graphics.apply_dirty = false;
+
+    // ۱. اعمال پارامترهای پرفورمنس و Culling
+    apply_graphics_to_performance_config(&graphics, &mut config, &base_configs.game_config);
+
+    // ۲. اعمال کیفیت سایه و رزولوشن Shadow Map
+    let shadows_enabled = graphics.shadows != ShadowQuality::Off;
+    if shadows_enabled {
+        let target_size = graphics.shadow_map_size().max(256);
+        if shadow_map.size != target_size {
+            shadow_map.size = target_size;
+        }
+    }
+    let cascade_cfg = cascade_shadow_config_from_graphics(graphics.shadows, &config);
+    for (mut light, mut cascades) in &mut dir_light_q {
+        light.shadow_maps_enabled = shadows_enabled;
+        *cascades = cascade_cfg.clone();
+    }
+
+    // ۳. اعمال HDR، Bloom و MSAA روی دوربین اصلی بازی (DepthPrepass برای Fog of War حفظ می‌شود)
+    let target_msaa = msaa_from_graphics(graphics.msaa);
+    for cam_ent in &mut cam_q {
+        let mut cam_cmds = commands.entity(cam_ent);
+        cam_cmds.insert(target_msaa);
+        if graphics.hdr {
+            cam_cmds.insert(Hdr);
+            if graphics.bloom {
+                cam_cmds.insert(Bloom::NATURAL);
+            } else {
+                cam_cmds.remove::<Bloom>();
+            }
+        } else {
+            cam_cmds.remove::<(Hdr, Bloom)>();
+        }
+    }
+
+    // ۴. اعمال سایه درخت‌ها روی تمام درخت‌های اسپاون‌شده
+    let cast_tree_shadows = graphics.tree_shadows && shadows_enabled;
+    for tree_ent in &tree_q {
+        if mesh_q.get(tree_ent).is_ok() {
+            if cast_tree_shadows {
+                commands.entity(tree_ent).remove::<NotShadowCaster>();
+            } else {
+                commands.entity(tree_ent).insert(NotShadowCaster);
+            }
+        }
+        for desc in children_q.iter_descendants(tree_ent) {
+            if mesh_q.get(desc).is_ok() {
+                if cast_tree_shadows {
+                    commands.entity(desc).remove::<NotShadowCaster>();
+                } else {
+                    commands.entity(desc).insert(NotShadowCaster);
+                }
+            }
+        }
+    }
+
+    // ۵. اعمال VSync و Display Mode روی پنجره اصلی
+    if let Ok(mut window) = window_q.single_mut() {
+        let target_present = if graphics.vsync {
+            PresentMode::AutoVsync
+        } else {
+            PresentMode::AutoNoVsync
+        };
+        if window.present_mode != target_present {
+            window.present_mode = target_present;
+        }
+        let target_mode = window_mode_from_graphics(graphics.display_mode);
+        if window.mode != target_mode {
+            window.mode = target_mode;
+        }
     }
 }
